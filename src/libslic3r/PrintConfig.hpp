@@ -95,6 +95,13 @@ enum class TopSurfaceExpansionDirection {
     Outward,
 };
 
+// ORCA: what the overhang speed thresholds are measured against: a share of the wall's line width, or a multiple
+// of the layer height.
+enum class OverhangThresholdReference {
+    LineWidth,
+    LayerHeight,
+};
+
 enum class CenterOfSurfacePattern {
     Each_Surface,
     Each_Model,
@@ -837,6 +844,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(GCodeFlavor)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TopSurfaceExpansionDirection)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(OverhangThresholdReference)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NoiseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillPattern)
@@ -1643,6 +1651,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsOrPercentsNullable, overhang_2_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_3_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_4_4_speed))
+    ((ConfigOptionEnum<OverhangThresholdReference>, overhang_threshold_reference))
     ((ConfigOptionBool,                 only_one_wall_top))
 
     //SoftFever

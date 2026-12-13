@@ -321,6 +321,12 @@ static t_config_enum_values s_keys_map_TopSurfaceExpansionDirection {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TopSurfaceExpansionDirection)
 
+static t_config_enum_values s_keys_map_OverhangThresholdReference {
+    { "line_width",   int(OverhangThresholdReference::LineWidth) },
+    { "layer_height", int(OverhangThresholdReference::LayerHeight) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(OverhangThresholdReference)
+
 static t_config_enum_values s_keys_map_InfillPattern {
     { "monotonic", ipMonotonic },
     { "monotonicline", ipMonotonicLine },
@@ -2146,6 +2152,23 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
+
+    def = this->add("overhang_threshold_reference", coEnum);
+    def->label = L("Overhang thresholds relative to");
+    def->category = L("Speed");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("What the overhang speed thresholds are measured against.\n"
+                     " - Line width: the share of the wall's line width that overhangs the layer below, at 10%, 25%, 50% and 75%.\n"
+                     " - Layer height: how far the wall sticks out past the layer below, at 25%, 100%, 175% and 250% of the "
+                     "height of the layer being printed. Above 250%, the last speed holds. This applies to walls only; "
+                     "bridges keep the line width thresholds.");
+    def->enum_keys_map = &ConfigOptionEnum<OverhangThresholdReference>::get_enum_values();
+    def->enum_values.push_back("line_width");
+    def->enum_values.push_back("layer_height");
+    def->enum_labels.push_back(L("Line width"));
+    def->enum_labels.push_back(L("Layer height"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<OverhangThresholdReference>(OverhangThresholdReference::LineWidth));
 
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
