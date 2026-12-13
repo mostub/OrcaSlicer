@@ -2102,6 +2102,9 @@ void PrintConfigDef::init_fff_params()
                                            "top of its range.\n"
                                            "Above 87%, the last speed holds while \"Slow down for curled perimeters\" is on. Otherwise the "
                                            "speed blends into the external bridge speed at 100%.\n"
+                                           "With \"Overhang thresholds relative to\" set to Layer height, the speeds apply instead where a "
+                                           "wall sticks out 25%, 100%, 175% and 250% of the layer height past the layer below, blending from "
+                                           "the wall speed at no overhang, and the last speed holds above 250%.\n"
                                            "A percentage is taken of the outer wall speed for outer walls, and of the inner wall speed for "
                                            "inner walls. 0 keeps the wall speed at that point.");
 

@@ -16,6 +16,7 @@
 
 #include "libslic3r/Config.hpp"
 #include <boost/any.hpp>
+#include <array>
 #include <vector>
 #include <string>
 #include <utility>
@@ -3705,6 +3706,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("enable_overhang_speed", "speed_settings_overhang_speed#slow-down-for-overhang", 0);
 
         optgroup->append_single_option_line("slowdown_for_curled_perimeters", "speed_settings_overhang_speed#slow-down-for-curled-perimeters", 0);
+        optgroup->append_single_option_line("overhang_threshold_reference", "speed_settings_overhang_speed");
         Line line = { L("Overhang speed"), optgroup->get_option("overhang_1_4_speed", 0).opt.tooltip };
         line.label_path = "speed_settings_overhang_speed#speed";
         line.append_option(optgroup->get_option("overhang_1_4_speed", 0));
@@ -4122,6 +4124,23 @@ void TabPrint::toggle_options()
             cb->Append(_(def->enum_labels[i]));
         }
         cb->SetValue(n);
+    }
+
+    // ORCA: The overhang speed fields are named for the overhang they apply at, which depends on what the
+    // thresholds are measured against.
+    if (const auto *reference = m_config->option<ConfigOptionEnum<OverhangThresholdReference>>("overhang_threshold_reference")) {
+        static const std::array<const char *, 4> keys                = {"overhang_1_4_speed", "overhang_2_4_speed",
+                                                                        "overhang_3_4_speed", "overhang_4_4_speed"};
+        static const std::array<const char *, 4> line_width_labels   = {"10-25%", "25-50%", "50-75%", "75-87%"};
+        static const std::array<const char *, 4> layer_height_labels = {"25%", "100%", "175%", "250%"};
+        const auto &labels = reference->value == OverhangThresholdReference::LayerHeight ? layer_height_labels : line_width_labels;
+        if (Line *line = m_active_page->get_line(keys.front(), 0)) {
+            bool changed = false;
+            for (size_t i = 0; i < keys.size(); ++i)
+                changed |= line->set_option_label(std::string(keys[i]) + "#0", labels[i]);
+            if (OG_CustomCtrl *ctrl = get_custom_ctrl_with_blinking_ptr(keys.front(), 0).first; changed && ctrl != nullptr)
+                ctrl->Refresh();
+        }
     }
 }
 

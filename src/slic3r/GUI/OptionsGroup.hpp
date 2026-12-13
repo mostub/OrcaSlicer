@@ -117,6 +117,19 @@ public:
         }
     }
 
+    // Renames the option `opt_id` of a multi-option line, whose label is drawn beside its field. Returns whether the
+    // label changed; the caller refreshes the group's custom control to show it.
+    bool set_option_label(const t_config_option_key& opt_id, const std::string& new_label) {
+        for (Option& option : m_options)
+            if (option.opt_id == opt_id) {
+                if (option.opt.label == new_label)
+                    return false;
+                option.opt.label = new_label;
+                return true;
+            }
+        return false;
+    }
+
 	bool is_separator() const { return m_is_separator; }
 	bool has_only_option(const std::string& opt_key) const { return m_options.size() == 1 && m_options[0].opt_id == opt_key; }
     // A widget row has no Field, so the Line holds its label colour, undo icons and search highlight.
