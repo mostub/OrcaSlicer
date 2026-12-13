@@ -574,11 +574,12 @@ public:
             }
         }
         
-        // Orca: Find the smallest overhang distance where speed adjustments begin
+        // Orca: Find the smallest overhang distance where speed adjustments begin. A section at no overhang only
+        // anchors the blend from the wall speed, so it is not where a slowdown begins.
         float smallest_distance_with_lower_speed = std::numeric_limits<float>::infinity(); // Initialize to a large value
         bool found = false;
         for (const auto& section : speed_sections) {
-            if (section.second <= original_speed) {
+            if (section.first > 0.f && section.second <= original_speed) {
                 if (section.first < smallest_distance_with_lower_speed) {
                     smallest_distance_with_lower_speed = section.first;
                     found = true;

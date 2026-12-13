@@ -803,6 +803,49 @@ TEST_CASE("Walls are slowed for the curled edges of the layer below them whichev
     }
 }
 
+// With overhang_threshold_reference = layer_height, GCode.cpp hands the estimator thresholds at 25%, 100%, 175% and
+// 250% of the layer height as overlaps of the path width, one level fewer than the speeds it passes.
+TEST_CASE("Overhang speed thresholds relative to the layer height reach past the line width", "[ExtrusionProcessor]")
+{
+    // How far the 0.4mm wide wall sticks out past the layer below, and the speed it prints at with a 0.2mm layer:
+    // 120mm/s wall speed, then 100, 70, 40 and 20mm/s at 0.05, 0.2, 0.35 and 0.5mm, blended in between.
+    const auto [overhang, expected_speed] = GENERATE(table<double, double>({
+        {0.03, 108.}, {0.05, 100.}, {0.125, 85.}, {0.2, 70.}, {0.35, 40.}, {0.425, 30.}, {0.5, 20.}, {0.6, 20.}, {1.0, 20.},
+    }));
+    CAPTURE(overhang);
+    Print print;
+    Model model;
+    init_print({cube(20.)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *below = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *layer = object->add_layer(1, 0.2, 0.4, 0.3);
+    layer->lower_layer = below;
+    below->lslices     = {ExPolygon(Polygon{Point::new_scale(0, 0), Point::new_scale(40, 0),
+                                            Point::new_scale(40, 10), Point::new_scale(0, 10)})};
+    const float   width = 0.4f;
+    const double  layer_height = 0.2;
+    // The wall's outer edge is `overhang` past the edge of the layer below at y = 0.
+    const double  y = width / 2. - overhang;
+    ExtrusionPath wall(erExternalPerimeter, 0.08, width, float(layer_height));
+    wall.polyline.points = {Point3::new_scale(1, y, 0), Point3::new_scale(39, y, 0)};
+
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, layer);
+    auto overlap_at = [&](double share) { return 100. * (1. - share * layer_height / width); };
+    // The sixth speed, 50mm/s, is what the line width thresholds blend into past 87%. It has no level here.
+    const std::vector<ProcessedPoint> points = estimator.estimate_extrusion_quality(wall,
+        ConfigOptionPercents({100., overlap_at(0.25), overlap_at(1.), overlap_at(1.75), overlap_at(2.5)}),
+        ConfigOptionFloatsOrPercents({FloatOrPercent{100, true}, FloatOrPercent{100, false}, FloatOrPercent{70, false},
+                                      FloatOrPercent{40, false}, FloatOrPercent{20, false}, FloatOrPercent{50, false}}),
+        120.f, 120.f, false);
+
+    REQUIRE(points.size() >= 2);
+    // The last point ends the path and has no segment of its own.
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
+}
+
 TEST_CASE("Precomputed overhang data has the curled-line tree exactly when a region slows down for curled perimeters", "[ExtrusionProcessor]")
 {
     const bool         slowdown = GENERATE(false, true);
