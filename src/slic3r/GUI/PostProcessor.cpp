@@ -358,8 +358,8 @@ static bool run_post_process_scripts_impl(
     const bool  have_plugins            = slicing_pipeline_plugin != nullptr && !slicing_pipeline_plugin->values.empty();
     // Beckhoffcode: the exported file is reduced to the Beckhoff subset as the very last step, after any
     // scripts or plugins, so it always applies on top of them.
-    const auto* flavor_opt    = config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
-    const bool  have_beckhoff = flavor_opt != nullptr && flavor_opt->value == gcfBeckhoffcode;
+    // gcode_flavor is stored as ConfigOptionEnumGeneric in a DynamicPrintConfig, so read it through opt_enum().
+    const bool  have_beckhoff = config.has("gcode_flavor") && config.opt_enum<GCodeFlavor>("gcode_flavor") == gcfBeckhoffcode;
     if (!have_scripts && !have_plugins && !have_beckhoff)
         return false;
 

@@ -41,6 +41,6 @@ TEST_CASE("Beckhoffcode drops comments, empty lines and CRLF, G92 keeps the outp
 TEST_CASE("Beckhoffcode is the default G-code flavor", "[BeckhoffCode]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    CHECK(config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value == gcfBeckhoffcode);
-    CHECK(config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->serialize() == "beckhoffcode");
+    CHECK(config.opt_enum<GCodeFlavor>("gcode_flavor") == gcfBeckhoffcode);
+    CHECK(config.opt_serialize("gcode_flavor") == "beckhoffcode");
 }
