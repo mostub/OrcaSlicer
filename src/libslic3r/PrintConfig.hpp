@@ -62,7 +62,8 @@ enum GCodeFlavor : unsigned char {
     gcfMach3, 
     gcfMachinekit,
     gcfSmoothie, 
-    gcfNoExtrusion
+    gcfNoExtrusion,
+    gcfBeckhoffcode
 };
 
 // How a filament is used across the model.

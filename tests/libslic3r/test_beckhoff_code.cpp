@@ -1,0 +1,46 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <sstream>
+#include <string>
+
+#include "libslic3r/BeckhoffCode.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+using namespace Slic3r;
+
+static std::string convert(const std::string &gcode)
+{
+    std::istringstream in(gcode);
+    std::ostringstream out;
+    beckhoff_code_convert(in, out);
+    return out.str();
+}
+
+TEST_CASE("Beckhoffcode keeps only G90, M82, G1/G2/G3 and M30", "[BeckhoffCode]")
+{
+    const std::string in = "M83\nG92 E0\nG1 Z0.2 F1200\nG1 X10 Y10 F3000\nG1 X20 E0.5 F1800\n"
+                           "G3 X30 Y30 I5 J5 E0.4\nG1 E-0.8 F2400\nG0 X40 Y40\nG1 E0.8\nG1 X50 E0.4\nM104 S0\n";
+    const std::string expected = "G90\nM82\nG1 Z0.2 F1200\nG1 X10 Y10 F3000\nG1 X20 E0.00001 F1800\n"
+                                 "G3 X30 Y30 I5 J5 E0.00002\nG1 E0.00001 F2400\nG1 X40 Y40\nG1 E0.00002\nG1 X50 E0.00003\nM30\n";
+    CHECK(convert(in) == expected);
+}
+
+TEST_CASE("Beckhoffcode E axis only encodes the direction", "[BeckhoffCode]")
+{
+    const std::string in = "M82\nG1 X1 E5.43256\nG1 X2 E6.87948\nG1 X3 E7.99543\nG1 X4 E7.65897\n";
+    CHECK(convert(in) == "G90\nM82\nG1 X1 E0.00001 F1000\nG1 X2 E0.00002\nG1 X3 E0.00003\nG1 X4 E0.00002\nM30\n");
+}
+
+TEST_CASE("Beckhoffcode drops comments, empty lines and CRLF, G92 keeps the output counter", "[BeckhoffCode]")
+{
+    const std::string in = "; comment\r\nM82\r\nG92 E0\r\nG1 X1 E1 ; x\r\nG92 E0\r\nG1 X2 E1\r\nG1 X3 E1\r\nG1 X4 E-.5\r\n\r\nG28\r\n";
+    CHECK(convert(in) == "G90\nM82\nG1 X1 E0.00001 F1000\nG1 X2 E0.00002\nG1 X3 E0.00002\nG1 X4 E0.00001\nM30\n");
+    CHECK(convert("") == "G90\nM82\nM30\n");
+}
+
+TEST_CASE("Beckhoffcode is the default G-code flavor", "[BeckhoffCode]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value == gcfBeckhoffcode);
+    CHECK(config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->serialize() == "beckhoffcode");
+}

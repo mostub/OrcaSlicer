@@ -38,6 +38,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/BeckhoffCode.hpp"
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <string>
 #include <vector>
@@ -355,7 +356,11 @@ static bool run_post_process_scripts_impl(
     const auto* slicing_pipeline_plugin = config.opt<ConfigOptionStrings>("slicing_pipeline_plugin");
     const bool  have_scripts            = post_process != nullptr && !post_process->values.empty();
     const bool  have_plugins            = slicing_pipeline_plugin != nullptr && !slicing_pipeline_plugin->values.empty();
-    if (!have_scripts && !have_plugins)
+    // Beckhoffcode: the exported file is reduced to the Beckhoff subset as the very last step, after any
+    // scripts or plugins, so it always applies on top of them.
+    const auto* flavor_opt    = config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
+    const bool  have_beckhoff = flavor_opt != nullptr && flavor_opt->value == gcfBeckhoffcode;
+    if (!have_scripts && !have_plugins && !have_beckhoff)
         return false;
 
     std::string path;
@@ -503,6 +508,10 @@ static bool run_post_process_scripts_impl(
         // exception is handled by the catch below, which removes the temp copy.
         if (have_plugins) {
             run_post_process_plugins(*slicing_pipeline_plugin, config.opt<ConfigOptionStrings>("plugins"), path, host, output_name, config);
+        }
+        if (have_beckhoff) {
+            BOOST_LOG_TRIVIAL(info) << "Converting " << path << " to Beckhoffcode";
+            beckhoff_code_convert_file(path);
         }
     } catch (...) {
         remove_output_name_file();
