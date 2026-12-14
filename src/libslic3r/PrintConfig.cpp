@@ -248,7 +248,8 @@ static t_config_enum_values s_keys_map_GCodeFlavor {
     { "smoothie",       gcfSmoothie },
     { "mach3",          gcfMach3 },
     { "machinekit",     gcfMachinekit },
-    { "no-extrusion",   gcfNoExtrusion }
+    { "no-extrusion",   gcfNoExtrusion },
+    { "beckhoffcode",   gcfBeckhoffcode }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(GCodeFlavor)
 
@@ -5034,6 +5035,7 @@ void PrintConfigDef::init_fff_params()
     //def->enum_values.push_back("machinekit");
     //def->enum_values.push_back("smoothie");
     //def->enum_values.push_back("no-extrusion");
+    def->enum_values.push_back("beckhoffcode");
     def->enum_labels.push_back(L("Marlin (legacy)"));
     def->enum_labels.push_back(L("Klipper"));
     def->enum_labels.push_back("RepRapFirmware");
@@ -5047,9 +5049,11 @@ void PrintConfigDef::init_fff_params()
     //def->enum_labels.push_back("Machinekit");
     //def->enum_labels.push_back("Smoothie");
     //def->enum_labels.push_back(L("No extrusion"));
+    def->enum_labels.push_back("Beckhoffcode");
     def->mode = comAdvanced;
     def->readonly = false;
-    def->set_default_value(new ConfigOptionEnum<GCodeFlavor>(gcfMarlinLegacy));
+    // Beckhoffcode is the factory default: a fresh configuration slices straight to the Beckhoff format.
+    def->set_default_value(new ConfigOptionEnum<GCodeFlavor>(gcfBeckhoffcode));
 
     def = this->add("gcode_skip_config_block", coBool);
     def->label = L("Skip G-code config block");
