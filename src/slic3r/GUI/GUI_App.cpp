@@ -2751,7 +2751,9 @@ void GUI_App::init_webview_runtime()
 void GUI_App::init_app_config()
 {
 	// Profiles for the alpha are stored into the PrusaSlicer-alpha directory to not mix with the current release.
-    SetAppName(SLIC3R_APP_KEY);
+    // 3DKGslicer keeps its own data directory (e.g. %APPDATA%\3DKGslicer) so it never mixes with an installed OrcaSlicer.
+    // SLIC3R_APP_KEY is still used for the translation catalog and file names.
+    SetAppName(SLIC3R_APP_NAME);
 //	SetAppName(SLIC3R_APP_KEY "-alpha");
 //  SetAppName(SLIC3R_APP_KEY "-beta");
 //	SetAppDisplayName(SLIC3R_APP_NAME);
