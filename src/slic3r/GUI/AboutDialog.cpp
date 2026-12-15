@@ -287,6 +287,10 @@ AboutDialog::AboutDialog()
     text_sizer_horiz->Add( 0, 0, 0, wxLEFT, FromDIP(20));
 
     std::vector<wxString> text_list;
+    // 3DKGslicer: attribution and licence notice (OrcaSlicer is licensed under the GNU AGPL v3.0).
+    text_list.push_back(wxString::Format(
+        _L("%s is a modified version of OrcaSlicer (https://github.com/OrcaSlicer/OrcaSlicer). It is free software under the GNU Affero General Public License v3.0 and comes WITHOUT ANY WARRANTY. The source code of this version is available at https://github.com/mostub/orcaslicer. This is not the official OrcaSlicer and is not supported by the OrcaSlicer project."),
+        SLIC3R_APP_NAME));
     text_list.push_back(_L("Open-source slicing stands on a tradition of collaboration and attribution. Slic3r, created by Alessandro Ranellucci and the RepRap community, laid the foundation. PrusaSlicer by Prusa Research built on that work, Bambu Studio forked from PrusaSlicer, and SuperSlicer extended it with community-driven enhancements. Each project carried the work of its predecessors forward, crediting those who came before."));
     text_list.push_back(_L("OrcaSlicer began in that same spirit, drawing from PrusaSlicer, BambuStudio, SuperSlicer, and CuraSlicer. But it has since grown far beyond its origins — introducing advanced calibration tools, precise wall and seam control and hundreds of other features."));
     text_list.push_back(_L("Today, OrcaSlicer is the most widely used and actively developed open-source slicer in the 3D printing community. Many of its innovations have been adopted by other slicers, making it a driving force for the entire industry."));
