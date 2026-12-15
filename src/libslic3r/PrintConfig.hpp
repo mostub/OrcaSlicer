@@ -55,6 +55,9 @@ enum GCodeFlavor : unsigned char {
     gcfRepRapFirmware, 
     gcfRepetier, 
     gcfMarlinFirmware, 
+    // The G-code flavor combo box selects its entry by this numeric value, so a flavor that is offered in the
+    // list (see the gcode_flavor enum_values in PrintConfig.cpp) must sit at the position it has there.
+    gcfBeckhoffcode,
     gcfRepRapSprinter, 
     gcfTeacup, 
     gcfMakerWare, 
@@ -62,8 +65,7 @@ enum GCodeFlavor : unsigned char {
     gcfMach3, 
     gcfMachinekit,
     gcfSmoothie, 
-    gcfNoExtrusion,
-    gcfBeckhoffcode
+    gcfNoExtrusion
 };
 
 // How a filament is used across the model.
