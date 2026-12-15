@@ -44,3 +44,13 @@ TEST_CASE("Beckhoffcode is the default G-code flavor", "[BeckhoffCode]")
     CHECK(config.opt_enum<GCodeFlavor>("gcode_flavor") == gcfBeckhoffcode);
     CHECK(config.opt_serialize("gcode_flavor") == "beckhoffcode");
 }
+
+TEST_CASE("G-code flavor combo box entries match the enum values", "[BeckhoffCode]")
+{
+    // The GUI uses the enum value as the index into the list of offered flavors.
+    const ConfigOptionDef *def = print_config_def.get("gcode_flavor");
+    REQUIRE(def != nullptr);
+    REQUIRE(def->enum_keys_map != nullptr);
+    for (size_t i = 0; i < def->enum_values.size(); ++i)
+        CHECK(def->enum_keys_map->at(def->enum_values[i]) == int(i));
+}
