@@ -132,12 +132,12 @@ StepMeshDialog::StepMeshDialog(wxWindow* parent, Slic3r::Step& file, double line
 
     // bSizer->Add(overlay_panel, 0, wxALIGN_CENTER | wxALL, 10);
 
-    auto tip_frame = new RoundedRectangle(this, StateColor::darkModeColorFor(wxColour("#F1F1F1")), wxDefaultPosition, wxSize(-1,-1), 6, 0);
+    auto tip_frame = new RoundedRectangle(this, StateColor::darkModeColorFor(wxColour("#739376")), wxDefaultPosition, wxSize(-1,-1), 6, 0);
 
     wxBoxSizer* tips_sizer = new wxBoxSizer(wxHORIZONTAL);
     wxStaticText* info = new wxStaticText(tip_frame, wxID_ANY, _L("Smaller linear and angular deflections result in higher-quality transformations but increase the processing time."));
     info->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#363636")));
-    info->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#F1F1F1")));
+    info->SetBackgroundColour(StateColor::darkModeColorFor(wxColour("#739376")));
     info->SetFont(::Label::Body_14);
     info->Wrap(FromDIP(450));
 

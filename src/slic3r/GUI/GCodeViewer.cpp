@@ -10,6 +10,8 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/BeckhoffCode.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/IMEXZones.hpp"
 //BBS: add convex hull logic for toolpath check
@@ -100,6 +102,8 @@
 #include <algorithm>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
+#include <boost/filesystem.hpp>
 #include <cmath>
 #include <chrono>
 #include <Eigen/Geometry>
@@ -908,7 +912,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
     }
 }
 
-void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends)
+void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode)
 {
     assert(! m_file.is_open());
     if (m_file.is_open())
@@ -916,6 +920,44 @@ void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& fil
 
     m_filename   = filename;
     m_lines_ends = lines_ends;
+    m_line_map.clear();
+    m_converted_file.clear();
+
+    if (as_beckhoffcode) {
+        // Show the text the way it is saved: convert the generated G-code into a second file and map the
+        // window to it. On any error the window falls back to the generated G-code.
+        try {
+            std::ostringstream converted;
+            std::vector<size_t> line_map;
+            {
+                boost::nowide::ifstream in(filename, std::ios::in | std::ios::binary);
+                if (!in)
+                    throw std::runtime_error("cannot read " + filename);
+                beckhoff_code_convert(in, converted, &line_map);
+            }
+            const std::string text = converted.str();
+            std::vector<size_t> ends;
+            for (size_t pos = 0; pos < text.size(); ++pos)
+                if (text[pos] == '\n')
+                    ends.push_back(pos + 1);
+            const std::string view_file = filename + ".beckhoff_view";
+            {
+                boost::nowide::ofstream out(view_file, std::ios::out | std::ios::binary | std::ios::trunc);
+                out.write(text.data(), std::streamsize(text.size()));
+                out.flush();
+                if (!out)
+                    throw std::runtime_error("cannot write " + view_file);
+            }
+            m_converted_file = view_file;
+            m_filename       = view_file;
+            m_lines_ends     = std::move(ends);
+            m_line_map       = std::move(line_map);
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(warning) << "G-code window: Beckhoffcode view not available: " << ex.what();
+            m_line_map.clear();
+            m_converted_file.clear();
+        }
+    }
 
     m_selected_line_id = 0;
     m_last_lines_size = 0;
@@ -1004,6 +1046,10 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
 
     if (!wxGetApp().show_gcode_window() || m_filename.empty() || m_lines_ends.empty() || curr_line_id == 0)
         return;
+
+    // Beckhoffcode view: follow the converted text instead of the generated G-code.
+    if (!m_line_map.empty())
+        curr_line_id = m_line_map[std::min<size_t>(curr_line_id, m_line_map.size()) - 1];
 
     // window height
     const float wnd_height = bottom - top;
@@ -1147,6 +1193,11 @@ void GCodeViewer::SequentialView::GCodeWindow::stop_mapping_file()
     if (m_file.is_open()) {
         m_file.close();
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": finished mapping file " << m_filename;
+    }
+    if (!m_converted_file.empty()) {
+        boost::system::error_code ec;
+        boost::filesystem::remove(m_converted_file, ec);
+        m_converted_file.clear();
     }
 }
 void GCodeViewer::SequentialView::render_marker(const bool has_render_path, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type)
@@ -1824,7 +1875,11 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     }
     m_only_gcode_in_preview = only_gcode;
 
-    m_sequential_view.gcode_window.load_gcode(gcode_result.filename, gcode_result.lines_ends);
+    // Beckhoffcode is written when the G-code is saved or sent; the window shows that saved text.
+    const bool show_beckhoffcode = !wxGetApp().is_gcode_viewer() && wxGetApp().preset_bundle != nullptr &&
+        wxGetApp().preset_bundle->printers.get_edited_preset().config.has("gcode_flavor") &&
+        wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_enum<GCodeFlavor>("gcode_flavor") == gcfBeckhoffcode;
+    m_sequential_view.gcode_window.load_gcode(gcode_result.filename, gcode_result.lines_ends, show_beckhoffcode);
 
     //BBS: add only gcode mode
     //if (wxGetApp().is_gcode_viewer())

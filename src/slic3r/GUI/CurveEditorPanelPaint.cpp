@@ -31,7 +31,7 @@ void CurveEditorPanel::paint_chart()
     const int gap = FromDIP(8), tick_size = FromDIP(2), label_gap = FromDIP(2);
     const int bottom = top + height;
     const bool dark = wxGetApp().dark_mode();
-    const wxColour colour("#009688");
+    const wxColour colour("#7DBB09");
     const wxColour accent(dark ? "#223C3C" : "#BFE1DE");
     std::vector<wxPoint> curve;
     std::vector<double> curve_factors;
@@ -160,7 +160,7 @@ void CurveEditorPanel::paint_chart()
         if (y < gap)
             y = position.y + 2 * gap;
         y = std::clamp(y, gap, std::max(gap, client_size.y - box_size.y - gap));
-        dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#F1F1F1"))));
+        dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#739376"))));
         dc.SetPen(wxPen(accent, 1));
         dc.DrawRoundedRectangle(wxRect(wxPoint(x, y), box_size), FromDIP(4));
         dc.DrawLabel(text, wxRect(wxPoint(x + gap, y + gap), text_size));

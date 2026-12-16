@@ -2,6 +2,7 @@
 
 #include <iosfwd>
 #include <string>
+#include <vector>
 
 namespace Slic3r {
 
@@ -16,7 +17,9 @@ namespace Slic3r {
 //   unchanged value repeats the previous output value. Moves without E stay without E. M82 / M83 select
 //   absolute / relative input E, G92 E only resets the reference of the input, never the output value.
 // - Numbers are written with at most 5 decimals, trailing zeros removed.
-void beckhoff_code_convert(std::istream &in, std::ostream &out);
+// If `line_map` is given, it receives one entry per input line: the 1-based number of the last output
+// line written up to and including that input line (the G-code window uses it to follow the converted text).
+void beckhoff_code_convert(std::istream &in, std::ostream &out, std::vector<size_t> *line_map = nullptr);
 
 // Rewrites the G-code file at `path` in place (via a temporary file next to it).
 // Throws Slic3r::RuntimeError on I/O errors.

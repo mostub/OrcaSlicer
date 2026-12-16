@@ -150,6 +150,10 @@ public:
             boost::iostreams::mapped_file_source m_file;
             // map for accessing data in file by line number
             std::vector<size_t> m_lines_ends;
+            // Beckhoffcode: the window shows the text as it is saved. m_line_map gives, for every line of the
+            // generated G-code, the number of the matching line of the converted text (in m_filename).
+            std::vector<size_t> m_line_map;
+            std::string         m_converted_file;
             // current visible lines
             std::vector<Line> m_lines;
 
@@ -157,11 +161,13 @@ public:
             float m_scale = 1.0f;
             GCodeWindow() = default;
             ~GCodeWindow() { stop_mapping_file(); }
-            void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends);
+            void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode = false);
             void reset() {
                 stop_mapping_file();
                 m_lines_ends.clear();
                 m_lines_ends.shrink_to_fit();
+                m_line_map.clear();
+                m_line_map.shrink_to_fit();
                 m_lines.clear();
                 m_lines.shrink_to_fit();
                 m_filename.clear();

@@ -88,14 +88,15 @@ int find_axis_token(const std::vector<Token> &tokens, char letter, double &value
 class Converter
 {
 public:
-    void process(const std::string &raw, std::ostream &out)
+    // Returns true if an output line was written.
+    bool process(const std::string &raw, std::ostream &out)
     {
         std::string line = raw;
         if (auto pos = line.find(';'); pos != std::string::npos)
             line.erase(pos);
         std::vector<Token> tokens = tokenize(line);
         if (tokens.empty())
-            return;
+            return false;
         // Trim the line to its first and last token.
         line = line.substr(tokens.front().begin, tokens.back().end - tokens.front().begin);
         const size_t shift = tokens.front().begin;
@@ -110,17 +111,17 @@ public:
 
         if (command == "M82") {
             m_absolute = true;
-            return;
+            return false;
         }
         if (command == "M83") {
             m_absolute = false;
-            return;
+            return false;
         }
         if (command == "G92") {
             double e = 0;
             if (find_axis_token(tokens, 'E', e) >= 0)
                 m_last_e = e;
-            return;
+            return false;
         }
 
         std::string normalized;
@@ -131,19 +132,26 @@ public:
         else if (command == "G3" || command == "G03")
             normalized = "G3";
         else
-            return; // everything else is dropped
+            return false; // everything else is dropped
 
-        std::string rest = line.substr(tokens.front().end);
+        // Rebuild the line from its tokens: every numeric word is written the same way
+        // (5 decimals at most, "Z.6" -> "Z0.6", "Y1.0" -> "Y1"), E gets the direction counter value.
         double      e    = 0;
-        int         ei   = find_axis_token(tokens, 'E', e);
-        if (ei >= 0) {
-            std::string text = "E" + format_number(next_e_value(e));
-            // Replace the E token inside `rest` (token offsets are relative to `line`).
-            size_t b = tokens[ei].begin - tokens.front().end;
-            size_t l = tokens[ei].end - tokens[ei].begin;
-            rest.replace(b, l, text);
+        const int   ei   = find_axis_token(tokens, 'E', e);
+        std::string result = normalized;
+        for (size_t i = 1; i < tokens.size(); ++i) {
+            result += ' ';
+            const std::string_view word = tokens[i].view;
+            double                 value = 0;
+            const char             letter = char(std::toupper(static_cast<unsigned char>(word[0])));
+            if (int(i) == ei)
+                result += "E" + format_number(next_e_value(e));
+            else if (word.size() > 1 && std::string_view("XYZFIJKR").find(letter) != std::string_view::npos &&
+                     parse_number(word.substr(1), value))
+                result += std::string(1, letter) + format_number(value);
+            else
+                result += std::string(word);
         }
-        std::string result = normalized + rest;
 
         double f = 0;
         if (find_axis_token(tokens, 'F', f) >= 0)
@@ -153,6 +161,7 @@ public:
             m_f_seen = true;
         }
         out << result << '\n';
+        return true;
     }
 
 private:
@@ -185,15 +194,19 @@ private:
 
 } // namespace
 
-void beckhoff_code_convert(std::istream &in, std::ostream &out)
+void beckhoff_code_convert(std::istream &in, std::ostream &out, std::vector<size_t> *line_map)
 {
     out << "G90\nM82\n";
+    size_t out_lines = 2;
     Converter   converter;
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        converter.process(line, out);
+        if (converter.process(line, out))
+            ++out_lines;
+        if (line_map)
+            line_map->push_back(out_lines);
     }
     out << "M30\n";
 }
