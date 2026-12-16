@@ -1317,7 +1317,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         "min_length_factor", "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution",
         "wall_maximum_deviation"})
         toggle_line(el, false);
-    toggle_field("detect_thin_wall", true);
+    // The classic walls always lay one line along a wall narrower than one, see outer_wall_overlap.
+    toggle_line("detect_thin_wall", false);
 
     // Orca
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");

@@ -1967,7 +1967,9 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("How much the outer wall and the first inner wall overlap, as a share of their line width. "
                        "0% places the lines side by side, which keeps the outer dimensions precise. "
-                       "100% places them on top of each other.");
+                       "100% places them on top of each other.\n\n"
+                       "Where a wall is too narrow for its lines, they move outwards to keep their spacing, and the part "
+                       "grows there. Where it is narrower than one line, one line runs along its middle.");
     def->sidetext = "%";
     def->min = 0;
     def->max = 100;

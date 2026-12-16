@@ -44,7 +44,6 @@
 #include "MultiMaterialSegmentation.hpp"
 #include "SurfaceCollection.hpp"
 static const int overhang_sampling_number = 6;
-static const double narrow_loop_length_threshold = 10;
 //BBS: when the width of expolygon is smaller than
 //ext_perimeter_width + ext_perimeter_spacing  * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE),
 //we think it's small detail area and will generate smaller line width for it
@@ -1485,6 +1484,89 @@ static void defer_unsupported_loops(const PerimeterGenerator &perimeter_generato
             loop->print_after_infill = true;
 }
 
+// ORCA: grows the slices where they are too narrow for their walls to the width wall_cross_section() gives, around the
+// medial axis of the narrow parts, and only there. The medial axis keeps to parts between facing edges, so corners
+// do not grow. Coordinates are scaled.
+static ExPolygons grow_for_walls(const ExPolygons &slices, int loops, const WallSpacings &spacings)
+{
+    // Wider than this, every shell has room for its two lines.
+    double max_width = spacings.ext_width + spacings.outer_outer;
+    for (int shell = 1; shell < loops; ++ shell) {
+        const double centerline = 0.5 * spacings.ext_width + spacings.outer_inner + (shell - 1) * spacings.inner;
+        max_width = std::max(max_width, 2. * centerline + spacings.inner);
+    }
+    const ExPolygons narrow = diff_ex(slices, opening_ex(slices, float(0.5 * max_width)));
+    if (narrow.empty())
+        return slices;
+    ThickPolylines axes;
+    for (const ExPolygon &expolygon : narrow)
+        expolygon.medial_axis(0.5 * spacings.ext_width, max_width, &axes);
+    if (axes.empty())
+        return slices;
+    // The medial axis runs on to the edge of the narrow part. Only where the model holds an outer line does it grow.
+    const ExPolygons centerline_room = offset_ex(slices, -float(0.45 * spacings.ext_width));
+    Polygons grown;
+    for (const ThickPolyline &axis : axes)
+        for (size_t i = 0; i + 1 < axis.points.size(); ++ i) {
+            const double           width_a = axis.width[2 * i];
+            const double           width_b = axis.width[2 * i + 1];
+            const WallCrossSection cs_a    = wall_cross_section(width_a, loops, spacings);
+            const WallCrossSection cs_b    = wall_cross_section(width_b, loops, spacings);
+            if (cs_a.width <= width_a + SCALED_EPSILON && cs_b.width <= width_b + SCALED_EPSILON)
+                continue; // room enough
+            const Polylines centerline = intersection_pl(Polylines{ Polyline(axis.points[i], axis.points[i + 1]) }, centerline_room);
+            const double    radius     = 0.5 * std::max(cs_a.width, cs_b.width);
+            if (! centerline.empty())
+                append(grown, offset(centerline, float(radius), jtRound, 0.01 * radius, etOpenRound));
+        }
+    return grown.empty() ? slices : union_ex(slices, grown);
+}
+
+// ORCA: single lines of an inner shell, along the middle of the room the last shell `region` left where the shell
+// `next` has no room for two lines, `distance` from the lines on both sides. grow_for_walls() made that room twice
+// `distance` wide. Narrower room, where the shell has no line, is left out.
+static Polylines inner_middle_lines(const ExPolygons &region, const ExPolygons &next, coord_t distance, coord_t min_spacing)
+{
+    const ExPolygons room = diff_ex(region, offset(next, float(distance) + ClipperSafetyOffset));
+    if (room.empty())
+        return {};
+    ThickPolylines axes;
+    for (const ExPolygon &expolygon : room)
+        expolygon.medial_axis(double(distance), 2. * distance + min_spacing, &axes);
+    if (axes.empty())
+        return {};
+    Polylines lines;
+    for (ThickPolyline &axis : axes)
+        lines.emplace_back(std::move(axis.points));
+    // The medial axis runs on to the edge of the room. Keep the parts where the room is at least `distance` wide.
+    lines = intersection_pl(lines, offset(region, -float(0.5 * distance)));
+    // Clipping may cut a line around a ring open: join the pieces again, and close what ends where it starts.
+    const double joint = double(SCALED_EPSILON) * 10.;
+    for (size_t i = 0; i < lines.size(); ++ i)
+        for (size_t j = i + 1; j < lines.size(); ++ j) {
+            Polyline &a = lines[i];
+            Polyline &b = lines[j];
+            if ((a.last_point() - b.first_point()).cast<double>().norm() > joint) {
+                if ((a.last_point() - b.last_point()).cast<double>().norm() <= joint)
+                    b.reverse();
+                else if ((a.first_point() - b.last_point()).cast<double>().norm() <= joint)
+                    std::swap(a, b);
+                else if ((a.first_point() - b.first_point()).cast<double>().norm() <= joint)
+                    a.reverse();
+                else
+                    continue;
+            }
+            a.points.insert(a.points.end(), b.points.begin() + 1, b.points.end());
+            lines.erase(lines.begin() + j);
+            j = i; // look again from the next one
+        }
+    for (Polyline &line : lines)
+        if (line.size() > 3 && line.first_point() != line.last_point() &&
+            (line.first_point() - line.last_point()).cast<double>().norm() <= double(distance) && line.length() > 4. * distance)
+            line.points.push_back(line.first_point());
+    return lines;
+}
+
 void PerimeterGenerator::process_classic()
 {
     group_region_by_fuzzify(*this);
@@ -1503,6 +1585,11 @@ void PerimeterGenerator::process_classic()
     // spaced before they are ordered, so the sequence does not change where they lie.
     coord_t ext_perimeter_spacing2  = scaled<coord_t>(outer_wall_spacing(this->ext_perimeter_flow.width(), this->perimeter_flow.width(),
                                                                          0.01 * config->outer_wall_overlap.value));
+    // Two outer walls facing each other across a thin wall overlap as much.
+    const WallSpacings wall_spacings{ double(ext_perimeter_width),
+                                      scaled<double>(outer_wall_spacing(this->ext_perimeter_flow.width(), this->ext_perimeter_flow.width(),
+                                                                        0.01 * config->outer_wall_overlap.value)),
+                                      double(ext_perimeter_spacing2), double(perimeter_spacing) };
 
     // overhang perimeters
     m_mm3_per_mm_overhang      		= this->overhang_flow.mm3_per_mm();
@@ -1524,19 +1611,13 @@ void PerimeterGenerator::process_classic()
     // with some tolerance in order to avoid triggering medial axis when
     // some squishing might work. Loops are still spaced by the entire
     // flow spacing; this only applies to collapsing parts.
-    // For ext_min_spacing we use the ext_perimeter_spacing calculated for two adjacent
-    // external loops (which is the correct way) instead of using ext_perimeter_spacing2
-    // which is the spacing between external and internal, which is not correct
-    // and would make the collapsing (thus the details resolution) dependent on
-    // internal flow which is unrelated.
+    // ORCA: the outer wall no longer collapses, grow_for_walls() makes room for it instead.
     coord_t min_spacing         = coord_t(perimeter_spacing      * (1 - INSET_OVERLAP_TOLERANCE));
-    coord_t ext_min_spacing     = coord_t(ext_perimeter_spacing  * (1 - INSET_OVERLAP_TOLERANCE));
     bool    has_gap_fill 		= this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
     // ORCA: Use the smaller width as the lower bound to avoid overestimating safe overlap
     const double gap_fill_min_width = 0.2 * std::min(perimeter_width, ext_perimeter_width) * (1 - INSET_OVERLAP_TOLERANCE);
 
     // BBS: this flow is for smaller external perimeter for small area
-    coord_t ext_min_spacing_smaller = coord_t(ext_perimeter_spacing * (1 - SMALLER_EXT_INSET_OVERLAP_TOLERANCE));
     this->smaller_ext_perimeter_flow = this->ext_perimeter_flow;
     // BBS: to be checked
     this->smaller_ext_perimeter_flow = this->smaller_ext_perimeter_flow.with_width(SCALING_FACTOR *
@@ -1600,51 +1681,28 @@ void PerimeterGenerator::process_classic()
             std::vector<PerimeterGeneratorLoops> contours(loop_number+1);    // depth => loops
             std::vector<PerimeterGeneratorLoops> holes(loop_number+1);       // depth => loops
             ThickPolylines thin_walls;
+            std::vector<Polylines> middle_lines(loop_number + 1);    // depth => single inner lines, see inner_middle_lines()
             // we loop one time more than needed in order to find gaps after the last perimeter was applied
             for (int i = 0;; ++ i) {  // outer loop is 0
                 // Calculate next onion shell of perimeters.
                 ExPolygons offsets;
                 ExPolygons offsets_with_smaller_width;
                 if (i == 0) {
-                    // look for thin walls
-                    if (this->config->detect_thin_wall) {
-                        // the minimum thickness of a single loop is:
-                        // ext_width/2 + ext_spacing/2 + spacing/2 + width/2
-                        offsets = offset2_ex(last,
-                            -float(ext_perimeter_width / 2. + ext_min_spacing / 2. - 1),
-                            +float(ext_min_spacing / 2. - 1));
-                        // the following offset2 ensures almost nothing in @thin_walls is narrower than $min_width
-                        // (actually, something larger than that still may exist due to mitering or other causes)
-                        coord_t min_width = coord_t(scale_(this->ext_perimeter_flow.nozzle_diameter() / 3));
-                        ExPolygons expp = opening_ex(
-                            // medial axis requires non-overlapping geometry
-                            diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset)),
-                            float(min_width / 2.));
-                        // the maximum thickness of our thin wall area is equal to the minimum thickness of a single loop
-                        for (ExPolygon &ex : expp)
-                            ex.medial_axis(min_width, ext_perimeter_width + ext_perimeter_spacing2, &thin_walls);
-                    } else {
-                        coord_t ext_perimeter_smaller_width = this->smaller_ext_perimeter_flow.scaled_width();
-                        for (const ExPolygon& expolygon : last) {
-                            // BBS: judge whether it's narrow but not too long island which is hard to place two line
-                            ExPolygons expolys;
-                            expolys.push_back(expolygon);
-                            ExPolygons offset_result = offset2_ex(expolys,
-                                -float(ext_perimeter_width / 2. + ext_min_spacing_smaller / 2.),
-                                +float(ext_min_spacing_smaller / 2.));
-                            if (offset_result.empty() &&
-                                expolygon.area() < (double)(ext_perimeter_width + ext_min_spacing_smaller) * scale_(narrow_loop_length_threshold)) {
-                                // BBS: for narrow external loop, use smaller line width
-                                ExPolygons temp_result = offset_ex(expolygon, -float(ext_perimeter_smaller_width / 2.));
-                                offsets_with_smaller_width.insert(offsets_with_smaller_width.end(), temp_result.begin(), temp_result.end());
-                            }
-                            else {
-                                //BBS: for not narrow loop, use normal external perimeter line width
-                                ExPolygons temp_result = offset_ex(expolygon, -float(ext_perimeter_width / 2.));
-                                offsets.insert(offsets.end(), temp_result.begin(), temp_result.end());
-                            }
-                        }
-                    }
+                    // ORCA: the walls keep their lines where the model is too narrow for them. The model grows there
+                    // first, so the shells below keep their spacing, see wall_cross_section().
+                    last    = grow_for_walls(last, loop_number + 1, wall_spacings);
+                    offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
+                    // Narrower than one outer line: one line of the outer wall width along the middle.
+                    // The opening keeps the medial axis off slivers narrower than min_width.
+                    coord_t    min_width = coord_t(scale_(this->ext_perimeter_flow.nozzle_diameter() / 3));
+                    ExPolygons expp      = opening_ex(
+                        // medial axis requires non-overlapping geometry
+                        diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset)),
+                        float(min_width / 2.));
+                    for (ExPolygon &ex : expp)
+                        ex.medial_axis(min_width, ext_perimeter_width, &thin_walls);
+                    for (ThickPolyline &thin_wall : thin_walls)
+                        std::fill(thin_wall.width.begin(), thin_wall.width.end(), double(ext_perimeter_width));
                     if (m_spiral_vase && (offsets.size() > 1 || offsets_with_smaller_width.size() > 1)) {
                         // Remove all but the largest area polygon.
                         keep_largest_contour_only(offsets);
@@ -1681,6 +1739,14 @@ void PerimeterGenerator::process_classic()
                     offsets = offset2_ex(last,
                         -float(distance + min_spacing / 2. - 1.),
                         float(min_spacing / 2. - 1.));
+                    // ORCA: where the last shell left room for one line of this shell only, it runs along the middle,
+                    // at its distance from the lines on both sides. grow_for_walls() made the room just that wide.
+                    Polygons middle_band;
+                    if (i <= loop_number) {
+                        middle_lines[i] = inner_middle_lines(last, offsets, distance, min_spacing);
+                        if (! middle_lines[i].empty())
+                            middle_band = offset(middle_lines[i], float(0.5 * distance + 10));
+                    }
                     // look for gaps
                     if (has_gap_fill)
                         // not using safety offset here would "detect" very narrow gaps
@@ -1688,7 +1754,7 @@ void PerimeterGenerator::process_classic()
                         // won't be able to fill but we'd still remove from infill area
                         append(gaps, diff_ex(
                             offset(last,    - float(0.5 * distance)),
-                            offset(offsets,   float(0.5 * distance + 10))));  // safety offset
+                            union_(offset(offsets, float(0.5 * distance + 10)), middle_band)));  // safety offset
                 }
                 if (offsets.empty() && offsets_with_smaller_width.empty()) {
                     // Store the number of loops actually generated.
@@ -1909,6 +1975,31 @@ void PerimeterGenerator::process_classic()
             const PerimeterGeneratorLoops &island_loops = contours.front();
             const bool narrow_wall_hole_island = island_loops.size() == 1 && island_loops.front().children.size() == 1 &&
                                                  island_loops.front().children.front().is_narrow_wall_hole;
+            // ORCA: the single inner lines, see inner_middle_lines(). Innermost first as the loops are, so the wall
+            // sequence orders them too. Beside a narrow wall hole Inner/Outer/Inner prints them last, as the middle wall
+            // Arachne shares between both sides.
+            const bool middle_lines_last = narrow_wall_hole_island && this->config->wall_sequence == WallSequence::InnerOuterInner &&
+                                           layer_id > 0;
+            for (int d = 1; d < int(middle_lines.size()); ++ d)
+                for (Polyline &line : middle_lines[d]) {
+                    if (line.size() < 2)
+                        continue;
+                    ExtrusionPath path(erPerimeter, m_mm3_per_mm, float(this->perimeter_flow.width()), float(this->layer_height));
+                    path.polyline = Polyline3(line);
+                    ExtrusionEntity *entity;
+                    if (line.size() > 3 && line.first_point() == line.last_point()) {
+                        // Around a ring: a loop like the walls beside it.
+                        auto *loop = new ExtrusionLoop(ExtrusionPaths{ std::move(path) });
+                        loop->make_counter_clockwise();
+                        entity = loop;
+                    } else
+                        entity = new ExtrusionPath(std::move(path));
+                    entity->inset_idx = d;
+                    if (middle_lines_last)
+                        entities.entities.push_back(entity);
+                    else
+                        entities.entities.insert(entities.entities.begin(), entity);
+                }
             if (is_outer_wall_first || this->outer_walls_first_for_brim())
                 entities.reverse();
             // Orca: sandwich mode. Apply after 1st layer.

@@ -1661,8 +1661,9 @@ std::string wall_order(const std::vector<TubeLoop> &loops)
 } // namespace
 
 // Each side of a tube wall prints its walls in the order the wall sequence asks for, from two walls a side up to
-// four. The inner wall Arachne lays in the middle of a wall too narrow for a pair of them is an inner wall of both
-// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there.
+// four. The inner wall laid in the middle of a wall too narrow for a pair of them is an inner wall of both sides.
+// Arachne narrows its walls to fit, Classic moves them outwards (see wall_cross_section()): at 2.5mm the third pair
+// of Classic walls is short of room, and the tube wall grows for it.
 TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order", "[Perimeters]")
 {
     struct TubeWall {
@@ -1673,7 +1674,7 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
         int    classic_walls;
     };
     const TubeWall tube = GENERATE(values<TubeWall>({
-        { 1.5, 3, 2, 1 }, { 2.0, 2, 2, 2 }, { 2.5, 3, 3, 2 }, { 3.0, 3, 3, 3 }, { 4.0, 4, 4, 4 } }));
+        { 1.5, 3, 2, 2 }, { 2.0, 2, 2, 2 }, { 2.5, 3, 3, 3 }, { 3.0, 3, 3, 3 }, { 4.0, 4, 4, 4 } }));
     const char       *wall_generator = GENERATE("classic", "arachne");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(tube.wall, tube.wall_loops, wall_generator, wall_sequence);
@@ -1724,9 +1725,8 @@ TEST_CASE("A thin wall hole is printed before the contour unless the outer walls
     }
 }
 
-// A 1.5mm tube wall leaves Inner/Outer/Inner no third wall to sandwich, only the inner wall Arachne lays in the middle
-// for both sides, or Classic's gap fill. Past the first layer it prints the hole first, then the contour, then the
-// middle.
+// A 1.5mm tube wall leaves Inner/Outer/Inner no third wall to sandwich, only the inner wall in the middle for both
+// sides. Past the first layer it prints the hole first, then the contour, then the middle.
 TEST_CASE("Inner/Outer/Inner prints the hole of a narrow tube wall first and the middle last", "[Perimeters]")
 {
     const char *wall_generator = GENERATE("classic", "arachne");
@@ -1740,8 +1740,7 @@ TEST_CASE("Inner/Outer/Inner prints the hole of a narrow tube wall first and the
     const std::vector<std::vector<TubeLoop>> layers = tube_loops(print, 1.5);
     REQUIRE(layers.size() == 10);
 
-    // Classic's gap fill is not a wall loop, and goes after the walls.
-    const std::string expected = std::string(wall_generator) == "arachne" ? "h0 c0 m1" : "h0 c0";
+    const std::string expected = "h0 c0 m1";
     for (size_t i = 1; i < layers.size(); ++ i) {
         CAPTURE(i);
         CHECK(wall_order(layers[i]) == expected);
@@ -2093,4 +2092,113 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     // The change does turn the first layer around.
     REQUIRE(before != fresh);
     CHECK(after == fresh);
+}
+
+namespace {
+
+// A 20mm long, 1mm tall strip `width` mm wide, sliced with Classic walls 0.5mm wide at 50% outer wall overlap: two
+// outer walls 0.25mm apart need 0.75mm, an outer and an inner wall are 0.25mm apart too.
+Print &thin_strip(Print &print, Model &model, int wall_loops, double width)
+{
+    DynamicPrintConfig config = tube_config("classic", wall_loops);
+    config.set_deserialize_strict({ { "outer_wall_overlap", "50%" }, { "elefant_foot_compensation", 0. } });
+    ModelObject *object = model.add_object();
+    object->name = "thin_strip.stl";
+    object->add_volume(make_cube(width, 20., 1.), ModelVolumeType::MODEL_PART, false);
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+struct StripWalls {
+    // Across the strip, from the middle of the slice: the reach of the loops of each inset, and of the open walls.
+    std::vector<double> loop_reach;
+    std::vector<double> open_reach;
+    std::vector<int>    open_insets;
+    std::vector<double> open_widths;
+};
+
+// The walls of the third layer of thin_strip(), past any first layer adjustment.
+StripWalls strip_walls(const Print &print)
+{
+    const Layer *layer  = print.objects().front()->layers()[2];
+    const double middle = unscaled<double>(get_extents(layer->lslices).center().x());
+    StripWalls   out;
+    for (const LayerRegion *region : layer->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+            Polyline polyline;
+            if (entity->is_loop())
+                polyline = static_cast<const ExtrusionLoop *>(entity)->polygon().split_at_first_point();
+            else
+                polyline = static_cast<const ExtrusionPath *>(entity)->polyline.to_polyline();
+            double reach = 0.;
+            for (const Point &p : polyline.points)
+                reach = std::max(reach, std::abs(unscaled<double>(p.x()) - middle));
+            if (entity->is_loop()) {
+                if (size_t(entity->inset_idx + 1) > out.loop_reach.size())
+                    out.loop_reach.resize(entity->inset_idx + 1, -1.);
+                out.loop_reach[entity->inset_idx] = std::max(out.loop_reach[entity->inset_idx], reach);
+            } else {
+                out.open_reach.push_back(reach);
+                out.open_insets.push_back(entity->inset_idx);
+                out.open_widths.push_back(static_cast<const ExtrusionPath *>(entity)->width);
+            }
+        }
+    return out;
+}
+
+} // namespace
+
+// 0.6mm is 0.15mm short of the 0.75mm two outer walls need at 50% overlap: both move outwards by 0.075mm, so their
+// centerlines lie 0.125mm either side of the middle, the strip 0.75mm wide.
+TEST_CASE("Two outer walls short of room move outwards to keep their overlap", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    thin_strip(print, model, 1, 0.6);
+    const StripWalls walls = strip_walls(print);
+    REQUIRE(walls.loop_reach.size() == 1);
+    CHECK_THAT(walls.loop_reach[0], Catch::Matchers::WithinAbs(0.125, 0.01));
+    CHECK(walls.open_reach.empty());
+}
+
+// 0.4mm is narrower than one 0.5mm wall: one wall of the outer wall width along the middle, wider than the strip.
+TEST_CASE("A wall narrower than one line gets one line along its middle", "[Perimeters]")
+{
+    const int wall_loops = GENERATE(1, 2);
+    CAPTURE(wall_loops);
+    Print print;
+    Model model;
+    thin_strip(print, model, wall_loops, 0.4);
+    const StripWalls walls = strip_walls(print);
+    CHECK(walls.loop_reach.empty());
+    REQUIRE_FALSE(walls.open_reach.empty());
+    for (size_t i = 0; i < walls.open_reach.size(); ++ i) {
+        CHECK(walls.open_insets[i] <= 0);
+        CHECK_THAT(walls.open_reach[i], Catch::Matchers::WithinAbs(0., 0.01));
+        CHECK_THAT(walls.open_widths[i], Catch::Matchers::WithinAbs(0.5, 0.01));
+    }
+}
+
+// 0.85mm holds the two outer walls and room for an inner wall between them, but not 0.25mm from both: the outer walls
+// move outwards by 0.075mm each, 0.25mm either side of the inner wall along the middle. The strip is 1mm wide.
+TEST_CASE("An inner wall with room for one line runs along the middle between the outer walls", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    thin_strip(print, model, 2, 0.85);
+    const StripWalls walls = strip_walls(print);
+    REQUIRE(walls.loop_reach.size() == 1);
+    CHECK_THAT(walls.loop_reach[0], Catch::Matchers::WithinAbs(0.25, 0.01));
+    REQUIRE_FALSE(walls.open_reach.empty());
+    for (size_t i = 0; i < walls.open_reach.size(); ++ i) {
+        CHECK(walls.open_insets[i] == 1);
+        CHECK_THAT(walls.open_reach[i], Catch::Matchers::WithinAbs(0., 0.01));
+    }
 }
