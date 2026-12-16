@@ -54,3 +54,10 @@ TEST_CASE("G-code flavor combo box entries match the enum values", "[BeckhoffCod
     for (size_t i = 0; i < def->enum_values.size(); ++i)
         CHECK(def->enum_keys_map->at(def->enum_values[i]) == int(i));
 }
+
+TEST_CASE("Beckhoffcode writes every number the same way", "[BeckhoffCode]")
+{
+    const std::string in = "G1 Z.6\nG1 X119.418 Y109.505 Z.6 F9000\nG1 X205.0 Y1.0 F1000.0\nG2 X-.5 Y10 I.25 J-1.50000 E1\n";
+    CHECK(convert(in) == "G90\nM82\nG1 Z0.6 F1000\nG1 X119.418 Y109.505 Z0.6 F9000\nG1 X205 Y1 F1000\n"
+                         "G2 X-0.5 Y10 I0.25 J-1.5 E0.00001\nM30\n");
+}
