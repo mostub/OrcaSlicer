@@ -133,17 +133,24 @@ public:
         else
             return; // everything else is dropped
 
-        std::string rest = line.substr(tokens.front().end);
+        // Rebuild the line from its tokens: every numeric word is written the same way
+        // (5 decimals at most, "Z.6" -> "Z0.6", "Y1.0" -> "Y1"), E gets the direction counter value.
         double      e    = 0;
-        int         ei   = find_axis_token(tokens, 'E', e);
-        if (ei >= 0) {
-            std::string text = "E" + format_number(next_e_value(e));
-            // Replace the E token inside `rest` (token offsets are relative to `line`).
-            size_t b = tokens[ei].begin - tokens.front().end;
-            size_t l = tokens[ei].end - tokens[ei].begin;
-            rest.replace(b, l, text);
+        const int   ei   = find_axis_token(tokens, 'E', e);
+        std::string result = normalized;
+        for (size_t i = 1; i < tokens.size(); ++i) {
+            result += ' ';
+            const std::string_view word = tokens[i].view;
+            double                 value = 0;
+            const char             letter = char(std::toupper(static_cast<unsigned char>(word[0])));
+            if (int(i) == ei)
+                result += "E" + format_number(next_e_value(e));
+            else if (word.size() > 1 && std::string_view("XYZFIJKR").find(letter) != std::string_view::npos &&
+                     parse_number(word.substr(1), value))
+                result += std::string(1, letter) + format_number(value);
+            else
+                result += std::string(word);
         }
-        std::string result = normalized + rest;
 
         double f = 0;
         if (find_axis_token(tokens, 'F', f) >= 0)
