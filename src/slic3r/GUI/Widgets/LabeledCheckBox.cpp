@@ -208,7 +208,7 @@ void LabeledCheckBox::TakeFocus()
 void LabeledCheckBox::ShowFocus(bool focused)
 {
     if (!IsBeingDeleted())
-        m_text_box->SetBorderColor(focused ? wxColour("#009688") : GetBackgroundColour());
+        m_text_box->SetBorderColor(focused ? wxColour("#7DBB09") : GetBackgroundColour());
 }
 
 void LabeledCheckBox::UpdateLabelColor()

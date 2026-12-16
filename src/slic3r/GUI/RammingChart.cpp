@@ -32,7 +32,7 @@ void Chart::draw() {
     dc.DrawRectangle(GetClientRect());  // otherwise the background would end up black on windows
 
     dc.SetPen(    wxPen(StateColor::darkModeColorFor(wxColour("#DBDBDB")), 1)); // input box border color
-    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#F1F1F1")))); // sidebar titlebar bg color
+    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#739376")))); // sidebar titlebar bg color
     dc.DrawRectangle(m_rect);
     
     if (visible_area.m_width < 0.499) {
@@ -60,7 +60,7 @@ void Chart::draw() {
     }
     
     // draw draggable buttons
-    dc.SetBrush(StateColor::darkModeColorFor(wxColour("#009688"))); // orca color for draggable circles
+    dc.SetBrush(StateColor::darkModeColorFor(wxColour("#7DBB09"))); // orca color for draggable circles
     dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#363636")), 1));
     for (auto& button : m_buttons)
         //dc.DrawRectangle(math_to_screen(button.get_pos())-wxPoint(side/2.,side/2.), wxSize(side,side));
@@ -127,7 +127,7 @@ void Chart::draw() {
         
         // Draw label background
         dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#DBDBDB")), 1));
-        wxColour bg_color = StateColor::darkModeColorFor(wxColour("#F1F1F1"));
+        wxColour bg_color = StateColor::darkModeColorFor(wxColour("#739376"));
         dc.SetBrush(wxBrush(wxColour(bg_color.Red(), bg_color.Green(), bg_color.Blue(), 204))); // 80% opacity
         wxRect label_rect(label_x - padding, label_y - padding, label_width + (2*padding), label_height + (2*padding));
         dc.DrawRoundedRectangle(label_rect, 2);

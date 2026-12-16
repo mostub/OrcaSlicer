@@ -88,7 +88,7 @@ CameraPopup::CameraPopup(wxWindow *parent)
         if (sz.x <= pen_w || sz.y <= pen_w)
             return;
 
-        dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#009688")), pen_w));
+        dc.SetPen(wxPen(StateColor::darkModeColorFor(wxColour("#7DBB09")), pen_w));
         dc.SetBrush(*wxTRANSPARENT_BRUSH);
 
         // +1 accounts for wxDC's exclusive right/bottom boundary

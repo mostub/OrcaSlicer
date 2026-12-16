@@ -31,11 +31,11 @@
 </filter>
 <linearGradient id="paint0_linear_8469_32467" x1="32.9152" y1="3.99902" x2="32.9152" y2="16.8441" gradientUnits="userSpaceOnUse">
 <stop stop-color="#F8F8F8"/>
-<stop offset="1" stop-color="#F1F1F1"/>
+<stop offset="1" stop-color="#739376"/>
 </linearGradient>
 <linearGradient id="paint1_linear_8469_32467" x1="144.88" y1="8.89697" x2="144.88" y2="33.3867" gradientUnits="userSpaceOnUse">
 <stop stop-color="#F8F8F8"/>
-<stop offset="1" stop-color="#F1F1F1"/>
+<stop offset="1" stop-color="#739376"/>
 </linearGradient>
 </defs>
 </svg>

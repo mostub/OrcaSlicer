@@ -81,7 +81,7 @@ void apply_label_style(wxWindow* control)
 void add_tip(DPIDialog& dialog, wxBoxSizer& sizer, const wxString& text, int wrap_width)
 {
     dialog.SetBackgroundColour(*wxWHITE);
-    const wxColour tip_colour = StateColor::darkModeColorFor(wxColour("#F1F1F1"));
+    const wxColour tip_colour = StateColor::darkModeColorFor(wxColour("#739376"));
     auto* frame = new RoundedRectangle(&dialog, tip_colour, wxDefaultPosition, wxSize(-1, -1), 6, 0);
     auto* tip_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto* info = new wxStaticText(frame, wxID_ANY, text);
