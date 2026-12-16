@@ -470,8 +470,12 @@ void MedialAxis::build(ThickPolylines* polylines)
         m_lines = to_lines(closing_ex({m_expolygon}, float(2. * SCALED_EPSILON)));
         m_vd.construct_voronoi(m_lines.begin(), m_lines.end());
 
-        if (!m_vd.is_valid())
+        if (!m_vd.is_valid()) {
+            // Orca: an invalid diagram misses vertices that its annotation and the walk below follow. Such an ExPolygon
+            // is degenerate, a sliver of next to no area, and gets no medial axis rather than crashing.
             BOOST_LOG_TRIVIAL(error) << "MedialAxis - Invalid Voronoi diagram even after morphological closing.";
+            return;
+        }
     }
 
     Slic3r::Voronoi::annotate_inside_outside(m_vd, m_lines);

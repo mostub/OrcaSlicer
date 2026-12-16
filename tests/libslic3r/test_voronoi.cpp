@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include <libslic3r/Polygon.hpp>
 #include <libslic3r/Polyline.hpp>
+#include "libslic3r/ExPolygon.hpp"
 #include <libslic3r/EdgeGrid.hpp>
 #include <libslic3r/Geometry.hpp>
 
@@ -2170,4 +2171,35 @@ TEST_CASE("Intersecting Voronoi edges", "[Voronoi]")
     };
 
 //    REQUIRE(!has_intersecting_edges(poly, vd));
+}
+
+// A wall slice can leave a sliver of no area that runs out and back over the same points. Its Voronoi diagram cannot
+// be repaired by rotation, and the medial axis builds it again from the sliver closed by a few nanometers.
+static const Polygon zero_area_sliver = {
+    { -110237922, 3537664 }, { -110284940, 3690098 }, { -110408879, 3984085 }, { -110284940, 3690097 },
+};
+
+TEST_CASE("A Voronoi diagram built again reads its new input, not an earlier repair", "[Voronoi]")
+{
+    Lines sliver = to_lines(zero_area_sliver);
+    Lines square = to_lines(Polygon{ { 0, 0 }, { 1000000, 0 }, { 1000000, 1000000 }, { 0, 1000000 } });
+    VD reused;
+    reused.construct_voronoi(sliver.begin(), sliver.end());
+    reused.construct_voronoi(square.begin(), square.end());
+    VD fresh;
+    fresh.construct_voronoi(square.begin(), square.end());
+    CHECK(reused.num_cells() == fresh.num_cells());
+    CHECK(reused.num_edges() == fresh.num_edges());
+    CHECK(reused.is_valid());
+}
+
+TEST_CASE("The medial axis of a sliver of no area is empty and does not throw", "[Voronoi]")
+{
+    const Polygon sliver = GENERATE(zero_area_sliver,
+        Polygon{ { 99932876, 40423029 }, { 99984256, 40936391 }, { 99984256, 40936390 }, { 99932876, 40423028 } },
+        Polygon{ { 69290712, 16742346 }, { 69319349, 17230274 }, { 69454393, 17718200 }, { 69549120, 18206129 },
+                 { 69584195, 18694059 }, { 69549120, 18206130 }, { 69454393, 17718201 }, { 69319348, 17230272 } });
+    ThickPolylines axes;
+    REQUIRE_NOTHROW(ExPolygon(sliver).medial_axis(1250000., 5700000., &axes));
+    CHECK(axes.empty());
 }
