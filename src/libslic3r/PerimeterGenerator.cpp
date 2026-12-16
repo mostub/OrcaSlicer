@@ -1693,8 +1693,9 @@ void PerimeterGenerator::process_classic()
                     last    = grow_for_walls(last, loop_number + 1, wall_spacings);
                     offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
                     // Narrower than one outer line: one line of the outer wall width along the middle.
-                    // The opening keeps the medial axis off slivers narrower than min_width.
-                    coord_t    min_width = coord_t(scale_(this->ext_perimeter_flow.nozzle_diameter() / 3));
+                    // The opening keeps the medial axis off slivers narrower than min_width. It is no more than
+                    // 0.05mm, whatever the nozzle: a third of a large nozzle would drop whole walls.
+                    coord_t    min_width = scaled<coord_t>(std::min(this->ext_perimeter_flow.nozzle_diameter() / 3., 0.05));
                     ExPolygons expp      = opening_ex(
                         // medial axis requires non-overlapping geometry
                         diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset)),

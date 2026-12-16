@@ -2097,11 +2097,25 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
 namespace {
 
 // A 20mm long, 1mm tall strip `width` mm wide, sliced with Classic walls 0.5mm wide at 50% outer wall overlap: two
-// outer walls 0.25mm apart need 0.75mm, an outer and an inner wall are 0.25mm apart too.
-Print &thin_strip(Print &print, Model &model, int wall_loops, double width)
+// outer walls 0.25mm apart need 0.75mm, an outer and an inner wall are 0.25mm apart too. Other line widths take a
+// nozzle of their size.
+Print &thin_strip(Print &print, Model &model, int wall_loops, double width, double line_width = 0.5, const char *overlap = "50%")
 {
     DynamicPrintConfig config = tube_config("classic", wall_loops);
-    config.set_deserialize_strict({ { "outer_wall_overlap", "50%" }, { "elefant_foot_compensation", 0. } });
+    config.set_deserialize_strict({ { "outer_wall_overlap", overlap }, { "elefant_foot_compensation", 0. } });
+    if (line_width != 0.5) {
+        const double nozzle = std::max(0.4, line_width);
+        config.set_deserialize_strict({ { "nozzle_diameter", std::to_string(nozzle) },
+                                        { "line_width", line_width },
+                                        { "outer_wall_line_width", line_width },
+                                        { "inner_wall_line_width", line_width },
+                                        { "initial_layer_line_width", line_width },
+                                        { "sparse_infill_line_width", line_width },
+                                        { "internal_solid_infill_line_width", line_width },
+                                        { "top_surface_line_width", line_width },
+                                        { "layer_height", std::min(0.2, 0.5 * nozzle) },
+                                        { "initial_layer_print_height", std::min(0.2, 0.5 * nozzle) } });
+    }
     ModelObject *object = model.add_object();
     object->name = "thin_strip.stl";
     object->add_volume(make_cube(width, 20., 1.), ModelVolumeType::MODEL_PART, false);
@@ -2124,11 +2138,12 @@ struct StripWalls {
     std::vector<double> open_widths;
 };
 
-// The walls of the third layer of thin_strip(), past any first layer adjustment.
-StripWalls strip_walls(const Print &print)
+// The walls of a layer of thin_strip(), by default the third, past any first layer adjustment. The strip is
+// centred on the object's origin.
+StripWalls strip_walls(const Print &print, size_t layer_idx = 2)
 {
-    const Layer *layer  = print.objects().front()->layers()[2];
-    const double middle = unscaled<double>(get_extents(layer->lslices).center().x());
+    const Layer *layer  = print.objects().front()->layers()[layer_idx];
+    const double middle = layer->lslices.empty() ? 0. : unscaled<double>(get_extents(layer->lslices).center().x());
     StripWalls   out;
     for (const LayerRegion *region : layer->regions())
         for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
@@ -2200,5 +2215,47 @@ TEST_CASE("An inner wall with room for one line runs along the middle between th
     for (size_t i = 0; i < walls.open_reach.size(); ++ i) {
         CHECK(walls.open_insets[i] == 1);
         CHECK_THAT(walls.open_reach[i], Catch::Matchers::WithinAbs(0., 0.01));
+    }
+}
+
+// A wall narrower than one line keeps that line on every layer, the first included, along its middle: 0.3mm with
+// 0.42mm lines at 10% overlap, and a range of widths below one line for 0.42mm and 3mm lines.
+TEST_CASE("A wall narrower than one line keeps its line along the middle on every layer", "[Perimeters]")
+{
+    const auto [line_width, width] = GENERATE(table<double, double>({
+        { 0.42, 0.1 }, { 0.42, 0.2 }, { 0.42, 0.3 }, { 0.42, 0.42 - 0.01 }, { 3.0, 0.3 }, { 3.0, 0.6 }, { 3.0, 1.0 } }));
+    const int wall_loops = GENERATE(1, 2);
+    CAPTURE(line_width, width, wall_loops);
+    Print print;
+    Model model;
+    thin_strip(print, model, wall_loops, width, line_width, "10%");
+    const size_t layers = print.objects().front()->layers().size();
+    REQUIRE(layers > 0);
+    for (size_t i = 0; i < layers; ++ i) {
+        CAPTURE(i);
+        const StripWalls walls = strip_walls(print, i);
+        CHECK(walls.loop_reach.empty());
+        REQUIRE_FALSE(walls.open_reach.empty());
+        for (const double reach : walls.open_reach)
+            CHECK_THAT(reach, Catch::Matchers::WithinAbs(0., 0.01));
+    }
+}
+
+// Wider than one line, the strip holds two outer walls, moved apart where it is short of room: nothing breaks for
+// any width up to and past the two lines.
+TEST_CASE("Strips around one and two line widths slice without losing their walls", "[Perimeters]")
+{
+    const auto [line_width, width] = GENERATE(table<double, double>({
+        { 0.42, 0.42 }, { 0.42, 0.6 }, { 0.42, 1.0 }, { 3.0, 3.0 }, { 3.0, 4.0 }, { 3.0, 6.0 } }));
+    CAPTURE(line_width, width);
+    Print print;
+    Model model;
+    thin_strip(print, model, 1, width, line_width, "10%");
+    const size_t layers = print.objects().front()->layers().size();
+    REQUIRE(layers > 0);
+    for (size_t i = 0; i < layers; ++ i) {
+        CAPTURE(i);
+        const StripWalls walls = strip_walls(print, i);
+        CHECK(walls.loop_reach.size() + walls.open_reach.size() > 0);
     }
 }
