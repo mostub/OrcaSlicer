@@ -351,7 +351,7 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
         replaces["\"#6B6B6B\""] = "\"#818182\"";
         replaces["\"#909090\""] = "\"#FFFFFF\"";
         replaces["\"#00FF00\""] = "\"#FF0000\"";
-        replaces["\"#7DBB09\""] = "\"#00675b\"";
+        replaces["\"#7DBB09\""] = "\"#00671A\"";
         replaces["\"#739376\""] = "\"#36363B\"";
         replaces["#DBDBDB"] = "#4A4A51"; // ORCA border color
         replaces["#F0F0F1"] = "#333337"; // ORCA disabled background color
@@ -361,7 +361,7 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
     }
 
     if (strstr(bitmap_name.c_str(), "toggle_on") != NULL && dark_mode) // ORCA only replace color of toggle button
-        replaces["#7DBB09"] = "#00675b";
+        replaces["#7DBB09"] = "#00671A";
 
     if (!new_color.empty())
         replaces["\"#7DBB09\""] = "\"" + new_color + "\"";
