@@ -12,6 +12,7 @@
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
 #include "format.hpp"
+#include "OuterWallOverlap.hpp"
 
 #include "GCode/Thumbnails.hpp"
 #include <algorithm>
@@ -1960,12 +1961,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(1));
 
-    def = this->add("precise_outer_wall",coBool);
-    def->label = L("Precise wall");
+    def = this->add("outer_wall_overlap", coPercent);
+    def->label = L("Outer wall overlap");
     def->category = L("Quality");
-    def->tooltip  = L("Improve shell precision by adjusting outer wall spacing. This also improves layer consistency.\n\nNote: This option "
-                       "will be ignored for outer-inner or inner-outer-inner wall sequences.");
-    def->set_default_value(new ConfigOptionBool{true});
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("How much the outer wall and the first inner wall overlap, as a share of their line width. "
+                       "0% places the lines side by side, which keeps the outer dimensions precise. "
+                       "100% places them on top of each other.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
 
     def = this->add("only_one_wall_top", coBool);
     def->label = L("Only one wall on top surfaces");
@@ -9063,7 +9070,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Classic"));
     def->enum_labels.push_back(L("Arachne"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+    def->set_default_value(new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Classic));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");
@@ -10170,6 +10177,18 @@ void PrintConfigDef::init_sla_params()
     def->set_default_value(new ConfigOptionEnum<SLAMaterialSpeed>(slamsFast));
 }
 
+void lock_out_arachne(DynamicPrintConfig &config)
+{
+    if (auto *opt = config.option<ConfigOptionEnum<PerimeterGeneratorType>>("wall_generator"); opt != nullptr && opt->value == PerimeterGeneratorType::Arachne)
+        opt->value = PerimeterGeneratorType::Classic;
+}
+
+void lock_out_arachne(ModelConfig &config)
+{
+    if (auto *opt = config.get().option<ConfigOptionEnum<PerimeterGeneratorType>>("wall_generator"); opt != nullptr && opt->value == PerimeterGeneratorType::Arachne)
+        config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Classic));
+}
+
 void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &value)
 {
     //BBS: handle legacy options
@@ -10335,6 +10354,11 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         } else if (value == "0") {
             value = "0";
         }
+    } else if (opt_key == "precise_outer_wall") {
+        // Precise wall on is no overlap, off was the flow spacing.
+        opt_key = "outer_wall_overlap";
+        const bool precise = value == "1" || value == "true";
+        value = std::to_string(int(precise ? outer_wall_overlap_precise_on : outer_wall_overlap_precise_off)) + "%";
     } else if (opt_key == "sparse_infill_anchor") {
         opt_key = "infill_anchor";
     } else if (opt_key == "sparse_infill_anchor_max") {

@@ -738,22 +738,12 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         is_msg_dlg_already_exist = false;
     }
     
-    bool have_arachne = config->opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Arachne;
-    if (config->opt_enum<FuzzySkinMode>("fuzzy_skin_mode") != FuzzySkinMode::Displacement && !have_arachne) {
-        wxString msg_text = _(L("Both [Extrusion] and [Combined] modes of Fuzzy Skin require the Arachne Wall Generator to be enabled."));
-        msg_text += "\n\n" + _(L("Change these settings automatically?\n"
-                                    "Yes - Enable Arachne Wall Generator\n"
-                                    "No  - Disable Arachne Wall Generator and set [Displacement] mode of the Fuzzy Skin"));
-        MessageDialog dialog(m_msg_dlg_parent, msg_text, "", wxICON_WARNING | wxYES | wxNO);
+    // The Extrusion and Combined modes of Fuzzy Skin need the Arachne wall generator, which is locked out: fall back to
+    // Displacement without asking.
+    if (config->opt_enum<FuzzySkinMode>("fuzzy_skin_mode") != FuzzySkinMode::Displacement) {
         DynamicPrintConfig new_conf = *config;
-        is_msg_dlg_already_exist = true;
-        auto answer = dialog.ShowModal();
-        if (answer == wxID_YES)
-            new_conf.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
-        else 
-            new_conf.set_key_value("fuzzy_skin_mode", new ConfigOptionEnum<FuzzySkinMode>(FuzzySkinMode::Displacement));
+        new_conf.set_key_value("fuzzy_skin_mode", new ConfigOptionEnum<FuzzySkinMode>(FuzzySkinMode::Displacement));
         apply(config, &new_conf);
-        is_msg_dlg_already_exist = false;
     }
 }
 
@@ -1322,11 +1312,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("fuzzy_skin_ripple_offset", is_ripple && has_fuzzy_skin, -1, ripple_noise_reason);
     toggle_line("fuzzy_skin_layers_between_ripple_offset", is_ripple && has_fuzzy_skin, -1, ripple_noise_reason);
 
-    bool have_arachne = config->opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Arachne;
-    for (auto el : {"wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle", "min_feature_size", "min_length_factor",
-        "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution", "wall_maximum_deviation"})
-        toggle_line(el, have_arachne, -1, _L("Select the Arachne wall generator to use this setting."));
-    toggle_field("detect_thin_wall", !have_arachne, -1, _L("Thin wall detection is unavailable with the Arachne wall generator."));
+    // Orca: the Arachne wall generator is locked out, only the classic one is offered. Its code stays.
+    for (auto el : {"wall_generator", "wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle", "min_feature_size",
+        "min_length_factor", "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution",
+        "wall_maximum_deviation"})
+        toggle_line(el, false);
+    toggle_field("detect_thin_wall", true);
 
     // Orca
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");
@@ -1354,9 +1345,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("only_one_wall_bottom", has_bottom_shell, -1, bottom_shell_reason);
     toggle_line("only_one_wall_top", has_top_shell_layers, -1, top_shell_layers_reason);
     toggle_line("min_width_top_surface",
-                (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || (has_bottom_shell && config->opt_bool("only_one_wall_bottom")) ||
-                    ((config->opt_float("min_length_factor") > 0.5f) && have_arachne),
-                -1, _L("Enable only one wall on top or bottom surfaces with shell layers, or use Arachne with a minimum wall length factor above 0.5.")); // 0.5 is default value
+                (has_top_shell_layers && config->opt_bool("only_one_wall_top")) || (has_bottom_shell && config->opt_bool("only_one_wall_bottom")),
+                -1, _L("Enable only one wall on top or bottom surfaces with shell layers to use this setting."));
 
     for (auto el : { "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "hole_to_polyhole_max_edges" })
         toggle_line(el, config->opt_bool("hole_to_polyhole"), -1, _L("Enable converting holes to polyholes to use this setting."));

@@ -1671,7 +1671,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 wipe_before_external_loop))
     ((ConfigOptionBool,                 retract_after_outer_wall))
     ((ConfigOptionEnum<WallInfillOrder>, wall_infill_order))
-    ((ConfigOptionBool,                 precise_outer_wall))
+    ((ConfigOptionPercent,              outer_wall_overlap))
     ((ConfigOptionPercent,              bridge_density))
     ((ConfigOptionFloat,                 filter_out_gap_fill))
     ((ConfigOptionFloatsOrPercentsNullable, small_perimeter_speed))
@@ -2776,6 +2776,10 @@ private:
 
     static uint64_t             s_last_timestamp;
 };
+
+// Orca: the Arachne wall generator is locked out, a loaded config that chose it gets the classic one. Its code stays.
+void lock_out_arachne(DynamicPrintConfig &config);
+void lock_out_arachne(ModelConfig &config);
 
 // const std::vector<double> &fv_matrix:  origin matrix from json
 // size_t extruder_id: -1 means single-nozzle for old file, 0 means the 1st extruder, 1 means the 2nd extruder

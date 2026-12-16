@@ -554,6 +554,7 @@ std::string Preset::remove_suffix_modified(const std::string &name)
 // Update new extruder fields at the printer profile.
 void Preset::normalize(DynamicPrintConfig &config)
 {
+    lock_out_arachne(config);
     size_t n = 1;
     if (config.option("single_extruder_multi_material") == nullptr || config.opt_bool("single_extruder_multi_material")) {
         // BBS
@@ -1536,7 +1537,7 @@ static std::vector<std::string> s_Preset_print_options{
     "retract_after_outer_wall",
     "bridge_density",
     "internal_bridge_density",
-    "precise_outer_wall",
+    "outer_wall_overlap",
     "bridge_acceleration",
     "sparse_infill_acceleration",
     "internal_solid_infill_acceleration",

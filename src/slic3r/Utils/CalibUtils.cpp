@@ -942,7 +942,7 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
     print_config.set_key_value(config_pattern.brim_pair.first, new ConfigOptionEnum<BrimType>(config_pattern.brim_pair.second));
 
     auto* _wall_generator = print_config.option<ConfigOptionEnum<PerimeterGeneratorType>>("wall_generator");
-    _wall_generator->value   = PerimeterGeneratorType::Arachne;
+    _wall_generator->value   = PerimeterGeneratorType::Classic; // Orca: Arachne is locked out
 
     print_config.option<ConfigOptionBool>("enable_prime_tower")->value = false;
     print_config.option<ConfigOptionBool>("enable_wrapping_detection")->value = false;

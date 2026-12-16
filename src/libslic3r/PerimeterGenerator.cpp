@@ -21,6 +21,7 @@
 #include "ExPolygonCollection.hpp"
 #include "Geometry.hpp"
 #include "Line.hpp"
+#include "OuterWallOverlap.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cassert>
@@ -1498,12 +1499,10 @@ void PerimeterGenerator::process_classic()
     coord_t ext_perimeter_width     = this->ext_perimeter_flow.scaled_width();
 
     coord_t ext_perimeter_spacing   = this->ext_perimeter_flow.scaled_spacing();
-    coord_t ext_perimeter_spacing2;
-    // Orca: ignore precise_outer_wall if wall_sequence is not InnerOuter
-    if(config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter)
-        ext_perimeter_spacing2 = scaled<coord_t>(0.5f * (this->ext_perimeter_flow.width() + this->perimeter_flow.width()));
-    else
-        ext_perimeter_spacing2 = scaled<coord_t>(0.5f * (this->ext_perimeter_flow.spacing() + this->perimeter_flow.spacing()));
+    // Orca: the outer wall and the first inner wall overlap by outer_wall_overlap for every wall sequence. The loops are
+    // spaced before they are ordered, so the sequence does not change where they lie.
+    coord_t ext_perimeter_spacing2  = scaled<coord_t>(outer_wall_spacing(this->ext_perimeter_flow.width(), this->perimeter_flow.width(),
+                                                                         0.01 * config->outer_wall_overlap.value));
 
     // overhang perimeters
     m_mm3_per_mm_overhang      		= this->overhang_flow.mm3_per_mm();
@@ -2774,7 +2773,8 @@ void PerimeterGenerator::process_arachne()
             if (is_topmost_layer && loop_number > 0 && only_one_wall_top)
                 loop_number = 0;
         
-            auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
+            // Orca: Arachne knows only no overlap (the former precise wall) and the flow spacing.
+            auto apply_precise_outer_wall = config->outer_wall_overlap.value <= 0. && config->wall_sequence == WallSequence::InnerOuter;
             // Orca: properly adjust offset for the outer wall if precise_outer_wall is enabled.
             ExPolygons last = offset_ex(surface.expolygon.simplify_p(surface_simplify_resolution),
                            apply_precise_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )

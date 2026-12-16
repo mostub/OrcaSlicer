@@ -483,11 +483,11 @@ void trigger_jerk_warning(DynamicPrintConfig& c)
     c.set_key_value("default_jerk", new ConfigOptionFloatsNullable{ 9999. });
 }
 
-// Precise outer wall is ignored unless the wall sequence is inner-outer.
-void trigger_precise_wall_warning(DynamicPrintConfig& c)
+// Clumping detection without a prime tower warns, with enable_prime_tower as the jump-to key.
+void trigger_clumping_warning(DynamicPrintConfig& c)
 {
-    c.set_key_value("precise_outer_wall", new ConfigOptionBool(true));
-    c.set_key_value("wall_sequence", new ConfigOptionEnum<WallSequence>(WallSequence::OuterInner));
+    c.set_key_value("enable_prime_tower", new ConfigOptionBool(false));
+    c.set_key_value("enable_wrapping_detection", new ConfigOptionBool(true));
 }
 
 } // namespace
@@ -743,10 +743,10 @@ TEST_CASE("{printing_filament_types} lists the filament types really printed", "
 
 TEST_CASE("Print::validate stacks independent warnings", "[Print][validate]")
 {
-    // Two unrelated checks (region precise-wall + machine acceleration) must each
+    // Two unrelated checks (clumping detection + machine acceleration) must each
     // contribute their own entry.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    trigger_precise_wall_warning(config);
+    trigger_clumping_warning(config);
     trigger_acceleration_warning(config);
 
     std::vector<StringObjectException> warnings;
@@ -754,7 +754,7 @@ TEST_CASE("Print::validate stacks independent warnings", "[Print][validate]")
 
     CHECK(err.string.empty());
     CHECK(warnings.size() >= 2);
-    CHECK(count_opt_key(warnings, "precise_outer_wall") == 1);  // jump-to key is preserved
+    CHECK(count_opt_key(warnings, "enable_prime_tower") == 1);  // jump-to key is preserved
     for (const auto& w : warnings)
         CHECK(w.is_warning);                                   // every collected entry is a warning
 }
@@ -817,7 +817,7 @@ TEST_CASE("Print::validate tolerates a null warnings pointer", "[Print][validate
     // Callers may pass no warnings sink: a warning-producing config must not crash
     // and must still return without a blocking error.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    trigger_precise_wall_warning(config);
+    trigger_clumping_warning(config);
     trigger_acceleration_warning(config);
 
     Slic3r::Model model;

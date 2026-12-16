@@ -2202,3 +2202,34 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
+
+TEST_CASE("A legacy precise wall loads as an outer wall overlap", "[Config]")
+{
+    // Precise wall on was no overlap, off the flow spacing, about 10 % of the line width.
+    const auto [precise, overlap] = GENERATE(table<std::string, double>({ { "1", 0. }, { "0", 10. } }));
+    CAPTURE(precise);
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Disable };
+    config.set_deserialize("precise_outer_wall", precise, ctxt);
+    CHECK_FALSE(config.has("precise_outer_wall"));
+    REQUIRE(config.has("outer_wall_overlap"));
+    CHECK_THAT(config.opt<ConfigOptionPercent>("outer_wall_overlap")->value, Catch::Matchers::WithinAbs(overlap, 1e-9));
+}
+
+TEST_CASE("A loaded preset that chose the Arachne wall generator gets the classic one", "[Config]")
+{
+    DynamicPrintConfig config;
+    config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+    Preset::normalize(config);
+    CHECK(config.opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Classic);
+
+    ModelConfig object_config;
+    object_config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+    lock_out_arachne(object_config);
+    CHECK(object_config.get().opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Classic);
+}
+
+TEST_CASE("The wall generator defaults to classic", "[Config]")
+{
+    CHECK(DynamicPrintConfig::full_print_config().opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Classic);
+}

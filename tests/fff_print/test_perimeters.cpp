@@ -793,7 +793,7 @@ TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall b
     config.set_deserialize_strict({
         { "only_one_wall_top",     true },
         { "top_surface_expansion", 2.0 },
-        { "precise_outer_wall",    false },
+        { "outer_wall_overlap",    "10%" },
     });
     Print print;
     init_and_process_print({ step_with_ledge() }, print, config);
@@ -849,7 +849,7 @@ DynamicPrintConfig narrow_wall_config(bool only_one_wall_top, double top_surface
         { "outer_wall_line_width", 0.42 },
         { "inner_wall_line_width", 0.45 },
         { "min_bead_width",        "85%" },
-        { "precise_outer_wall",    true },
+        { "outer_wall_overlap",    "0%" },
         { "wall_sequence",         "inner wall/outer wall" },
         { "only_one_wall_top",     only_one_wall_top },
         { "top_surface_expansion", top_surface_expansion },
@@ -1544,7 +1544,7 @@ DynamicPrintConfig tube_config(const char *wall_generator, int wall_loops)
         { "nozzle_diameter",            "0.4" },
         { "outer_wall_line_width",      0.5 },
         { "inner_wall_line_width",      0.5 },
-        { "precise_outer_wall",         true },
+        { "outer_wall_overlap",         "0%" },
         { "detect_thin_wall",           false },
         { "only_one_wall_top",          false },
         { "only_one_wall_first_layer",  false },

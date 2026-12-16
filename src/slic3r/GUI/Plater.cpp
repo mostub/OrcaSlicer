@@ -10297,6 +10297,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     if (obj->name.empty()) {
                         obj->name = fs::path(obj->input_file).filename().string();
                     }
+                    // Orca: the Arachne wall generator is locked out, also where an object, part or height range chose it.
+                    lock_out_arachne(obj->config);
+                    for (ModelVolume *volume : obj->volumes)
+                        lock_out_arachne(volume->config);
+                    for (auto &range : obj->layer_config_ranges)
+                        lock_out_arachne(range.second);
                 }
 
                 if (plate_data.size() > 0) {
