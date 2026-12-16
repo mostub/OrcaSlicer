@@ -1693,13 +1693,15 @@ void PerimeterGenerator::process_classic()
                     last    = grow_for_walls(last, loop_number + 1, wall_spacings);
                     offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
                     // Narrower than one outer line: one line of the outer wall width along the middle.
-                    // The opening keeps the medial axis off slivers narrower than min_width. It is no more than
-                    // 0.05mm, whatever the nozzle: a third of a large nozzle would drop whole walls.
-                    coord_t    min_width = scaled<coord_t>(std::min(this->ext_perimeter_flow.nozzle_diameter() / 3., 0.05));
-                    ExPolygons expp      = opening_ex(
-                        // medial axis requires non-overlapping geometry
-                        diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset)),
-                        float(min_width / 2.));
+                    // medial axis requires non-overlapping geometry
+                    const ExPolygons narrow = diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset));
+                    // The opening by a third of the nozzle keeps the medial axis off the slivers the offsets leave along
+                    // the outer loop. Away from the loop, a part of the model narrower than that is a wall of its own:
+                    // it opens by no more than min_width, as a third of a large nozzle would drop whole walls.
+                    const coord_t min_width = scaled<coord_t>(std::min(this->ext_perimeter_flow.nozzle_diameter() / 3., 0.05));
+                    ExPolygons    expp      = union_ex(
+                        opening_ex(narrow, float(scale_(this->ext_perimeter_flow.nozzle_diameter() / 6.))),
+                        opening_ex(diff_ex(narrow, offset(offsets, float(0.75 * ext_perimeter_width))), float(min_width / 2.)));
                     for (ExPolygon &ex : expp)
                         ex.medial_axis(min_width, ext_perimeter_width, &thin_walls);
                     for (ThickPolyline &thin_wall : thin_walls)
