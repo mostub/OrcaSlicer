@@ -1637,7 +1637,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 json reply = calib_params_json(args, params, printer);
                 // The pattern's defaults are the process's acceleration and an optimal speed, which the test writes there.
                 if (params.mode == CalibMode::Calib_PA_Pattern)
-                    for (const auto& [key, option] : {std::make_pair("accelerations", "outer_wall_acceleration"), std::make_pair("speeds", "outer_wall_speed")})
+                    for (const auto& [key, option] : {std::make_pair("accelerations", "default_acceleration"), std::make_pair("speeds", "outer_wall_speed")})
                         if (!reply.contains(key))
                             if (const auto* opt = bundle.prints.get_edited_preset().config.option<ConfigOptionFloatsNullable>(option))
                                 reply[key] = json::array({opt->get_at(0)});

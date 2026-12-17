@@ -1974,29 +1974,23 @@ SCENARIO("An unrepresentable arc degrades to its chord rather than emitting a wr
     }
 }
 
-TEST_CASE("Percent accelerations resolve against the option they are a percentage of", "[GCodeWriter]")
+TEST_CASE("Every role prints with the general acceleration", "[GCodeWriter]")
 {
+    // The accelerations of the single features are left in the config only so that older projects load: absolute
+    // values and percentages alike, the G-code uses default_acceleration for every role.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "gcode_flavor",                       "marlin" },
         { "machine_max_acceleration_extruding", "20000,20000" },
         { "default_acceleration",               "4000" },
-        { "initial_layer_acceleration",         "0" },
+        { "initial_layer_acceleration",         "500" },
         { "outer_wall_acceleration",            "3000" },
         { "bridge_acceleration",                "50%" },
         { "sparse_infill_acceleration",         "25%" },
         { "internal_solid_infill_acceleration", "60%" },
         { "sparse_infill_density",              "20%" },
     });
-    // get_abs_value_at() resolves each percentage through the ratio_over in the config definitions.
-    const std::map<std::string, int> expected = {
-        { "Bridge",                int(config.get_abs_value_at("bridge_acceleration", 0)) },
-        { "Sparse infill",         int(config.get_abs_value_at("sparse_infill_acceleration", 0)) },
-        { "Internal solid infill", int(config.get_abs_value_at("internal_solid_infill_acceleration", 0)) },
-    };
-    REQUIRE(expected.at("Bridge") == 1500);
-    REQUIRE(expected.at("Sparse infill") == 1000);
-    REQUIRE(expected.at("Internal solid infill") == 2400);
+    const int general = 4000;
 
     std::map<std::string, std::set<int>> accelerations_by_role;
     std::string role;
@@ -2011,9 +2005,9 @@ TEST_CASE("Percent accelerations resolve against the option they are a percentag
         else if (line.extruding(self) && line.dist_XY(self) > 0)
             accelerations_by_role[role].insert(acceleration);
     });
-    for (const auto &[role_name, value] : expected) {
+    for (const char *role_name : { "Bridge", "Sparse infill", "Internal solid infill", "Outer wall" }) {
         INFO(role_name);
-        REQUIRE(accelerations_by_role[role_name] == std::set<int>{ value });
+        REQUIRE(accelerations_by_role[role_name] == std::set<int>{ general });
     }
 }
 

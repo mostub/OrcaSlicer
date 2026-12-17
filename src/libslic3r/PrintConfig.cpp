@@ -2460,9 +2460,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBools { true });
 
     def = this->add("default_acceleration", coFloats);
-    def->label = L("Normal printing");
+    def->label = L("General");
     def->category = L("Speed");
-    def->tooltip = L("This is the default acceleration for both normal printing and travel after the first layer.");
+    def->tooltip = L("Acceleration for all moves.");
     def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -10546,6 +10546,23 @@ void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)
             }
         }
         config.set_key_value("wiping_volumes_use_custom_matrix", new ConfigOptionBool(custom));
+    }
+
+    // ORCA: one acceleration for every move, default_acceleration ("General"). A config from before takes the outer
+    // wall's, which set the quality of the print, where it has one. The outer wall's is then cleared, so a later
+    // load of the saved config keeps the general acceleration its user set.
+    if (auto *outer = config.option<ConfigOptionFloatsNullable>("outer_wall_acceleration"); outer != nullptr) {
+        ConfigOptionFloatsNullable *general = nullptr;
+        for (size_t i = 0; i < outer->values.size(); ++ i) {
+            if (outer->is_nil(i) || outer->values[i] <= 0.)
+                continue;
+            if (general == nullptr)
+                general = config.option<ConfigOptionFloatsNullable>("default_acceleration", true);
+            if (general->values.size() <= i)
+                general->values.resize(i + 1, general->values.empty() ? outer->values[i] : general->values.back());
+            general->values[i] = outer->values[i];
+            outer->values[i]   = 0.;
+        }
     }
 
     // Orca: a config saved before a key joined filament_options_with_variant stores it once per filament

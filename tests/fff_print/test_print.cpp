@@ -466,8 +466,9 @@ StringObjectException validate_multimaterial_cube(const DynamicPrintConfig &conf
     return print.validate();
 }
 
-// Make `default_acceleration` exceed the machine's extruding-acceleration limit.
-void trigger_acceleration_warning(DynamicPrintConfig& c)
+// Make `default_acceleration` exceed the machine's extruding-acceleration limit. The G-code caps it there, with no
+// warning.
+void exceed_machine_acceleration(DynamicPrintConfig& c)
 {
     c.set_key_value("machine_max_acceleration_extruding", new ConfigOptionFloats{ 100. });
     c.set_key_value("default_acceleration", new ConfigOptionFloatsNullable{ 100000. });
@@ -743,11 +744,11 @@ TEST_CASE("{printing_filament_types} lists the filament types really printed", "
 
 TEST_CASE("Print::validate stacks independent warnings", "[Print][validate]")
 {
-    // Two unrelated checks (clumping detection + machine acceleration) must each
+    // Two unrelated checks (clumping detection + machine jerk) must each
     // contribute their own entry.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     trigger_clumping_warning(config);
-    trigger_acceleration_warning(config);
+    trigger_jerk_warning(config);
 
     std::vector<StringObjectException> warnings;
     StringObjectException err = validate_cubes(config, warnings);
@@ -759,23 +760,29 @@ TEST_CASE("Print::validate stacks independent warnings", "[Print][validate]")
         CHECK(w.is_warning);                                   // every collected entry is a warning
 }
 
-TEST_CASE("Print::validate coalesces motion-ability warnings into one", "[Print][validate]")
+TEST_CASE("Print::validate gives no warning for an acceleration over the machine limit", "[Print][validate]")
 {
-    // The jerk/junction/acceleration checks are mutually exclusive (gated on a shared
-    // key), so adding a second motion trigger must NOT add a second warning.
+    // The G-code caps the acceleration to machine_max_acceleration_extruding and _travel: that needs no warning, also
+    // not beside the jerk warning, which the motion checks give one of.
     DynamicPrintConfig accel_only = DynamicPrintConfig::full_print_config();
-    trigger_acceleration_warning(accel_only);
+    exceed_machine_acceleration(accel_only);
     std::vector<StringObjectException> w_accel;
     CHECK(validate_cubes(accel_only, w_accel).string.empty());
+    CHECK(count_opt_key(w_accel, "default_acceleration") == 0);
+
+    DynamicPrintConfig jerk_only = DynamicPrintConfig::full_print_config();
+    trigger_jerk_warning(jerk_only);
+    std::vector<StringObjectException> w_jerk;
+    CHECK(validate_cubes(jerk_only, w_jerk).string.empty());
 
     DynamicPrintConfig accel_and_jerk = DynamicPrintConfig::full_print_config();
-    trigger_acceleration_warning(accel_and_jerk);
+    exceed_machine_acceleration(accel_and_jerk);
     trigger_jerk_warning(accel_and_jerk);
     std::vector<StringObjectException> w_both;
     CHECK(validate_cubes(accel_and_jerk, w_both).string.empty());
 
-    CHECK(w_accel.size() >= 1);
-    CHECK(w_both.size() == w_accel.size());  // the extra motion trigger collapses into the same warning
+    CHECK(w_both.size() == w_jerk.size());
+    CHECK(w_accel.size() + 1 == w_jerk.size());
 }
 
 TEST_CASE("Print::validate reports the clumping-detection warning", "[Print][validate]")
@@ -818,7 +825,7 @@ TEST_CASE("Print::validate tolerates a null warnings pointer", "[Print][validate
     // and must still return without a blocking error.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     trigger_clumping_warning(config);
-    trigger_acceleration_warning(config);
+    exceed_machine_acceleration(config);
 
     Slic3r::Model model;
     Slic3r::Print print;

@@ -401,7 +401,7 @@ protected:
     // todo multi_extruders:
     double speed_first_layer() const { return m_config.get_abs_value_at("initial_layer_speed", m_params.extruder_id); };
     double speed_perimeter() const { return m_config.get_abs_value_at("outer_wall_speed", m_params.extruder_id); };
-    double accel_perimeter() const { return m_config.get_abs_value_at("outer_wall_acceleration", m_params.extruder_id); }
+    double accel_perimeter() const { return m_config.get_abs_value_at("default_acceleration", m_params.extruder_id); } // ORCA: one acceleration for every move
     double line_width_first_layer() const;
     double line_width() const;
     int    wall_count() const { return m_config.option<ConfigOptionInt>("wall_loops")->value; };

@@ -3168,64 +3168,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     motion_warning.opt_key = "default_junction_deviation";
                 }
                 
-                // check acceleration
-                const auto max_accel = m_config.machine_max_acceleration_extruding.values[0];
-                if (warning_key.empty() && m_default_object_config.default_acceleration.get_at(extruder_id) > 0 && max_accel > 0) {
-                   const bool support_travel_acc = (m_config.gcode_flavor == gcfRepetier || m_config.gcode_flavor == gcfMarlinFirmware ||
-                                                    m_config.gcode_flavor == gcfRepRapFirmware);
+                // ORCA: no warning for the acceleration: GCode caps it to machine_max_acceleration_extruding and _travel.
 
-                   std::vector<std::string> accel_to_check;
-                   if (!support_travel_acc)
-                        accel_to_check = {
-                            "default_acceleration",
-                            "inner_wall_acceleration",
-                            "outer_wall_acceleration",
-                            "bridge_acceleration",
-                            "initial_layer_acceleration",
-                            "sparse_infill_acceleration",
-                            "internal_solid_infill_acceleration",
-                            "top_surface_acceleration",
-                            "travel_acceleration",
-                        };
-                   else
-                        accel_to_check = {
-                            "default_acceleration",
-                            "inner_wall_acceleration",
-                            "outer_wall_acceleration",
-                            "bridge_acceleration",
-                            "initial_layer_acceleration",
-                            "sparse_infill_acceleration",
-                            "internal_solid_infill_acceleration",
-                            "top_surface_acceleration",
-                        };
-                   warning_key = check_motion_ability_object_setting(accel_to_check, max_accel);
-                   if (!warning_key.empty()) {
-                        motion_warning.string  = L("The acceleration setting exceeds the printer's maximum acceleration "
-                                              "(machine_max_acceleration_extruding).\nOrca will "
-                                              "automatically cap the acceleration speed to ensure it doesn't surpass the printer's "
-                                              "capabilities.\nYou can adjust the "
-                                              "machine_max_acceleration_extruding value in your printer's configuration to get higher speeds.");
-                        motion_warning.opt_key = warning_key;
-                   }
-                   if (support_travel_acc) {
-                        const auto max_travel = m_config.machine_max_acceleration_travel.values[0];
-                        if (max_travel > 0) {
-                            accel_to_check = {
-                                "travel_acceleration",
-                            };
-                            warning_key = check_motion_ability_object_setting(accel_to_check, max_travel);
-                            if (!warning_key.empty()) {
-                                motion_warning.string = L(
-                                    "The travel acceleration setting exceeds the printer's maximum travel acceleration "
-                                    "(machine_max_acceleration_travel).\nOrca will "
-                                    "automatically cap the travel acceleration speed to ensure it doesn't surpass the printer's "
-                                    "capabilities.\nYou can adjust the "
-                                    "machine_max_acceleration_travel value in your printer's configuration to get higher speeds.");
-                                motion_warning.opt_key = warning_key;
-                            }
-                        }
-                   }
-                }
 
                 // check speed
                 // Orca: disable the speed check for now as we don't cap the speed
@@ -5654,16 +5598,9 @@ void Print::_make_wipe_tower()
             print_group_result ? *print_group_result : m_wipe_tower_data.tool_ordering.get_layered_nozzle_group_result();
         wipe_tower.set_nozzle_group_result(nozzle_group_result);
         {
-            // Orca: acceleration options are object-scope (PrintConfig members in BBS), so resolve
-            // the per-variant columns here; initial_layer_travel_acceleration is FloatOrPercent
-            // over travel_acceleration and needs the full config to resolve.
-            std::vector<double> first_layer_travel_accels;
-            for (size_t i = 0; i < m_config.initial_layer_travel_acceleration.values.size(); ++i)
-                first_layer_travel_accels.emplace_back(m_full_print_config.get_abs_value_at("initial_layer_travel_acceleration", i));
-            wipe_tower.set_accelerations(m_default_object_config.default_acceleration.values,
-                                         m_default_object_config.initial_layer_acceleration.values,
-                                         m_default_object_config.travel_acceleration.values,
-                                         first_layer_travel_accels);
+            // ORCA: one acceleration for every move, default_acceleration, first layer and travel included.
+            const std::vector<double> &accels = m_default_object_config.default_acceleration.values;
+            wipe_tower.set_accelerations(accels, accels, accels, accels);
         }
         // Feed the has_filament_switcher device flag (develop-only dynamic key, read defensively from
         // the full config — no shipping profile sets it) and the shared printable bed used by the PETG

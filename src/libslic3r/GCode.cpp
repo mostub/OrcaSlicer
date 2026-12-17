@@ -4625,8 +4625,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     if (print.calib_params().mode == CalibMode::Calib_PA_Line) {
         std::string gcode;
         gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change) + "\n";
-        if ((NOZZLE_CONFIG(outer_wall_acceleration) > 0 && NOZZLE_CONFIG(outer_wall_acceleration) > 0)) {
-            gcode += m_writer.set_print_acceleration((unsigned int)floor(NOZZLE_CONFIG(outer_wall_acceleration) + 0.5));
+        // ORCA: one acceleration for every move, default_acceleration.
+        if (NOZZLE_CONFIG(default_acceleration) > 0) {
+            gcode += m_writer.set_print_acceleration((unsigned int)floor(NOZZLE_CONFIG(default_acceleration) + 0.5));
         }
 
         if (NOZZLE_CONFIG(outer_wall_jerk) > 0) {
@@ -6965,10 +6966,7 @@ LayerResult GCode::process_layer(
     //BBS
     if (first_layer) {
         // Orca: we don't need to optimize the Klipper as only set once
-        if (NOZZLE_CONFIG(default_acceleration) > 0 && NOZZLE_CONFIG(initial_layer_acceleration) > 0) {
-            gcode += m_writer.set_print_acceleration((unsigned int)floor(NOZZLE_CONFIG(initial_layer_acceleration) + 0.5));
-        }
-
+        // ORCA: the first layer has no acceleration of its own, the moves set default_acceleration.
         if (NOZZLE_CONFIG(default_jerk) > 0 && NOZZLE_CONFIG(initial_layer_jerk) > 0) {
             gcode += m_writer.set_jerk_xy(NOZZLE_CONFIG(initial_layer_jerk));
         }
@@ -7003,10 +7001,6 @@ LayerResult GCode::process_layer(
         }
       // Reset acceleration at sencond layer
       // Orca: only set once, don't need to call set_accel_and_jerk
-      if (NOZZLE_CONFIG(default_acceleration) > 0 && NOZZLE_CONFIG(initial_layer_acceleration) > 0) {
-        gcode += m_writer.set_print_acceleration((unsigned int) floor(NOZZLE_CONFIG(default_acceleration) + 0.5));
-      }
-
       if (NOZZLE_CONFIG(default_jerk) > 0 && NOZZLE_CONFIG(initial_layer_jerk) > 0) {
         gcode += m_writer.set_jerk_xy(NOZZLE_CONFIG(default_jerk));
       }
@@ -9675,38 +9669,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     double jerk = 0;
     // adjust acceleration
     const size_t nozzle = get_nozzle_config_index(m_writer.filament()->id());
-    if (m_config.default_acceleration.get_at(nozzle) > 0) {
-        const ExtrusionRole role = path.role();
-        const double bridge_acceleration = is_bridge(role) ?
-            m_config.bridge_acceleration.get_at(nozzle).get_abs_value(m_config.outer_wall_acceleration.get_at(nozzle)) : 0.;
-        const double sparse_infill_acceleration = role == erInternalInfill ?
-            m_config.sparse_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
-        const double internal_solid_infill_acceleration = role == erSolidInfill ?
-            m_config.internal_solid_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
-        double acceleration;
-        if (path_on_first_layer && m_config.initial_layer_acceleration.get_at(nozzle) > 0) {
-            acceleration = m_config.initial_layer_acceleration.get_at(nozzle);
-#if 0
-        } else if (this->object_layer_over_raft() && m_config.first_layer_acceleration_over_raft.value > 0) {
-            acceleration = m_config.first_layer_acceleration_over_raft.value;
-#endif
-        } else if (bridge_acceleration > 0) {
-            acceleration = bridge_acceleration;
-        } else if (sparse_infill_acceleration > 0) {
-            acceleration = sparse_infill_acceleration;
-        } else if (internal_solid_infill_acceleration > 0) {
-            acceleration = internal_solid_infill_acceleration;
-        } else if (m_config.outer_wall_acceleration.get_at(nozzle) > 0 && is_external_perimeter(role)) {
-            acceleration = m_config.outer_wall_acceleration.get_at(nozzle);
-        } else if (m_config.inner_wall_acceleration.get_at(nozzle) > 0 && is_internal_perimeter(role)) {
-            acceleration = m_config.inner_wall_acceleration.get_at(nozzle);
-        } else if (m_config.top_surface_acceleration.get_at(nozzle) > 0 && is_top_surface(role)) {
-            acceleration = m_config.top_surface_acceleration.get_at(nozzle);
-        } else {
-            acceleration = m_config.default_acceleration.get_at(nozzle);
-        }
-        acceleration_i = (unsigned int)floor(acceleration + 0.5);
-    }
+    // ORCA: one acceleration for every move, default_acceleration. The accelerations of the single features remain
+    // in the config only so that older projects and profiles load.
+    if (m_config.default_acceleration.get_at(nozzle) > 0)
+        acceleration_i = (unsigned int)floor(m_config.default_acceleration.get_at(nozzle) + 0.5);
 
     // adjust X Y jerk
     if (NOZZLE_CONFIG(default_jerk) > 0) {
@@ -10757,34 +10723,17 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // Orca: we don't need to optimize the Klipper as only set once
     double jerk_to_set = 0.0;
     unsigned int acceleration_to_set = 0;
-    
+    // ORCA: one acceleration for every move, travel included: default_acceleration.
+    if (NOZZLE_CONFIG(default_acceleration) > 0)
+        acceleration_to_set = (unsigned int) floor(NOZZLE_CONFIG(default_acceleration) + 0.5);
+
     if (this->on_first_layer()) {
-        unsigned int initial_layer_travel_acceleration = m_config.get_abs_value_at("initial_layer_travel_acceleration", get_nozzle_config_index(m_writer.filament()->id()));
         double initial_layer_travel_jerk = m_config.get_abs_value_at("initial_layer_travel_jerk", get_nozzle_config_index(m_writer.filament()->id()));
-    
-        if (NOZZLE_CONFIG(default_acceleration) > 0 && initial_layer_travel_acceleration > 0) {
-            acceleration_to_set = (unsigned int) floor(initial_layer_travel_acceleration + 0.5);
-        }
         if (NOZZLE_CONFIG(default_jerk)> 0 && initial_layer_travel_jerk > 0) {
             jerk_to_set = initial_layer_travel_jerk;
         }
     } else { // ORCA: Handle short-travel acceleration and jerk for outer perimeters (if applicable)
         const bool is_short_travel = travel.length() < scale_(FILAMENT_CONFIG(retraction_minimum_travel));
-
-        if (NOZZLE_CONFIG(default_acceleration) > 0) {
-            if (role == erOverhangPerimeter && is_short_travel) {
-                const double bridge_acceleration  = m_config.get_abs_value_at("bridge_acceleration", get_nozzle_config_index(m_writer.filament()->id()));
-
-                if (bridge_acceleration > 0)
-                    acceleration_to_set = (unsigned int) floor(bridge_acceleration + 0.5);
-            } else if (role == erExternalPerimeter && is_short_travel) {
-                if (NOZZLE_CONFIG(outer_wall_acceleration) > 0)
-                    acceleration_to_set = (unsigned int) floor(NOZZLE_CONFIG(outer_wall_acceleration) + 0.5);
-            } else {
-                if (NOZZLE_CONFIG(travel_acceleration) > 0)
-                    acceleration_to_set = (unsigned int) floor(NOZZLE_CONFIG(travel_acceleration) + 0.5);
-            }
-        }
 
         if (NOZZLE_CONFIG(default_jerk) > 0) {
             if ((role == erExternalPerimeter || role == erOverhangPerimeter) && is_short_travel) {

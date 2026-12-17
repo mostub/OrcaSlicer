@@ -2233,3 +2233,35 @@ TEST_CASE("The wall generator defaults to classic", "[Config]")
 {
     CHECK(DynamicPrintConfig::full_print_config().opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Classic);
 }
+
+// Loads a process preset with these two accelerations, as an older version saved it.
+static DynamicPrintConfig load_accelerations(const std::string &outer_wall, const std::string &general)
+{
+    ScopedTemporaryFile tmp(".json");
+    {
+        boost::nowide::ofstream ofs(tmp.string());
+        ofs << R"({"type":"process","name":"P","outer_wall_acceleration":[")" << outer_wall << R"("],"default_acceleration":[")"
+            << general << R"("]})";
+    }
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(config.load_from_json(tmp.string(), substitutions, false, key_values, reason) == 0);
+    return config;
+}
+
+TEST_CASE("A loaded config takes the outer wall acceleration as its general acceleration", "[Config]")
+{
+    // The outer wall at 1000 mm/s² and normal printing at 30000 mm/s² print at 1000 mm/s².
+    const DynamicPrintConfig config = load_accelerations("1000", "30000");
+    CHECK_THAT(config.opt<ConfigOptionFloatsNullable>("default_acceleration")->get_at(0), Catch::Matchers::WithinAbs(1000., 1e-9));
+    // The outer wall's is cleared, so a config saved after a change of the general acceleration keeps that on reload.
+    CHECK_THAT(config.opt<ConfigOptionFloatsNullable>("outer_wall_acceleration")->get_at(0), Catch::Matchers::WithinAbs(0., 1e-9));
+}
+
+TEST_CASE("A loaded config without an outer wall acceleration keeps its general acceleration", "[Config]")
+{
+    const DynamicPrintConfig config = load_accelerations("0", "30000");
+    CHECK_THAT(config.opt<ConfigOptionFloatsNullable>("default_acceleration")->get_at(0), Catch::Matchers::WithinAbs(30000., 1e-9));
+}
