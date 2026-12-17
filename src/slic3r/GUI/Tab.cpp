@@ -9833,7 +9833,9 @@ void Tab::update_variant_sizer_visibility()
 {
     if (!m_variant_sizer)
         return;
-    const bool show = variant_switch_active() && m_active_page && !m_active_page->m_opt_id_map.empty();
+    // ORCA: one nozzle: the printer settings never offer the extruder and nozzle variant switch.
+    const bool show = !dynamic_cast<TabPrinter *>(this) && variant_switch_active() && m_active_page &&
+                      !m_active_page->m_opt_id_map.empty();
     m_main_sizer->Show(m_variant_sizer, show);
     if (m_extruder_sync) {
         m_extruder_sync->Show(show);

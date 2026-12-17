@@ -1129,33 +1129,13 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
     // ref: https://github.com/OrcaSlicer/OrcaSlicer/pull/11610#discussion_r2607411847
     panel_printer_bed->Show(preset_bundle.is_bbl_vendor() || cfg.opt_bool("support_multi_bed_types"));
 
-    extruder_dual_sizer->Show(isDual);
-
-    // NEEDFIX requires AMS check or any type of ???
-    // Single nozzle & non ams
-    if (!isDual) {
-        // Orca: for printer without flow variant, we do not show flow combo
-        int extruder_count = 0;
-        const bool has_flow_variant = cfg.support_different_extruders(extruder_count);
-
-        // ORCA: a non-Bambu printer with several extruders lists one nozzle row per tool; Bambu's own
-        // multi-extruder printers keep the left/right pair above.
-        const bool multi_extruder_rows = !preset_bundle.is_bbl_vendor() && extruder_count > 1;
-        const auto &diameters = cfg.option<ConfigOptionFloats>("nozzle_diameter")->values;
-        const bool mixed_diameters = std::any_of(diameters.begin(), diameters.end(), [&diameters](double value) {
-            return get_diameter_string(value) != get_diameter_string(diameters.front());
-        });
-
-        // The variant box switches the machine variant. The card below lists the nozzles when there
-        // are flow variants to choose or extruders of different diameters; otherwise the box says it all.
-        panel_nozzle_dia->Show(true);
-        extruder_single_sizer->Show(has_flow_variant || (multi_extruder_rows && mixed_diameters));
-        single_extruder->SetNozzleRowCount(multi_extruder_rows ? size_t(extruder_count) : 1);
-    } else {
-        panel_nozzle_dia->Show(false);
-        extruder_single_sizer->Show(false);
-        single_extruder->SetNozzleRowCount(1);
-    }
+    // ORCA: one nozzle and one material: the printer area shows the printer alone. The variant box and
+    // the nozzle rows stay built for the code that updates them, but are never shown.
+    (void) isDual;
+    panel_nozzle_dia->Show(false);
+    extruder_dual_sizer->Show(false);
+    extruder_single_sizer->Show(false);
+    single_extruder->SetNozzleRowCount(1);
 
     // ORCA ensure printer section is visible after changing printer from printer selection dialog
     // this will inform user on printer change when printer section is collapsed
