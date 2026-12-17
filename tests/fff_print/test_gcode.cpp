@@ -1013,19 +1013,25 @@ TEST_CASE("Volumetric speeds print each feature at its configured flow", "[GCode
         CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(flow, 0.01));
 }
 
-TEST_CASE("A volumetric speed in percent is a share of the filament's max volumetric speed, which caps it", "[GCode]")
+TEST_CASE("A volumetric speed in percent keeps the linear speed, one in mm3/s sets the flow", "[GCode]")
 {
-    const auto [value, expected_flow] = GENERATE(table<std::string, double>({
-        {"50%", 0.5 * max_volumetric_speed},
-        {"300%", max_volumetric_speed},
-        {"40", max_volumetric_speed},
+    // The filament's max volumetric speed sets no limit, so a share of it has nothing to refer to.
+    const double outer_wall_speed = 50.;
+    const auto [value, percent] = GENERATE(table<std::string, bool>({
+        {"50%", true},
+        {"40", false},
     }));
     INFO(value);
-    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(true, {{"outer_wall_volumetric_flow", value}}), "Outer wall");
+    const auto moves = role_speeds_and_flows(
+        volumetric_speed_gcode(true, {{"outer_wall_speed", outer_wall_speed}, {"outer_wall_volumetric_flow", value}}), "Outer wall");
 
     REQUIRE_FALSE(moves.empty());
-    for (const auto &[speed, extruded_flow] : moves)
-        CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(expected_flow, 0.01));
+    for (const auto &[speed, extruded_flow] : moves) {
+        if (percent)
+            CHECK_THAT(speed, Catch::Matchers::WithinRel(outer_wall_speed, 0.001));
+        else
+            CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(40., 0.01));
+    }
 }
 
 TEST_CASE("Volumetric speeds are ignored while disabled", "[GCode]")
@@ -1039,72 +1045,55 @@ TEST_CASE("Volumetric speeds are ignored while disabled", "[GCode]")
         CHECK_THAT(speed, Catch::Matchers::WithinRel(outer_wall_speed, 0.001));
 }
 
-TEST_CASE("The max external volumetric speed limits outer walls but not inner walls", "[GCode]")
+// Every feed rate of the G-code, in order.
+static std::vector<double> feed_rates(const std::string &gcode)
 {
-    // At 200mm/s both walls would extrude well above the external limit and below the filament limit.
-    const double max_external = 5.;
-    const std::string gcode = volumetric_speed_gcode(false, {{"filament_max_external_volumetric_speed", max_external},
-                                                             {"outer_wall_speed", 200.},
-                                                             {"inner_wall_speed", 200.}});
-    const auto outer_wall = role_speeds_and_flows(gcode, "Outer wall");
-    const auto inner_wall = role_speeds_and_flows(gcode, "Inner wall");
-
-    REQUIRE_FALSE(outer_wall.empty());
-    REQUIRE_FALSE(inner_wall.empty());
-    for (const auto &[speed, extruded_flow] : outer_wall)
-        CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(max_external, 0.01));
-    for (const auto &[speed, extruded_flow] : inner_wall)
-        CHECK(extruded_flow > 2. * max_external);
+    std::vector<double> rates;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&rates](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.has_f())
+            rates.push_back(line.f());
+    });
+    return rates;
 }
 
-TEST_CASE("The max external volumetric speed limits top surfaces only when they are not ironed", "[GCode]")
+TEST_CASE("The filament's max volumetric speeds do not limit the speed", "[GCode]")
 {
-    const auto [ironing_type, limited] = GENERATE(table<std::string, bool>({
-        {"no ironing", true},
-        {"top", false},
-    }));
-    INFO(ironing_type);
-    const double max_external = 5.;
-    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(false, {{"filament_max_external_volumetric_speed", max_external},
-                                                                            {"top_surface_speed", 200.},
-                                                                            {"ironing_type", ironing_type}}),
-                                             "Top surface");
-
-    REQUIRE_FALSE(moves.empty());
-    for (const auto &[speed, extruded_flow] : moves) {
-        if (limited)
-            CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(max_external, 0.01));
-        else
-            CHECK(extruded_flow > 2. * max_external);
-    }
+    // Fast walls and infill extrude far more than 1 mm3/s: a limit would slow them down.
+    const std::string key = GENERATE("filament_max_volumetric_speed", "filament_max_external_volumetric_speed");
+    const bool volumetric = GENERATE(false, true);
+    INFO(key << (volumetric ? ", volumetric speeds" : ", linear speeds"));
+    auto gcode = [&key, volumetric](double limit) {
+        return volumetric_speed_gcode(volumetric, {{key, limit},
+                                                   {"filament_adaptive_volumetric_speed", "1"},
+                                                   {"outer_wall_speed", 200.},
+                                                   {"inner_wall_speed", 200.},
+                                                   {"top_surface_speed", 200.},
+                                                   {"sparse_infill_speed", 200.}});
+    };
+    const std::vector<double> slow = feed_rates(gcode(1.));
+    REQUIRE_FALSE(slow.empty());
+    CHECK(slow == feed_rates(gcode(15.)));
 }
 
-// Resonance avoidance moves an outer wall in the upper half of its band up to the band's top. When the
-// volumetric limit keeps the wall below that top, the boost would exceed the limit, so the wall drops to
-// the band's bottom instead.
-TEST_CASE("Resonance avoidance keeps outer walls within their volumetric speed limit", "[GCode]")
+// Resonance avoidance moves an outer wall in the upper half of its band up to the band's top, whatever the
+// filament's max volumetric speed: that sets no limit.
+TEST_CASE("Resonance avoidance boosts outer walls regardless of the filament's volumetric speed", "[GCode]")
 {
     static constexpr double min_avoided = 40., max_avoided = 90.;
-    const auto [limit_key, limit, outer_wall_speed, expected_speed] = GENERATE(table<std::string, double, double, double>({
-        // 6 mm3/s caps a 0.2 mm wall at about 75-80 mm/s, in the upper half of the band.
-        {"filament_max_external_volumetric_speed", 6., 200., min_avoided},
-        {"filament_max_volumetric_speed", 6., 200., min_avoided},
-        // 10 mm3/s allows the top of the band, so a 75 mm/s wall is still boosted to it.
-        {"filament_max_external_volumetric_speed", 10., 75., max_avoided},
-    }));
-    INFO(limit_key << " = " << limit << ", outer wall " << outer_wall_speed << " mm/s");
-    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(false, {{limit_key, limit},
-                                                                            {"outer_wall_speed", outer_wall_speed},
+    const std::string limit_key = GENERATE("filament_max_external_volumetric_speed", "filament_max_volumetric_speed");
+    INFO(limit_key);
+    // 6 mm3/s would cap a 0.2 mm wall at about 75-80 mm/s, in the upper half of the band.
+    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(false, {{limit_key, 6.},
+                                                                            {"outer_wall_speed", 75.},
                                                                             {"resonance_avoidance", "1"},
                                                                             {"min_resonance_avoidance_speed", min_avoided},
                                                                             {"max_resonance_avoidance_speed", max_avoided}}),
                                              "Outer wall");
 
     REQUIRE_FALSE(moves.empty());
-    for (const auto &[speed, extruded_flow] : moves) {
-        CHECK(extruded_flow <= limit * 1.01);
-        CHECK_THAT(speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
-    }
+    for (const auto &[speed, extruded_flow] : moves)
+        CHECK_THAT(speed, Catch::Matchers::WithinAbs(max_avoided, 0.5));
 }
 
 TEST_CASE("The layer count leaves out layers that print nothing", "[GCode][Regression]")

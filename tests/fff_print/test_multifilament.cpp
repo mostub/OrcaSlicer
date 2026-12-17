@@ -2911,10 +2911,10 @@ static std::map<int, double> max_wall_volumetric_flow(const std::string& gcode, 
     return peak_flow;
 }
 
-TEST_CASE("Each filament's walls keep their own max volumetric speed", "[MultiFilament][Regression]")
+TEST_CASE("No filament's max volumetric speed limits its walls, and custom G-code still reads each one", "[MultiFilament][Regression]")
 {
-    // 0.42 mm wide, 0.2 mm tall walls at 200 mm/s demand far more than filament 2's 2 mm3/s cap
-    // and less than filament 1's 20.
+    // 0.42 mm wide, 0.2 mm tall walls at 200 mm/s demand far more than filament 2's 2 mm3/s
+    // and less than filament 1's 20. Neither sets a limit any more.
     DynamicPrintConfig config = multifilament_config(2, {
         { "filament_max_volumetric_speed", "20,2" },
         { "filament_self_index",           "1,2" },
@@ -2945,10 +2945,9 @@ TEST_CASE("Each filament's walls keep their own max volumetric speed", "[MultiFi
     REQUIRE(peak_flow.count(1) == 1);
     UNSCOPED_INFO("filament 1 walls peak at " << peak_flow.at(0) << " mm3/s, filament 2 at " << peak_flow.at(1) << " mm3/s");
 
-    // Filament 2's 2 mm3/s cap binds, so its walls run at it.
-    CHECK_THAT(peak_flow.at(1), Catch::Matchers::WithinRel(2.0, 0.01));
-    // Filament 1's 20 mm3/s cap does not bind, so its walls stay near the demanded flow.
+    // Both filaments' walls run at the demanded flow, the same for both.
     CHECK(peak_flow.at(0) > 10.0);
+    CHECK_THAT(peak_flow.at(1), Catch::Matchers::WithinRel(peak_flow.at(0), 0.01));
 
     // The placeholder parser resolves per-filament columns through the same lookup.
     const std::string tag = "; filament 2 cap ";

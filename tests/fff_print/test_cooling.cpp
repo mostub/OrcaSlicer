@@ -141,6 +141,9 @@ TEST_CASE("Overhang fan transitions do not depend on overhang speed", "[Cooling]
     });
     config.set_key_value("fan_max_speed", new ConfigOptionFloats{20.0});
     config.set_key_value("fan_min_speed", new ConfigOptionFloats{20.0});
+    // Every layer is shorter than this, so the part fan runs in every layer, however long the overhang speed
+    // makes it: only the overhang fan changes.
+    config.set_key_value("fan_cooling_layer_time", new ConfigOptionFloats{1000.0});
     config.set_key_value("overhang_fan_speed", new ConfigOptionInts{100});
     config.set_key_value("overhang_fan_threshold", new ConfigOptionEnumsGeneric{Overhang_threshold_2_4});
     config.set_key_value("layer_change_gcode", new ConfigOptionString{";TEST_LAYER_Z=[layer_z]"});

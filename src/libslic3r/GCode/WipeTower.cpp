@@ -2033,9 +2033,11 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_first_layer_speed       = config.initial_layer_speed.get_at(get_extruder_index(config, (unsigned int) initial_tool));
     if (m_first_layer_speed == 0.f) // just to make sure autospeed doesn't break it.
         m_first_layer_speed = default_speed / 2.f;
-    if (config.enable_volumetric_speeds)
-        m_first_layer_volumetric_flow = float(config.initial_layer_volumetric_flow.get_at(get_extruder_index(config, (unsigned int) initial_tool))
-                                                  .get_abs_value(config.filament_max_volumetric_speed.get_at(initial_tool)));
+    // ORCA: the filament's max volumetric speed sets no limit, so a flow in percent of it has nothing to refer to:
+    // 0 keeps the linear speed.
+    if (const FloatOrPercent &flow = config.initial_layer_volumetric_flow.get_at(get_extruder_index(config, (unsigned int) initial_tool));
+        config.enable_volumetric_speeds && !flow.percent)
+        m_first_layer_volumetric_flow = float(flow.value);
 
     // If this is a single extruder MM printer, we will use all the SE-specific config values.
     // Otherwise, the defaults will be used to turn off the SE stuff.
@@ -2123,9 +2125,9 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
                                                                 : 0.75f * float(config.nozzle_diameter.get_at(nozzle_idx));
     }
 
-    float max_vol_speed = float(config.filament_max_volumetric_speed.get_at(idx));
-    if (max_vol_speed!= 0.f)
-        m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    // ORCA: the filament's max volumetric speed sets no limit (unlimited), so max_e_speed keeps its default. A ramming
+    // speed left unset still rams at it: that sets a speed rather than limiting one.
+    const float max_vol_speed = float(config.filament_max_volumetric_speed.get_at(idx));
 
     //set extruder change and nozzle change ramming speed
     {

@@ -1087,11 +1087,16 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
         m_perimeter_speed = 80.f;
 
     if (config.enable_volumetric_speeds) {
-        const size_t extruder_idx         = get_extruder_index(config, (unsigned int)initial_tool);
-        const double max_volumetric_speed = config.filament_max_volumetric_speed.get_at(initial_tool);
-        m_infill_volumetric_flow      = float(default_region_config.sparse_infill_volumetric_flow.get_at(extruder_idx).get_abs_value(max_volumetric_speed));
-        m_perimeter_volumetric_flow   = float(default_region_config.inner_wall_volumetric_flow.get_at(extruder_idx).get_abs_value(max_volumetric_speed));
-        m_first_layer_volumetric_flow = float(config.initial_layer_volumetric_flow.get_at(extruder_idx).get_abs_value(max_volumetric_speed));
+        const size_t extruder_idx = get_extruder_index(config, (unsigned int)initial_tool);
+        // ORCA: the filament's max volumetric speed sets no limit, so a flow in percent of it has nothing to refer to:
+        // 0 keeps the linear speed.
+        auto flow = [extruder_idx](const ConfigOptionFloatsOrPercentsNullable &opt) {
+            const FloatOrPercent &f = opt.get_at(extruder_idx);
+            return f.percent ? 0.f : float(f.value);
+        };
+        m_infill_volumetric_flow      = flow(default_region_config.sparse_infill_volumetric_flow);
+        m_perimeter_volumetric_flow   = flow(default_region_config.inner_wall_volumetric_flow);
+        m_first_layer_volumetric_flow = flow(config.initial_layer_volumetric_flow);
     }
 
 
@@ -1191,9 +1196,7 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
                                                                 : 0.75f * float(config.nozzle_diameter.get_at(nozzle_idx));
     }
 
-    float max_vol_speed = float(config.filament_max_volumetric_speed.get_at(idx));
-    if (max_vol_speed!= 0.f)
-        m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
+    // ORCA: the filament's max volumetric speed sets no limit (unlimited), so max_e_speed keeps its default.
 
     m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio; // all extruders are now assumed to have the same diameter
 

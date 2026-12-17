@@ -95,8 +95,8 @@ std::vector<Move> extrusions_of_type(const std::string &gcode, const std::string
 
 TEST_CASE("The PA line test prints with the speed and extrusion of the filament assigned to it", "[Calib]")
 {
-    // Filament 1: 1.75 mm, flow ratio 1, up to 21 mm3/s. Filament 2: 2.85 mm, flow ratio 0.9, up to 4 mm3/s, so its
-    // volumetric limit caps the fast lines well below filament 1's.
+    // Filament 1: 1.75 mm, flow ratio 1, up to 21 mm3/s. Filament 2: 2.85 mm, flow ratio 0.9, up to 4 mm3/s, a limit
+    // that no longer caps the fast lines.
     const int  filament      = GENERATE(1, 2);
     const bool print_numbers = GENERATE(false, true);
     CAPTURE(filament, print_numbers);
@@ -134,11 +134,10 @@ TEST_CASE("The PA line test prints with the speed and extrusion of the filament 
     // The test prints 1.5 nozzle-wide lines on the 0.2 mm first layer (CalibPressureAdvanceLine).
     const size_t idx          = size_t(filament - 1);
     const double mm3_per_mm   = Flow(0.4 * 1.5, 0.2, 0.4).mm3_per_mm();
-    const double max_vol      = config.option<ConfigOptionFloats>("filament_max_volumetric_speed")->get_at(idx);
     const double diameter     = config.option<ConfigOptionFloats>("filament_diameter")->get_at(idx);
     const double flow_ratio   = config.option<ConfigOptionFloatsNullable>("filament_flow_ratio")->get_at(idx);
-    // Fast lines run at the outer wall speed (at least 100 mm/s), capped by the filament's volumetric speed.
-    const double fast_speed   = std::floor(std::min(std::max(100., 200.), max_vol / mm3_per_mm));
+    // Fast lines run at the outer wall speed (at least 100 mm/s).
+    const double fast_speed   = std::max(100., 200.);
     const double e_per_mm     = mm3_per_mm * flow_ratio / (PI * diameter * diameter / 4.);
     for (const Move &move : segments) {
         CHECK_THAT(move.feedrate, Catch::Matchers::WithinAbs(fast_speed * 60., 1.));
