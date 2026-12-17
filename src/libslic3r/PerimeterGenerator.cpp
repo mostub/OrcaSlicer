@@ -1498,27 +1498,52 @@ static ExPolygons grow_for_walls(const ExPolygons &slices, int loops, const Wall
     const ExPolygons narrow = diff_ex(slices, opening_ex(slices, float(0.5 * max_width)));
     if (narrow.empty())
         return slices;
-    ThickPolylines axes;
-    for (const ExPolygon &expolygon : narrow)
-        expolygon.medial_axis(0.5 * spacings.ext_width, max_width, &axes);
-    if (axes.empty())
-        return slices;
     // The medial axis runs on to the edge of the narrow part. Only where the model holds an outer line does it grow.
     const ExPolygons centerline_room = offset_ex(slices, -float(0.45 * spacings.ext_width));
-    Polygons grown;
-    for (const ThickPolyline &axis : axes)
-        for (size_t i = 0; i + 1 < axis.points.size(); ++ i) {
-            const double           width_a = axis.width[2 * i];
-            const double           width_b = axis.width[2 * i + 1];
-            const WallCrossSection cs_a    = wall_cross_section(width_a, loops, spacings);
-            const WallCrossSection cs_b    = wall_cross_section(width_b, loops, spacings);
-            if (cs_a.width <= width_a + SCALED_EPSILON && cs_b.width <= width_b + SCALED_EPSILON)
-                continue; // room enough
-            const Polylines centerline = intersection_pl(Polylines{ Polyline(axis.points[i], axis.points[i + 1]) }, centerline_room);
-            const double    radius     = 0.5 * std::max(cs_a.width, cs_b.width);
-            if (! centerline.empty())
-                append(grown, offset(centerline, float(radius), jtRound, 0.01 * radius, etOpenRound));
+    Polygons         grown;
+    auto grow_along = [&centerline_room, &grown](const Point &a, const Point &b, double width) {
+        const Polylines centerline = intersection_pl(Polylines{ Polyline(a, b) }, centerline_room);
+        const double    radius     = 0.5 * width;
+        if (! centerline.empty())
+            append(grown, offset(centerline, float(radius), jtRound, 0.01 * radius, etOpenRound));
+    };
+    for (const ExPolygon &expolygon : narrow) {
+        ThickPolylines axes;
+        expolygon.medial_axis(0.5 * spacings.ext_width, max_width, &axes);
+        double min_width = std::numeric_limits<double>::max(), max_width_seen = 0., width_sum = 0., length = 0.;
+        for (const ThickPolyline &axis : axes)
+            for (size_t i = 0; i + 1 < axis.points.size(); ++ i) {
+                const double segment = (axis.points[i + 1] - axis.points[i]).cast<double>().norm();
+                min_width            = std::min({ min_width, axis.width[2 * i], axis.width[2 * i + 1] });
+                max_width_seen       = std::max({ max_width_seen, axis.width[2 * i], axis.width[2 * i + 1] });
+                width_sum += 0.5 * (axis.width[2 * i] + axis.width[2 * i + 1]) * segment;
+                length += segment;
+            }
+        if (length <= 0.)
+            continue;
+        if (max_width_seen - min_width <= 2. * spacings.tolerance) {
+            // A wall of one width throughout, as that of a tube, gets one cross-section for all of it, that of its
+            // mean width: the rounding of its outline must not tip the choice from one place to the next.
+            const double           width = width_sum / length;
+            const WallCrossSection cs    = wall_cross_section(width, loops, spacings);
+            if (cs.width > width + spacings.tolerance)
+                for (const ThickPolyline &axis : axes)
+                    for (size_t i = 0; i + 1 < axis.points.size(); ++ i)
+                        grow_along(axis.points[i], axis.points[i + 1], cs.width);
+            continue;
         }
+        // A wall of changing width, as a wedge, grows along the parts that need it.
+        for (const ThickPolyline &axis : axes)
+            for (size_t i = 0; i + 1 < axis.points.size(); ++ i) {
+                const double           width_a = axis.width[2 * i];
+                const double           width_b = axis.width[2 * i + 1];
+                const WallCrossSection cs_a    = wall_cross_section(width_a, loops, spacings);
+                const WallCrossSection cs_b    = wall_cross_section(width_b, loops, spacings);
+                if (cs_a.width <= width_a + spacings.tolerance && cs_b.width <= width_b + spacings.tolerance)
+                    continue; // room enough
+                grow_along(axis.points[i], axis.points[i + 1], std::max(cs_a.width, cs_b.width));
+            }
+    }
     return grown.empty() ? slices : union_ex(slices, grown);
 }
 
@@ -1538,32 +1563,51 @@ static Polylines inner_middle_lines(const ExPolygons &region, const ExPolygons &
     Polylines lines;
     for (ThickPolyline &axis : axes)
         lines.emplace_back(std::move(axis.points));
-    // The medial axis runs on to the edge of the room. Keep the parts where the room is at least `distance` wide.
-    lines = intersection_pl(lines, offset(region, -float(0.5 * distance)));
-    // Clipping may cut a line around a ring open: join the pieces again, and close what ends where it starts.
+    // The medial axis runs on to the edge of the room, and at a rounded end of the room it turns towards the edge.
+    // Keep the parts nearly `distance` from the lines on both sides, where the room is about twice `distance` wide.
+    lines = intersection_pl(lines, offset(region, -float(0.9 * distance)));
+    // Clipping may cut a line around a ring open, and the medial axis leaves a gap at each corner of the room, where
+    // it is wider: join the pieces again, and close what ends where it starts. Across a gap the two ends run on to
+    // the corner where they meet, as the walls beside them do.
     const double joint = double(SCALED_EPSILON) * 10.;
+    auto gap = [](const Point &a, const Point &b) { return (a - b).cast<double>().norm(); };
+    auto bridge = [distance, joint, &gap](Polyline &a, const Point &b_first, const Point &b_second) {
+        const Point &a_last = a.last_point();
+        if (gap(a_last, b_first) <= joint)
+            return;
+        Point corner;
+        if (a.size() >= 2 && Line(a.points[a.size() - 2], a_last).intersection_infinite(Line(b_first, b_second), &corner) &&
+            gap(corner, a_last) <= double(distance) && gap(corner, b_first) <= double(distance))
+            a.points.push_back(corner);
+        a.points.push_back(b_first);
+    };
     for (size_t i = 0; i < lines.size(); ++ i)
         for (size_t j = i + 1; j < lines.size(); ++ j) {
             Polyline &a = lines[i];
             Polyline &b = lines[j];
-            if ((a.last_point() - b.first_point()).cast<double>().norm() > joint) {
-                if ((a.last_point() - b.last_point()).cast<double>().norm() <= joint)
+            if (gap(a.last_point(), b.first_point()) > double(distance)) {
+                if (gap(a.last_point(), b.last_point()) <= double(distance))
                     b.reverse();
-                else if ((a.first_point() - b.last_point()).cast<double>().norm() <= joint)
+                else if (gap(a.first_point(), b.last_point()) <= double(distance))
                     std::swap(a, b);
-                else if ((a.first_point() - b.first_point()).cast<double>().norm() <= joint)
+                else if (gap(a.first_point(), b.first_point()) <= double(distance))
                     a.reverse();
                 else
                     continue;
             }
+            if (b.size() >= 2)
+                bridge(a, b.first_point(), b.points[1]);
             a.points.insert(a.points.end(), b.points.begin() + 1, b.points.end());
             lines.erase(lines.begin() + j);
             j = i; // look again from the next one
         }
     for (Polyline &line : lines)
         if (line.size() > 3 && line.first_point() != line.last_point() &&
-            (line.first_point() - line.last_point()).cast<double>().norm() <= double(distance) && line.length() > 4. * distance)
-            line.points.push_back(line.first_point());
+            gap(line.first_point(), line.last_point()) <= double(distance) && line.length() > 4. * distance) {
+            bridge(line, line.first_point(), line.points[1]);
+            if (line.last_point() != line.first_point())
+                line.points.push_back(line.first_point());
+        }
     return lines;
 }
 
@@ -1589,7 +1633,8 @@ void PerimeterGenerator::process_classic()
     const WallSpacings wall_spacings{ double(ext_perimeter_width),
                                       scaled<double>(outer_wall_spacing(this->ext_perimeter_flow.width(), this->ext_perimeter_flow.width(),
                                                                         0.01 * config->outer_wall_overlap.value)),
-                                      double(ext_perimeter_spacing2), double(perimeter_spacing) };
+                                      double(ext_perimeter_spacing2), double(perimeter_spacing),
+                                      scaled<double>(outer_wall_fit_tolerance) };
 
     // overhang perimeters
     m_mm3_per_mm_overhang      		= this->overhang_flow.mm3_per_mm();
@@ -1704,8 +1749,9 @@ void PerimeterGenerator::process_classic()
                         opening_ex(diff_ex(narrow, offset(offsets, float(0.75 * ext_perimeter_width))), float(min_width / 2.)));
                     for (ExPolygon &ex : expp)
                         ex.medial_axis(min_width, ext_perimeter_width, &thin_walls);
+                    // variable_width() takes the widths as spacings: the spacing of the outer wall gives its line width.
                     for (ThickPolyline &thin_wall : thin_walls)
-                        std::fill(thin_wall.width.begin(), thin_wall.width.end(), double(ext_perimeter_width));
+                        std::fill(thin_wall.width.begin(), thin_wall.width.end(), double(ext_perimeter_spacing));
                     if (m_spiral_vase && (offsets.size() > 1 || offsets_with_smaller_width.size() > 1)) {
                         // Remove all but the largest area polygon.
                         keep_largest_contour_only(offsets);
@@ -1963,24 +2009,14 @@ void PerimeterGenerator::process_classic()
                 steep_overhang_hole    = true;
             }
             ExtrusionEntityCollection entities = traverse_loops(*this, contours.front(), thin_walls, steep_overhang_contour, steep_overhang_hole);
-            // All walls are counter-clockwise initially, so we don't need to reorient it if that's what we want
-            if (config->overhang_reverse) {
-                reorient_perimeters(entities, steep_overhang_contour, steep_overhang_hole,
-                                    // Reverse internal only if the wall direction is auto
-                                    this->config->overhang_reverse_internal_only);
-            }
-
-            // if brim will be printed, reverse the order of perimeters so that
-            // we continue inwards after having finished the brim
-            bool is_outer_wall_first = this->config->wall_sequence == WallSequence::OuterInner;
             // Orca: a contour with only a narrow wall hole beside it has nothing to sandwich, and prints the hole first,
             // then the contour, then the gap fill between them, as Arachne does.
             const PerimeterGeneratorLoops &island_loops = contours.front();
             const bool narrow_wall_hole_island = island_loops.size() == 1 && island_loops.front().children.size() == 1 &&
                                                  island_loops.front().children.front().is_narrow_wall_hole;
             // ORCA: the single inner lines, see inner_middle_lines(). Innermost first as the loops are, so the wall
-            // sequence orders them too. Beside a narrow wall hole Inner/Outer/Inner prints them last, as the middle wall
-            // Arachne shares between both sides.
+            // sequence orders them too, and before the walls are reoriented, so they reverse with them. Beside a narrow
+            // wall hole Inner/Outer/Inner prints them last, as the middle wall Arachne shares between both sides.
             const bool middle_lines_last = narrow_wall_hole_island && this->config->wall_sequence == WallSequence::InnerOuterInner &&
                                            layer_id > 0;
             for (int d = 1; d < int(middle_lines.size()); ++ d)
@@ -1993,7 +2029,11 @@ void PerimeterGenerator::process_classic()
                     if (line.size() > 3 && line.first_point() == line.last_point()) {
                         // Around a ring: a loop like the walls beside it.
                         auto *loop = new ExtrusionLoop(ExtrusionPaths{ std::move(path) });
-                        loop->make_counter_clockwise();
+                        // It runs with the contour, as the inner wall Arachne shares between both sides does.
+                        if (this->config->wall_direction == WallDirection::CounterClockwise)
+                            loop->make_counter_clockwise();
+                        else
+                            loop->make_clockwise();
                         entity = loop;
                     } else
                         entity = new ExtrusionPath(std::move(path));
@@ -2003,6 +2043,16 @@ void PerimeterGenerator::process_classic()
                     else
                         entities.entities.insert(entities.entities.begin(), entity);
                 }
+            // All walls are counter-clockwise initially, so we don't need to reorient it if that's what we want
+            if (config->overhang_reverse) {
+                reorient_perimeters(entities, steep_overhang_contour, steep_overhang_hole,
+                                    // Reverse internal only if the wall direction is auto
+                                    this->config->overhang_reverse_internal_only);
+            }
+
+            // if brim will be printed, reverse the order of perimeters so that
+            // we continue inwards after having finished the brim
+            bool is_outer_wall_first = this->config->wall_sequence == WallSequence::OuterInner;
             if (is_outer_wall_first || this->outer_walls_first_for_brim())
                 entities.reverse();
             // Orca: sandwich mode. Apply after 1st layer.

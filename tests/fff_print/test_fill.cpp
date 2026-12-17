@@ -3559,7 +3559,10 @@ TEST_CASE("Gap fill of a fill that keeps its order prints after the extrusions i
                                    {"gap_fill_target", target},
                                    {"filter_out_gap_fill", 0},
                                    {"layer_height", 0.2},
-                                   {"initial_layer_print_height", 0.2}});
+                                   {"initial_layer_print_height", 0.2},
+                                   // The classic walls leave these meshes no gaps, so the fills have no gap fill to order. Arachne
+                                   // leaves some.
+                                   {"wall_generator", "arachne"}});
     Print print;
     Model model;
     Slic3r::Test::init_print({mesh}, print, model, config);

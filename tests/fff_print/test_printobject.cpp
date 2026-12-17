@@ -442,7 +442,8 @@ TEST_CASE("Rounded internal bridges end on printed support", "[PrintObject][Inte
     const bool separated = GENERATE(false, true);
     CAPTURE(pattern, separated);
     auto config = internal_bridge_config(pattern, 1);
-    config.set_deserialize_strict({{"infill_wall_overlap", "0%"}, {"separated_infills", separated}});
+    // With the classic walls every span of the octagram spiral ends next to a wall, which leaves nothing to check.
+    config.set_deserialize_strict({{"infill_wall_overlap", "0%"}, {"separated_infills", separated}, {"wall_generator", "arachne"}});
     TriangleMesh mesh = internal_bridge_step();
     if (separated) {
         TriangleMesh second = internal_bridge_step();

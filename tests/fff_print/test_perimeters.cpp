@@ -1483,9 +1483,10 @@ TEST_CASE("Holes run against the wall direction", "[Perimeters]")
     const std::vector<WallDirections> layers = wall_directions(print);
     // 5mm at 0.2mm layers.
     REQUIRE(layers.size() == 25);
-    // Without gap fill between the outer walls the thin tubes would test the case below instead.
+    // Without anything between the outer walls the thin tubes would test the case below instead: gap fill, or with
+    // two walls a side the inner wall along the middle.
     if (wall < 2.)
-        REQUIRE(layers[layers.size() / 2].gap_fills > 0);
+        REQUIRE(layers[layers.size() / 2].gap_fills + size_t(layers[layers.size() / 2].inner_walls) > 0);
 
     const bool ccw = std::string(wall_direction) == "ccw";
     for (size_t i = 0; i < layers.size(); ++ i) {
@@ -1497,8 +1498,14 @@ TEST_CASE("Holes run against the wall direction", "[Perimeters]")
     }
 }
 
+namespace {
+Print &round_tube(Print &print, Model &model, const DynamicPrintConfig &config, double wall);
+} // namespace
+
 // A hole whose outer wall touches the contour's all around, with nothing between them, runs with the contour
-// on every layer, so the two walls of a thin tube are laid side by side in the same direction.
+// on every layer, so the two walls of a thin tube are laid side by side in the same direction. A tube wall
+// narrower than the two outer walls grows until they touch. The tube is round: at the corners of a square one
+// the walls part and leave gap fill between them.
 TEST_CASE("A hole whose outer wall touches the contour's runs with it", "[Perimeters]")
 {
     const int   wall_loops     = GENERATE(1, 2);
@@ -1507,9 +1514,10 @@ TEST_CASE("A hole whose outer wall touches the contour's runs with it", "[Perime
 
     Print print;
     Model model;
-    square_tube(print, model, hole_direction_config(wall_loops, wall_direction), 0.8, 0.8);
+    round_tube(print, model, hole_direction_config(wall_loops, wall_direction), 0.8);
     const std::vector<WallDirections> layers = wall_directions(print);
-    REQUIRE(layers.size() == 25);
+    // 2mm at 0.2mm layers.
+    REQUIRE(layers.size() == 10);
     // Nothing fits between the two outer walls.
     REQUIRE(layers[layers.size() / 2].gap_fills == 0);
     REQUIRE(layers[layers.size() / 2].inner_walls == 0);
@@ -2134,7 +2142,7 @@ struct StripWalls {
     // Across the strip, from the middle of the slice: the reach of the loops of each inset, and of the open walls.
     std::vector<double> loop_reach;
     std::vector<double> open_reach;
-    std::vector<int>    open_insets;
+    std::vector<ExtrusionRole> open_roles; // a copy of a path keeps no inset, its role tells an outer wall from an inner one
     std::vector<double> open_widths;
 };
 
@@ -2161,7 +2169,7 @@ StripWalls strip_walls(const Print &print, size_t layer_idx = 2)
                 out.loop_reach[entity->inset_idx] = std::max(out.loop_reach[entity->inset_idx], reach);
             } else {
                 out.open_reach.push_back(reach);
-                out.open_insets.push_back(entity->inset_idx);
+                out.open_roles.push_back(entity->role());
                 out.open_widths.push_back(static_cast<const ExtrusionPath *>(entity)->width);
             }
         }
@@ -2195,7 +2203,7 @@ TEST_CASE("A wall narrower than one line gets one line along its middle", "[Peri
     CHECK(walls.loop_reach.empty());
     REQUIRE_FALSE(walls.open_reach.empty());
     for (size_t i = 0; i < walls.open_reach.size(); ++ i) {
-        CHECK(walls.open_insets[i] <= 0);
+        CHECK(walls.open_roles[i] == erExternalPerimeter);
         CHECK_THAT(walls.open_reach[i], Catch::Matchers::WithinAbs(0., 0.01));
         CHECK_THAT(walls.open_widths[i], Catch::Matchers::WithinAbs(0.5, 0.01));
     }
@@ -2213,8 +2221,9 @@ TEST_CASE("An inner wall with room for one line runs along the middle between th
     CHECK_THAT(walls.loop_reach[0], Catch::Matchers::WithinAbs(0.25, 0.01));
     REQUIRE_FALSE(walls.open_reach.empty());
     for (size_t i = 0; i < walls.open_reach.size(); ++ i) {
-        CHECK(walls.open_insets[i] == 1);
-        CHECK_THAT(walls.open_reach[i], Catch::Matchers::WithinAbs(0., 0.01));
+        CHECK(walls.open_roles[i] == erPerimeter);
+        // Where the room ends round, the medial axis bends off the middle by under 0.02mm.
+        CHECK_THAT(walls.open_reach[i], Catch::Matchers::WithinAbs(0., 0.02));
     }
 }
 

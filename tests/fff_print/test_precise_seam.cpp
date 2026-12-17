@@ -2091,25 +2091,27 @@ TEST_CASE("A wider first layer line does not change which modifiers reach the mo
     }
 }
 
-TEST_CASE("On a narrow island printed with a thinner line a flush modifier stays clear and a slightly deeper one acts", "[PreciseSeam]")
+TEST_CASE("On a narrow island grown for its two outer lines a modifier flush with the grown face stays clear and a slightly deeper one acts", "[PreciseSeam]")
 {
     const double depth = GENERATE(0., 0.02);
     CAPTURE(depth);
-    // An 8 x 0.6 mm island: too narrow for two 0.4 mm lines and under 10 mm long, so without thin wall detection
-    // the classic generator prints it as one loop of a thinner line, whose centerline lies closer to the faces.
-    ExportFixture fixture("back", 0, make_cube(8, 0.6, 2));
+    // An 8 x 0.6 mm island: too narrow for two of the fixture's 0.4 mm outer lines side by side at no overlap, 0.8 mm.
+    // Without thin wall detection the classic generator grows it by half the shortfall on each side, 0.1 mm, so both
+    // lines keep their width and the loop is 0.4 mm across. The seam surface lies on the grown face.
+    const double line_width = 0.4, model_width = 0.6, grown = 0.5 * (2. * line_width - model_width);
+    ExportFixture fixture("back", 0, make_cube(8, model_width, 2));
     fixture.config.set_deserialize_strict("wall_generator", "classic");
     fixture.config.set_deserialize_strict("detect_thin_wall", "0");
-    // Elephant foot layers are measured; here the shift comes from the loop's own line width.
+    fixture.config.set_deserialize_strict("outer_wall_overlap", "0%");
+    // Elephant foot layers are measured; here the shift comes from the growth.
     fixture.config.set_deserialize_strict("elefant_foot_compensation", "0");
-    // Flush with the front face, or 0.02 mm into it: the margin keeps the surface 5 um inside the model face.
-    fixture.add(ModelVolumeType::PRECISE_SEAM_CENTER, make_cube(2, 3. + depth, 4), Vec3d(3, -3, -1));
+    // Flush with the grown front face, or 0.02 mm into it: the margin keeps the surface 5 um inside that face.
+    fixture.add(ModelVolumeType::PRECISE_SEAM_CENTER, make_cube(2, 3. + depth, 4), Vec3d(3, -3 - grown, -1));
     const auto loops = outer_wall_loops(fixture.export_gcode());
     REQUIRE(loops.size() == 10);
     for (const OuterLoop &loop : loops) {
         CAPTURE(loop.seam.x(), loop.seam.y());
-        // Thinner than 0.4 mm: the loop is wider than the 0.2 mm a nominal line would leave it.
-        CHECK(loop.bounds.size().y() > 0.21);
+        CHECK_THAT(loop.bounds.size().y(), Catch::Matchers::WithinAbs(model_width + 2. * grown - line_width, 0.01));
         if (depth > 0.) {
             CHECK_THAT(loop.seam.x(), Catch::Matchers::WithinAbs(4. - 4., 0.01));
             CHECK_THAT(loop.seam.y(), Catch::Matchers::WithinAbs(loop.bounds.min.y() - loop.bounds.center().y(), 0.01));
