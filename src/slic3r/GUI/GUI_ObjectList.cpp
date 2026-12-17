@@ -172,8 +172,8 @@ public:
     }
     virtual void DrawTreeItemButton(   wxWindow *win, wxDC& dc, const wxRect& rect, int flags = 0) override
     {   // ORCA draw custom triangle to improve consistency between platforms
-        dc.SetPen(  StateColor::darkModeColorFor(wxColour("#7C8282")));
-        dc.SetBrush(StateColor::darkModeColorFor(wxColour("#7C8282")));
+        dc.SetPen(  StateColor::darkModeColorFor(wxColour("#0E2D2D")));
+        dc.SetBrush(StateColor::darkModeColorFor(wxColour("#0E2D2D")));
         bool expanded = (flags == wxCONTROL_EXPANDED || flags == (wxCONTROL_CURRENT | wxCONTROL_EXPANDED));
         wxRect r = rect;
         // stretch rectangle depends on orientation

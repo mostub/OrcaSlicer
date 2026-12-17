@@ -76,7 +76,7 @@ TabCtrl tabs changes its positions because of font width change
   --fg-light-fixed        : #FEFEFE;   /*Fixed bright color for text/icons with colored background*/
   --border-color          : #DBDBDB;
   --border-dimmed         : #E8E8E8;
-  --icon-color            : #7C8282;
+  --icon-color            : #0E2D2D;
   --dimmed-color          : #666C6C; /* text tone: 5.35:1 on white */
 
   --button-fg-light       : var(--fg-light-fixed);
@@ -100,8 +100,8 @@ TabCtrl tabs changes its positions because of font width change
   --tone-teal-12          : #7DBB091F; /*12% opacity*/
   --tone-neutral          : #44505c;
   --tone-neutral-12       : #44505c1F; /*12% opacity*/
-  --tone-inactive         : #7C8282;
-  --tone-inactive-12      : #7C82821F; /*12% opacity*/
+  --tone-inactive         : #0E2D2D;
+  --tone-inactive-12      : #0E2D2D1F; /*12% opacity*/
 
   /*WIP gold, purple */
 
