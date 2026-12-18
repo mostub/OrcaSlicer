@@ -43,6 +43,7 @@
 #include <cstring>
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include <boost/algorithm/string/erase.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <cmath>
 #include "libslic3r/enum_bitmask.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
@@ -541,6 +542,35 @@ void Tab::create_preset_tab()
     m_btn_delete_preset->SetToolTip(_(L("Delete this preset")));
     m_btn_delete_preset->Hide();
 
+    // 3DKG: the process is chosen by its material and nozzle, one field above the other.
+    if (m_type == Preset::TYPE_PRINT && m_presets_choice != nullptr) {
+        auto *column = new wxBoxSizer(wxVERTICAL);
+        auto  add_field = [this, column](const wxString &label) {
+            auto *row   = new wxBoxSizer(wxHORIZONTAL);
+            auto *text  = new wxStaticText(m_top_panel, wxID_ANY, label);
+            auto *combo = new ComboBox(m_top_panel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0);
+            text->SetMinSize(wxSize(FromDIP(60), -1));
+            row->Add(text, 0, wxALIGN_CENTER_VERTICAL);
+            row->Add(combo, 1, wxALIGN_CENTER_VERTICAL);
+            column->Add(row, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(2));
+            return combo;
+        };
+        m_material_combo     = add_field(_L("Material"));
+        m_nozzle_combo       = add_field(_L("Nozzle"));
+        m_process_name_sizer = column;
+        for (ComboBox *combo : { m_material_combo, m_nozzle_combo }) {
+            const bool material = combo == m_material_combo;
+            combo->Bind(wxEVT_COMBOBOX, [this, material](wxCommandEvent &) { select_process_by_name_fields(material); });
+            combo->Bind(wxEVT_TEXT_ENTER, [this, material](wxCommandEvent &) { select_process_by_name_fields(material); });
+            // Typing keeps what was typed over the next refresh, until it names a preset or is saved.
+            combo->Bind(wxEVT_TEXT, [this](wxCommandEvent &e) {
+                if (!m_process_name_syncing)
+                    m_process_name_pending = true;
+                e.Skip();
+            });
+        }
+    }
+
     /*add_scaled_button(panel, &m_question_btn, "question");
     m_question_btn->SetToolTip(_(L("Hover the cursor over buttons to find more information\n"
                                    "or click this button.")));
@@ -595,7 +625,10 @@ void Tab::create_preset_tab()
 
     m_search_input->Bind(wxCUSTOMEVT_EXIT_SEARCH, [this](wxCommandEvent &) {
          Freeze();
-        if (m_presets_choice) m_presets_choice->Show();
+        if (m_process_name_sizer)
+            m_top_sizer->Show(m_process_name_sizer, true, true);
+        else if (m_presets_choice)
+            m_presets_choice->Show();
 
         m_btn_save_preset->Show();
         m_undo_btn->Show();          // ORCA: fixes revert preset button visible while search box focused
@@ -625,7 +658,9 @@ void Tab::create_preset_tab()
         wxEVT_BUTTON,
         [this](wxCommandEvent &) {
          Freeze();
-         if (m_presets_choice)
+         if (m_process_name_sizer)
+             m_top_sizer->Show(m_process_name_sizer, false, true);
+         else if (m_presets_choice)
              m_presets_choice->Hide();
 
          m_btn_save_preset->Hide();
@@ -660,7 +695,12 @@ void Tab::create_preset_tab()
     // BBS: model config
     if (m_presets_choice) {
         m_presets_choice->Reparent(m_top_panel);
-        m_top_sizer->Add(m_presets_choice, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(SidebarProps::ElementSpacing()));
+        if (m_process_name_sizer != nullptr) {
+            // It still holds the preset list and the selection; the two fields show and drive it.
+            m_presets_choice->Hide();
+            m_top_sizer->Add(m_process_name_sizer, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(SidebarProps::ElementSpacing()));
+        } else
+            m_top_sizer->Add(m_presets_choice, 1, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(SidebarProps::ElementSpacing()));
     } else {
         m_top_sizer->AddSpacer(FromDIP(SidebarProps::ElementSpacing()));
         m_top_sizer->AddStretchSpacer(1);
@@ -1924,6 +1964,7 @@ void Tab::update_dirty()
 
     if (m_presets_choice) {
         m_presets_choice->update_dirty();
+        update_process_name_fields();
         on_presets_changed();
     } else {
         m_presets->update_dirty();
@@ -1935,10 +1976,100 @@ void Tab::update_tab_ui(bool update_plater_presets)
 {
     if (m_presets_choice) {
         m_presets_choice->update();
+        update_process_name_fields();
         update_btns_enabling();
         if (update_plater_presets)
             on_presets_changed();
     }
+}
+
+// 3DKG: the presets the process fields choose from: those the preset combo box lists.
+static std::vector<std::string> listed_preset_names(PresetCollection &presets)
+{
+    std::vector<std::string>  names;
+    const std::deque<Preset> &all      = presets.get_presets();
+    const size_t              selected = presets.get_selected_idx();
+    for (size_t i = all.front().is_visible ? 0 : presets.num_default_presets(); i < all.size(); ++i)
+        if (all[i].is_visible && (all[i].is_compatible || i == selected))
+            names.push_back(all[i].name);
+    return names;
+}
+
+std::string Tab::process_name_from_fields() const
+{
+    if (m_material_combo == nullptr)
+        return std::string();
+    return Preset::join_process_name(Preset::remove_suffix_modified(into_u8(m_material_combo->GetValue())),
+                                     into_u8(m_nozzle_combo->GetValue()));
+}
+
+void Tab::update_process_name_fields()
+{
+    if (m_material_combo == nullptr)
+        return;
+    const Preset &selected = m_presets->get_selected_preset();
+    if (selected.name != m_process_name_preset) {
+        m_process_name_preset  = selected.name;
+        m_process_name_pending = false;
+    }
+    wxString material = m_material_combo->GetValue();
+    wxString nozzle   = m_nozzle_combo->GetValue();
+    if (!m_process_name_pending) {
+        // The selected preset, marked as the preset combo box marks it when it has unsaved changes.
+        const auto [preset_material, preset_nozzle] = Preset::split_process_name(selected.name);
+        material = from_u8(m_presets->get_edited_preset().is_dirty ? Preset::suffix_modified() + preset_material : preset_material);
+        nozzle   = from_u8(preset_nozzle);
+    }
+    const std::string     material_name = Preset::split_process_name(Preset::remove_suffix_modified(into_u8(material))).first;
+    std::set<std::string> materials, nozzles;
+    for (const std::string &name : listed_preset_names(*m_presets)) {
+        const auto [preset_material, preset_nozzle] = Preset::split_process_name(name);
+        materials.insert(preset_material);
+        if (preset_material == material_name && !preset_nozzle.empty())
+            nozzles.insert(preset_nozzle);
+    }
+
+    m_process_name_syncing = true;
+    m_material_combo->Clear();
+    for (const std::string &name : materials)
+        m_material_combo->Append(from_u8(name));
+    m_material_combo->SetValue(material);
+    m_nozzle_combo->Clear();
+    for (const std::string &name : nozzles)
+        m_nozzle_combo->Append(from_u8(name));
+    m_nozzle_combo->SetValue(nozzle);
+    m_process_name_syncing = false;
+}
+
+void Tab::select_process_by_name_fields(bool material_chosen)
+{
+    if (m_material_combo == nullptr || m_process_name_syncing)
+        return;
+    const std::vector<std::string> names    = listed_preset_names(*m_presets);
+    const std::string              material = Preset::remove_suffix_modified(into_u8(m_material_combo->GetValue()));
+    std::string                    name     = Preset::find_process_name(names, material, into_u8(m_nozzle_combo->GetValue()));
+    if (name.empty() && material_chosen) {
+        // A material chosen with a nozzle it has no preset for takes its first preset.
+        std::set<std::string> nozzles;
+        for (const std::string &preset_name : names)
+            if (const auto [preset_material, preset_nozzle] = Preset::split_process_name(preset_name);
+                preset_material == boost::algorithm::trim_copy(material))
+                nozzles.insert(preset_nozzle);
+        if (!nozzles.empty())
+            name = Preset::find_process_name(names, material, *nozzles.begin());
+    }
+    if (name.empty()) {
+        // A new name, which saving the preset offers; the nozzles listed follow the material.
+        m_process_name_pending = true;
+        update_process_name_fields();
+        return;
+    }
+    m_process_name_pending = false;
+    if (name != m_presets->get_selected_preset().name)
+        select_preset(name);
+    // Also after the selection was cancelled at the unsaved changes dialog.
+    m_process_name_preset.clear();
+    update_process_name_fields();
 }
 
 // Load a provied DynamicConfig into the tab, modifying the active preset.
@@ -2394,6 +2525,7 @@ void Tab::load_key_value(const std::string& opt_key, const boost::any& value, bo
     }
     if (m_presets_choice)
         m_presets_choice->update_dirty();
+    update_process_name_fields();
     on_presets_changed();
     update();
 }
@@ -8883,6 +9015,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
 
     if (name.empty()) {
         SavePresetDialog dlg(m_parent, m_type, m_mode, detach ? _u8L("Detached") : "");
+        // 3DKG: offers the name the Material and Nozzle fields make, when they name another preset than the selected.
+        if (const std::string fields_name = process_name_from_fields();
+            !fields_name.empty() && fields_name != m_presets->get_selected_preset().name)
+            dlg.input_name_from_other(fields_name);
         if (!m_just_edit) {
             if (dlg.ShowModal() != wxID_OK)
                 return false;

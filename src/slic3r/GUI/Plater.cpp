@@ -3993,6 +3993,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
         Tab* print_tab = wxGetApp().get_tab(Preset::TYPE_PRINT);
         if (print_tab) {
             print_tab->get_combo_box()->update();
+            print_tab->update_process_name_fields();
         }
         break;
         }

@@ -10193,3 +10193,81 @@ TEST_CASE("A saved process keeps its extruder values after a restart, an old pro
     CHECK_THAT(print.config().retraction_speed.get_at(0), Catch::Matchers::WithinAbs(100., EPSILON));
     check_process(bundle);
 }
+
+TEST_CASE("A process name splits into material and nozzle, and joins back", "[Preset]")
+{
+    using Name = std::pair<std::string, std::string>;
+    CHECK(Preset::split_process_name("PLA 3mm") == Name{ "PLA", "3mm" });
+    CHECK(Preset::split_process_name("PPS 2,5 0,4mm") == Name{ "PPS 2,5", "0,4mm" });
+    CHECK(Preset::split_process_name(" PETG  3mm ") == Name{ "PETG", "3mm" });
+    // A name whose last word starts with no digit, or that is one word, is all material.
+    CHECK(Preset::split_process_name("0.08mm Extra Fine @MyMarlin") == Name{ "0.08mm Extra Fine @MyMarlin", "" });
+    CHECK(Preset::split_process_name("3mm") == Name{ "3mm", "" });
+
+    CHECK(Preset::join_process_name("PLA", "3mm") == "PLA 3mm");
+    CHECK(Preset::join_process_name(" PLA ", "") == "PLA");
+    CHECK(Preset::join_process_name("", "3mm") == "3mm");
+    for (const std::string name : { "PLA 3mm", "PPS 2,5 0,4mm", "0.08mm Extra Fine @MyMarlin", "3mm" }) {
+        const Name parts = Preset::split_process_name(name);
+        CHECK(Preset::join_process_name(parts.first, parts.second) == name);
+    }
+
+    const std::vector<std::string> names{ "PLA 3mm", "PLA 0,4mm", "PETG 3mm", "0.08mm Extra Fine @MyMarlin" };
+    CHECK(Preset::find_process_name(names, "PLA", "0,4mm") == "PLA 0,4mm");
+    CHECK(Preset::find_process_name(names, "0.08mm Extra Fine @MyMarlin", "") == "0.08mm Extra Fine @MyMarlin");
+    CHECK(Preset::find_process_name(names, "PETG", "0,4mm").empty());
+}
+
+TEST_CASE("Process presets named by material and nozzle save, load, switch and rename", "[Preset]")
+{
+    ScopedTemporaryDir temp_dir;
+    auto load = [&temp_dir](PresetCollection &presets) {
+        // As the user's processes do, they derive from a system process.
+        add_inmemory_preset(presets, "System Process").is_system = true;
+        PresetsConfigSubstitutions substitutions;
+        presets.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions, ForwardCompatibilitySubstitutionRule::Disable);
+        std::vector<std::string> names;
+        for (const Preset &preset : presets.get_presets())
+            if (!preset.is_default && !preset.is_system)
+                names.push_back(preset.name);
+        return names;
+    };
+    auto select = [](PresetCollection &presets, const std::vector<std::string> &names, const std::string &material,
+                     const std::string &nozzle) {
+        const std::string name = Preset::find_process_name(names, material, nozzle);
+        REQUIRE_FALSE(name.empty());
+        REQUIRE(presets.select_preset_by_name(name, true));
+        CHECK_FALSE(presets.current_is_dirty());
+        return presets.get_edited_preset().config.opt_int("wall_loops");
+    };
+
+    {
+        RenameTestCollection presets;
+        load(presets);
+        REQUIRE(presets.select_preset_by_name("System Process", true));
+        presets.get_edited_preset().config.set_deserialize_strict("wall_loops", "3");
+        presets.save_current_preset(Preset::join_process_name("PLA", "3mm"));
+        presets.get_edited_preset().config.set_deserialize_strict("wall_loops", "4");
+        presets.save_current_preset(Preset::join_process_name("PETG", "3mm"));
+    }
+
+    {
+        // Loaded again, the combination of the two fields switches between the presets.
+        RenameTestCollection           presets;
+        const std::vector<std::string> names = load(presets);
+        CHECK(select(presets, names, "PLA", "3mm") == 3);
+        CHECK(select(presets, names, "PETG", "3mm") == 4);
+        CHECK(select(presets, names, "PLA", "3mm") == 3);
+
+        // Renamed as before: saved under the new name, the old one deleted.
+        presets.save_current_preset(Preset::join_process_name("PLA", "0,4mm"));
+        REQUIRE(presets.select_preset_by_name("PLA 3mm", true));
+        REQUIRE(presets.delete_current_preset());
+    }
+
+    RenameTestCollection           presets;
+    const std::vector<std::string> names = load(presets);
+    CHECK(Preset::find_process_name(names, "PLA", "3mm").empty());
+    CHECK(select(presets, names, "PLA", "0,4mm") == 3);
+    CHECK(select(presets, names, "PETG", "3mm") == 4);
+}

@@ -8,6 +8,7 @@
 #include <boost/algorithm/string/erase.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
 #include <cassert>
+#include <cctype>
 #include <string>
 #include <cstddef>
 #include <iterator>
@@ -1844,6 +1845,34 @@ const std::vector<std::string>& Preset::process_extruder_options()
         "retract_length_toolchange", "retract_restart_extra_toolchange", "long_retractions_when_cut", "retraction_distances_when_cut"
     };
     return s_opts;
+}
+
+std::pair<std::string, std::string> Preset::split_process_name(const std::string &name)
+{
+    const std::string trimmed = boost::algorithm::trim_copy(name);
+    const size_t      space   = trimmed.find_last_of(' ');
+    if (space != std::string::npos && std::isdigit(static_cast<unsigned char>(trimmed[space + 1])) != 0) {
+        std::string material = boost::algorithm::trim_copy(trimmed.substr(0, space));
+        if (!material.empty())
+            return { std::move(material), trimmed.substr(space + 1) };
+    }
+    return { trimmed, std::string() };
+}
+
+std::string Preset::join_process_name(const std::string &material, const std::string &nozzle)
+{
+    const std::string m = boost::algorithm::trim_copy(material);
+    const std::string n = boost::algorithm::trim_copy(nozzle);
+    return m.empty() ? n : n.empty() ? m : m + " " + n;
+}
+
+std::string Preset::find_process_name(const std::vector<std::string> &names, const std::string &material, const std::string &nozzle)
+{
+    const std::pair<std::string, std::string> wanted{ boost::algorithm::trim_copy(material), boost::algorithm::trim_copy(nozzle) };
+    for (const std::string &name : names)
+        if (split_process_name(name) == wanted)
+            return name;
+    return std::string();
 }
 
 const std::vector<std::string>& Preset::print_options()

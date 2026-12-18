@@ -456,6 +456,13 @@ public:
     // 3DKG: the extruder options shown and saved with the process. The printer keeps them as a hidden
     // fallback for old files; wherever the two are merged, the process value wins.
     static const std::vector<std::string>&  process_extruder_options();
+    // 3DKG: a process name is "<Material> <Nozzle>", e.g. "PLA 3mm". The nozzle is the last word when it starts with a digit;
+    // any other name is all material, with no nozzle.
+    static std::pair<std::string, std::string> split_process_name(const std::string &name);
+    static std::string                         join_process_name(const std::string &material, const std::string &nozzle);
+    // 3DKG: of the names given, the one whose material and nozzle are those given; empty if none.
+    static std::string                         find_process_name(const std::vector<std::string> &names, const std::string &material,
+                                                                 const std::string &nozzle);
     // Printer machine limits, those are contained in printer_options().
     static const std::vector<std::string>&  machine_limits_options();
 

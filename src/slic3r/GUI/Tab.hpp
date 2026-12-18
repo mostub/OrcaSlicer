@@ -177,6 +177,15 @@ protected:
 	std::string			m_name;
 	const wxString		m_title;
 	TabPresetComboBox*	m_presets_choice { nullptr };
+    // 3DKG: the process is chosen by two fields, "<Material> <Nozzle>" (Preset::split_process_name()), which drive the
+    // hidden preset combo box.
+    ComboBox*           m_material_combo { nullptr };
+    ComboBox*           m_nozzle_combo { nullptr };
+    wxSizer*            m_process_name_sizer { nullptr };
+    // The preset the fields last showed, and whether they hold a name the user entered that names no preset.
+    std::string         m_process_name_preset;
+    bool                m_process_name_pending { false };
+    bool                m_process_name_syncing { false };
 
 	//BBS: GUI refactor
 	wxPanel*			m_top_panel {nullptr};
@@ -542,6 +551,11 @@ public:
 	void			update_dirty();
 	//BBS update plater presets if update_plater_presets = true
 	void			update_tab_ui(bool update_plater_presets = false);
+    // 3DKG: the Material and Nozzle fields of the process: refilled from the presets and the selected one, with the
+    // modified mark; selects the preset they name; the name they make, offered when saving.
+    void            update_process_name_fields();
+    void            select_process_by_name_fields(bool material_chosen);
+    std::string     process_name_from_fields() const;
 	void			load_config(const DynamicPrintConfig& config);
 	// Host/plugin API: set one option of this tab's currently edited preset from its serialized
 	// string value, then run the same committed-change path a field edit runs. `opt_key` must be a
