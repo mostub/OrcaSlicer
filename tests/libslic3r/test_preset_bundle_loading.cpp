@@ -10136,3 +10136,60 @@ TEST_CASE("A project's extruder values load into its process and leave the print
     CHECK_THAT(full.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0), Catch::Matchers::WithinAbs(3., EPSILON));
     CHECK_THAT(full.option<ConfigOptionFloats>("retraction_length")->get_at(0), Catch::Matchers::WithinAbs(1., EPSILON));
 }
+
+TEST_CASE("A saved process keeps its extruder values after a restart, an old project and slicing", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    // The printer file still holds the values from before the process owned the extruder options.
+    auto start = [&temp_dir](PresetBundle &bundle) {
+        Preset &printer = add_inmemory_preset(bundle.printers, "3DKG");
+        printer.config.set_deserialize_strict({ { "nozzle_diameter", "3" }, { "retraction_length", "0.9" }, { "retraction_speed", "45" } });
+        bundle.printers.select_preset_by_name("3DKG", true);
+        add_inmemory_preset(bundle.prints, "System Process").is_system = true;
+        PresetsConfigSubstitutions substitutions;
+        bundle.prints.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions, ForwardCompatibilitySubstitutionRule::Disable);
+    };
+    auto check_process = [](const PresetBundle &bundle) {
+        CHECK(bundle.prints.get_edited_preset().name == "3mm");
+        CHECK_FALSE(bundle.prints.current_is_dirty());
+        const DynamicPrintConfig full = bundle.full_config();
+        CHECK_THAT(full.option<ConfigOptionFloats>("retraction_length")->get_at(0), Catch::Matchers::WithinAbs(2., EPSILON));
+        CHECK_THAT(full.option<ConfigOptionFloats>("retraction_speed")->get_at(0), Catch::Matchers::WithinAbs(100., EPSILON));
+    };
+
+    {
+        PresetBundle bundle;
+        start(bundle);
+        bundle.prints.select_preset_by_name("System Process", true);
+        bundle.update_process_extruder_values();
+        bundle.prints.get_edited_preset().config.set_deserialize_strict({ { "retraction_length", "2" }, { "retraction_speed", "100" } });
+        bundle.prints.save_current_preset("3mm");
+    }
+
+    // After a restart the saved values stand, and a printer change check leaves them.
+    PresetBundle bundle;
+    start(bundle);
+    REQUIRE(bundle.prints.select_preset_by_name("3mm", true));
+    bundle.update_process_extruder_values();
+    check_process(bundle);
+
+    // A project saved before the process owned the extruder options: its process changed none of them, and its
+    // values are the old printer's.
+    DynamicPrintConfig project = bundle.full_config();
+    project.set_deserialize_strict({ { "retraction_length", "0.9" }, { "retraction_speed", "45" } });
+    project.option<ConfigOptionStrings>("different_settings_to_system", true)->values = { "", "", "" };
+    bundle.load_config_model("Testteil-A.3mf", std::move(project));
+    bundle.update_process_extruder_values();
+    check_process(bundle);
+
+    Model        model;
+    ModelObject *object = model.add_object("cube", "", make_cube(20, 20, 20));
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    Print print;
+    print.apply(model, bundle.full_config());
+    print.process();
+    REQUIRE(print.is_step_done(psSlicingFinished));
+    CHECK_THAT(print.config().retraction_length.get_at(0), Catch::Matchers::WithinAbs(2., EPSILON));
+    CHECK_THAT(print.config().retraction_speed.get_at(0), Catch::Matchers::WithinAbs(100., EPSILON));
+    check_process(bundle);
+}

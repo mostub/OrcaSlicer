@@ -6707,6 +6707,18 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             }
 
             load_preset(this->prints, 0, "print_settings_id", print_different_keys_set, std::string());
+            // 3DKG: an extruder option the project's process did not change came from the printer, as in every project
+            // saved before the process owned these options. A process that holds its own values keeps them, so that an
+            // old printer value neither overrides it nor loads it as modified.
+            if (const Preset &process = this->prints.get_selected_preset();
+                !process.is_system && !process.is_default && !process.extruder_values_from_printer) {
+                for (const std::string &key : Preset::process_extruder_options())
+                    if (print_different_keys_set.count(key) == 0 && process.config.has(key)) {
+                        this->prints.get_edited_preset().config.set_key_value(key, process.config.option(key)->clone());
+                        config.set_key_value(key, process.config.option(key)->clone());
+                    }
+                this->prints.update_dirty();
+            }
 
             //clear compatible printers
             clear_compatible_printers(config);

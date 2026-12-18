@@ -33,3 +33,9 @@ flag. From then on the preset keeps its own values whatever printer is selected.
 A project's configuration holds one value of each option. Loading it, the process takes the project's
 values. The printer takes the values of its own local preset instead, so a project whose process changed
 them does not load the printer as modified.
+
+An option the project's process did not change, by the project's list of settings that differ from the system
+preset, came from the printer: every project saved before the process owned these options has its printer's
+values there. A local process that holds its own values keeps them for such an option, so an old project neither
+overrides a saved process value nor loads the process as modified. A process that follows the printer takes the
+project's value, which is the printer's.
