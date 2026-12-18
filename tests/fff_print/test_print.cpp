@@ -860,9 +860,9 @@ TEST_CASE("Print::validate ignores a flow ratio of 0 on an unused filament", "[P
     CHECK(err.string.empty());
 }
 
-TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+TEST_CASE("Print::validate reports nothing about a plate temperature of 0", "[Print][validate][Regression]")
 {
-    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    // The material is fixed and has no temperatures, so 0 does not mark the plate type as unsuitable on any printer.
     const bool bbl = GENERATE(false, true);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
@@ -880,13 +880,44 @@ TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab pr
     const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
     const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
     INFO("BBL " << bbl << ", error: " << err.string);
-    if (bbl) {
-        CHECK(is_bed_type(err));
-        CHECK(bed_type_warnings == 0);
-    } else {
-        CHECK(err.string.empty());
-        CHECK(bed_type_warnings == 1);
-    }
+    CHECK(err.string.empty());
+    CHECK(bed_type_warnings == 0);
+}
+
+TEST_CASE("A plate temperature of 0 does not mark the filament as unprintable on the plate", "[Print][GCode][Regression]")
+{
+    // The material is fixed and has no temperatures; the plate view must not report it as unprintable on any plate type.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    Slic3r::Test::init_print({ cube(20) }, print, model, config);
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+
+    CHECK_FALSE(result.filament_printable_reuslt.has_value());
+}
+
+TEST_CASE("A hot plate does not warn about the filament softening", "[Print][GCode][Regression]")
+{
+    // The material is fixed and has no temperatures, so there is no warning that the bed is too hot for it.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 100 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 100 });
+    config.set_key_value("temperature_vitrification", new ConfigOptionInts{ 45 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    Slic3r::Test::init_print({ cube(20) }, print, model, config);
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+
+    const auto bed_too_hot = [](const GCodeProcessorResult::SliceWarning& w) { return w.msg == BED_TEMP_TOO_HIGH_THAN_FILAMENT; };
+    CHECK(std::none_of(result.warnings.begin(), result.warnings.end(), bed_too_hot));
 }
 
 TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
