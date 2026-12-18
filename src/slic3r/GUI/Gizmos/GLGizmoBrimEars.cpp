@@ -1161,8 +1161,9 @@ void GLGizmoBrimEars::reset_all_pick() { std::map<GLVolume *, std::shared_ptr<Pi
 
 float GLGizmoBrimEars::get_brim_default_radius() const
 {
-    const double              nozzle_diameter = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
+    // 3DKG: the nozzle diameter is a process option.
     const DynamicPrintConfig &print_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    const double              nozzle_diameter = print_cfg.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
     return std::clamp(
         float(print_cfg.get_abs_value("initial_layer_line_width", nozzle_diameter) * 8.0),
         BRIM_EAR_RADIUS_MIN,

@@ -5794,6 +5794,54 @@ std::set<std::string> PresetBundle::project_different_keys(const std::string &di
 // values, there are no temperatures and no part cooling, and the retraction is the printer's. The slot count of each
 // option stays as it is, so the per-variant layout of the configuration is untouched. Applied to what is sliced only,
 // not to full_config(): a saved project keeps the values of its filament profiles, which load as before.
+void PresetBundle::apply_process_extruder_values(DynamicPrintConfig &config, const DynamicPrintConfig &process)
+{
+    for (const std::string &key : Preset::process_extruder_options()) {
+        const ConfigOption *src = process.option(key);
+        if (src == nullptr)
+            continue;
+        ConfigOption *dst     = config.option(key, true);
+        const auto   *src_vec = dynamic_cast<const ConfigOptionVectorBase *>(src);
+        auto         *dst_vec = dynamic_cast<ConfigOptionVectorBase *>(dst);
+        if (src_vec != nullptr && dst_vec != nullptr && dst_vec->size() > 0 && src_vec->size() != dst_vec->size()) {
+            // A printer of another extruder count: the process holds the values of extruder 1.
+            if (src_vec->size() > 0)
+                dst_vec->set_at(src, 0, 0);
+        } else
+            dst->set(src);
+    }
+}
+
+void PresetBundle::update_process_extruder_values()
+{
+    const DynamicPrintConfig       &printer = this->printers.get_edited_preset().config;
+    const std::vector<std::string> &keys    = Preset::process_extruder_options();
+    const auto follows_printer = [](const Preset &preset) {
+        return preset.is_system || preset.is_default || preset.extruder_values_from_printer;
+    };
+
+    // The edited copy of the selected preset keeps what the user changed and follows the printer otherwise.
+    const bool         selected_follows = follows_printer(this->prints.get_selected_preset());
+    DynamicPrintConfig selected_before;
+    if (selected_follows)
+        selected_before.apply_only(this->prints.get_selected_preset().config, keys, true);
+
+    for (auto it = this->prints.lbegin(); it != this->prints.end(); ++it)
+        if (follows_printer(*it))
+            it->config.apply_only(printer, keys, true);
+
+    if (!selected_follows)
+        return;
+    DynamicPrintConfig &edited = this->prints.get_edited_preset().config;
+    for (const std::string &key : keys) {
+        const ConfigOption *before = selected_before.option(key);
+        const ConfigOption *now    = printer.option(key);
+        const ConfigOption *value  = edited.option(key);
+        if (before != nullptr && now != nullptr && value != nullptr && *value == *before)
+            edited.set_key_value(key, now->clone());
+    }
+}
+
 void PresetBundle::apply_fixed_print_values(DynamicPrintConfig &config)
 {
     static const DynamicPrintConfig fixed = []() {
@@ -5846,6 +5894,8 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     // Add the default filament preset to have the "filament_preset_id" defined.
 	out.apply(this->filaments.default_preset().config);
 	out.apply(this->printers.get_edited_preset().config);
+    // 3DKG: the old printer files still hold the extruder options; the process values win.
+    apply_process_extruder_values(out, this->prints.get_edited_preset().config);
     out.apply(this->project_config);
 
     // BBS
@@ -6664,7 +6714,17 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
             std::set<std::string> printer_different_keys_set = project_different_keys(different_values[num_filaments + 1]);
             //BBS: add config related logs
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": load printer preset from printer_settings_id");
+            // 3DKG: the project's extruder options went to its process above. The printer keeps the values of its
+            // own preset, so that a project whose process changed them does not load the printer as modified.
+            DynamicPrintConfig project_extruder_values;
+            project_extruder_values.apply_only(config, Preset::process_extruder_options(), true);
+            const Preset *project_printer = this->printers.find_preset(config.opt_string("printer_settings_id", true), false, true);
+            if (project_printer == nullptr && !inherits_values[num_filaments + 1].empty())
+                project_printer = this->printers.find_preset(inherits_values[num_filaments + 1], false, true);
+            if (project_printer != nullptr)
+                config.apply_only(project_printer->config, Preset::process_extruder_options(), true);
             load_preset(this->printers, num_filaments + 1, "printer_settings_id", printer_different_keys_set, std::string());
+            config.apply(project_extruder_values);
             // Resets an edited process to the project's empty list when its local list leaves out the project's printer.
             if (print_compatible_printers.empty() && this->prints.current_is_dirty() &&
                 !is_compatible_with_printer(this->prints.get_edited_preset_with_vendor_profile(), this->printers.get_edited_preset_with_vendor_profile()))
@@ -6821,6 +6881,8 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         const std::set<std::string>& printer_allowlist  = publishable_printer_keys();
         const std::vector<std::string>& printer_options = Preset::printer_options();
         const std::set<std::string> printer_option_set(printer_options.begin(), printer_options.end());
+        const std::vector<std::string>& process_extruder_options = Preset::process_extruder_options();
+        const std::set<std::string> process_extruder_set(process_extruder_options.begin(), process_extruder_options.end());
         std::set<std::string> contract_excluded_keys;
         auto apply_published = [&](DynamicPrintConfig& target, const std::set<std::string>* allowlist) {
             // Single-extruder receivers collapse a base key's per-extruder "#N" variants onto
@@ -6842,6 +6904,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                 // Structural keys are never applied (not "skipped due to mismatch"), so bail
                 // out before the applied/skipped bookkeeping.
                 if (structural_keys.count(base_key) != 0)
+                    continue;
+                // 3DKG: the extruder options are applied by the printer pass, which maps them by extruder, and
+                // copied to the process after it.
+                if (allowlist == nullptr && process_extruder_set.count(base_key) != 0)
                     continue;
                 if (allowlist != nullptr && printer_option_set.count(base_key) != 0 && allowlist->count(base_key) == 0) {
                     // Printer-class key outside the publishable allowlist: contract-excluded.
@@ -6944,6 +7010,10 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
         };
         apply_published(this->prints.get_edited_preset().config, nullptr);
         apply_published(this->printers.get_edited_preset().config, &printer_allowlist);
+        // 3DKG: the process owns the extruder options; it takes the values the printer pass applied.
+        for (const std::string& key : applied_keys)
+            if (process_extruder_set.count(publish_base_key(key)) != 0)
+                this->prints.get_edited_preset().config.apply_only(this->printers.get_edited_preset().config, {publish_base_key(key)}, true);
 
         // Material pass: positional per-slot entries. The author published, per slot, either the
         // entire filament (full) or specific keys plus optionally a curated type and/or colour.
@@ -9067,6 +9137,8 @@ void PresetBundle::normalize_compatible_presets()
 
 void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_print_if_incompatible, PresetSelectCompatibleType select_other_filament_if_incompatible)
 {
+    // 3DKG: process presets that do not hold the extruder options yet follow the printer.
+    this->update_process_extruder_values();
     const Preset					&printer_preset					    = this->printers.get_edited_preset();
 	const PresetWithVendorProfile    printer_preset_with_vendor_profile = this->printers.get_preset_with_vendor_profile(printer_preset);
 

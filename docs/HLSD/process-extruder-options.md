@@ -1,0 +1,35 @@
+# Extruder options in the process
+
+In this build the nozzle, layer height limits, extruder offset, retraction and Z-hop options belong to the
+process preset. The printer has no Extruder page; the process tab has one. The options are those of
+`Preset::process_extruder_options()`, which keeps their old names and holds them for extruder 1. The
+printable area, height and collision volumes of an extruder stay with the printer: they describe the bed of
+a printer of two extruders.
+
+## Two owners, one winner
+
+The options stay in the printer's option list too. Old printer files hold them, and many places in the GUI
+read them from the printer preset, so dropping them there would leave those readers without a value. The
+printer keeps them as a hidden fallback; it never shows or edits them.
+
+Wherever a printer and a process configuration are merged, the process value wins:
+`PresetBundle::apply_process_extruder_values()` copies the process values over the printer's. `full_config()`
+and `Plater::on_config_change()` call it. For a printer of several extruders, the process value replaces
+extruder 1 only.
+
+## Process presets that never had them
+
+A process preset follows the printer as long as it has never saved these options: system and default
+presets, and user presets whose file (or user parent) does not hold `nozzle_diameter`
+(`Preset::extruder_values_from_printer`). `PresetBundle::update_process_extruder_values()`, run by
+`update_compatible()`, copies the selected printer's values into them, so they behave as they did when the
+printer owned the options. In the edited copy of the selected preset, it keeps what the user changed.
+
+Saving a process preset always writes these options, even where they equal the parent's, and clears the
+flag. From then on the preset keeps its own values whatever printer is selected.
+
+## Projects
+
+A project's configuration holds one value of each option. Loading it, the process takes the project's
+values. The printer takes the values of its own local preset instead, so a project whose process changed
+them does not load the printer as modified.

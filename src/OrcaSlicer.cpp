@@ -2280,6 +2280,8 @@ int CLI::run(int argc, char **argv)
                 BOOST_LOG_TRIVIAL(error) <<__FUNCTION__<<  ":Can not load config from file "<<file<<"\n";
                 return CLI_CONFIG_FILE_ERROR;
             }
+            // 3DKG: a process file without the extruder options follows the printer (see resolve_user_preset()).
+            const bool has_extruder_values = config.has("nozzle_diameter");
 
             config_name = key_values[BBL_JSON_KEY_NAME];
             auto from_iter = key_values.find(BBL_JSON_KEY_FROM);
@@ -2306,6 +2308,9 @@ int CLI::run(int argc, char **argv)
                 //printer_inherits = config.option<ConfigOptionString>("inherits", true)->value;
             }
             else if (config_type == "process") {
+                if (!has_extruder_values)
+                    for (const std::string &key : Preset::process_extruder_options())
+                        config.erase(key);
                 //config.set("print_settings_id", config_name, true);
                 //print_inherits = config.option<ConfigOptionString>("inherits", true)->value;
             }
@@ -3245,10 +3250,13 @@ int CLI::run(int argc, char **argv)
                 BOOST_LOG_TRIVIAL(warning) << boost::format("CLI: system preset '%1%' not resolved (%2%); the project keeps its values") % system_name % error;
                 return nullptr;
             }, &keys);
+        // 3DKG: a system process never holds the extruder options; the project keeps the printer's.
+        const std::vector<std::string> &extruder_keys = Preset::process_extruder_options();
+        const std::set<std::string> process_extruder_keys(extruder_keys.begin(), extruder_keys.end());
         for (const std::string &key : keys) {
             const ConfigOption *opt = config.option(key);
             const ConfigOption *old = m_print_config.option(key);
-            if (bookkeeping_keys.count(key) != 0 || opt == nullptr || (old != nullptr && (!refresh_unlisted || *old == *opt)))
+            if (bookkeeping_keys.count(key) != 0 || opt == nullptr || (type == Preset::TYPE_PRINT && process_extruder_keys.count(key) != 0) || (old != nullptr && (!refresh_unlisted || *old == *opt)))
                 continue;
             BOOST_LOG_TRIVIAL(info) << boost::format("CLI: %1% from '%2%': %3% -> %4%") % key % system_name % (old ? old->serialize() : std::string("(missing)")) % opt->serialize();
             m_print_config.set_key_value(key, opt->clone());

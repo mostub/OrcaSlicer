@@ -22561,8 +22561,12 @@ void Plater::config_change_notification(const DynamicPrintConfig &config, const 
     // notification for more options
 }
 
-void Plater::on_config_change(const DynamicPrintConfig &config)
+void Plater::on_config_change(const DynamicPrintConfig &changed_config)
 {
+    // 3DKG: a printer configuration still holds the extruder options of its old file; the process values win.
+    DynamicPrintConfig config = changed_config;
+    if (config.has("nozzle_diameter"))
+        PresetBundle::apply_process_extruder_values(config, wxGetApp().preset_bundle->prints.get_edited_preset().config);
     ++p->project_revision;
     bool update_scheduled = false;
     bool bed_shape_changed = false;

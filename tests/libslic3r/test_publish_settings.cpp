@@ -1397,8 +1397,11 @@ TEST_CASE("A loaded bundle's variant keys keep their per-column values in the un
     };
     process.config.option<ConfigOptionFloats>("outer_wall_speed", true)->values = { 200.0, 150.0 };
     process.config.option<ConfigOptionFloats>("initial_layer_speed", true)->values = { 45.0, 30.0 };
+    // 3DKG: a process that never saved the extruder options follows the printer in all its columns.
+    process.extruder_values_from_printer = true;
     process.config.option<ConfigOptionBools>("enable_overhang_speed", true)->values = { true, false };
     bundle.prints.select_preset_by_name("Variant Process", true);
+    bundle.update_process_extruder_values();
 
     const DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
     const DynamicPrintConfig &print_config   = bundle.prints.get_edited_preset().config;

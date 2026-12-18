@@ -885,6 +885,9 @@ bool Preset::save(DynamicPrintConfig* parent_config)
         if (!extruder_variant_name.empty()) {
             dirty_options.emplace_back(extruder_variant_name);
         }
+        // 3DKG: a process file always holds its extruder options, so it no longer follows the printer when loaded.
+        if (type == TYPE_PRINT)
+            append(dirty_options, Preset::process_extruder_options());
 
         for (auto option: dirty_options)
         {
@@ -1829,7 +1832,29 @@ static std::vector<std::string> s_Preset_sla_printer_options {
     "inherits"
 };
 
-const std::vector<std::string>& Preset::print_options()          { return s_Preset_print_options; }
+const std::vector<std::string>& Preset::process_extruder_options()
+{
+    // What the former Extruder page of the printer showed, but its printable area, height and collision volumes:
+    // those describe the bed of a printer of two extruders and stay with the printer.
+    static const std::vector<std::string> s_opts{
+        "nozzle_diameter", "nozzle_type", "nozzle_volume", "min_layer_height", "max_layer_height", "extruder_offset",
+        "retraction_length", "retract_restart_extra", "retraction_speed", "deretraction_speed", "retraction_minimum_travel",
+        "retract_when_changing_layer", "wipe", "wipe_distance", "retract_before_wipe", "retract_after_wipe",
+        "z_hop", "z_hop_types", "travel_slope", "retract_lift_above", "retract_lift_below", "retract_lift_enforce",
+        "retract_length_toolchange", "retract_restart_extra_toolchange", "long_retractions_when_cut", "retraction_distances_when_cut"
+    };
+    return s_opts;
+}
+
+const std::vector<std::string>& Preset::print_options()
+{
+    static const std::vector<std::string> s_opts = [] {
+        std::vector<std::string> opts = s_Preset_print_options;
+        append(opts, Preset::process_extruder_options());
+        return opts;
+    }();
+    return s_opts;
+}
 const std::vector<std::string>& Preset::filament_options()       { return s_Preset_filament_options; }
 const std::vector<std::string>& Preset::machine_limits_options() { return s_Preset_machine_limits_options; }
 // The following nozzle options of a printer profile will be adjusted to match the size
@@ -2019,6 +2044,12 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             return out;
         }
         const Preset& default_preset = this->default_preset_for(config);
+        // 3DKG: a process file without the extruder options was saved before they moved to the process; it keeps
+        // following the printer, unless it inherits them from a user preset that has them.
+        if (m_type == Preset::TYPE_PRINT)
+            preset.extruder_values_from_printer = !config.has("nozzle_diameter") &&
+                (inherit_preset == nullptr || inherit_preset->is_system || inherit_preset->is_default ||
+                 inherit_preset->extruder_values_from_printer);
         if (inherit_preset) {
             const std::vector<std::string> legacy_plugin_refs = take_legacy_printer_plugin_manifest(config, m_type);
             preset.config = inherit_preset->config;
@@ -2261,6 +2292,9 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
         if (!extruder_variant_name.empty()) {
             dirty_options.emplace_back(extruder_variant_name);
         }
+        // 3DKG: a process file always holds its extruder options, so it no longer follows the printer when loaded.
+        if (m_type == Preset::TYPE_PRINT)
+            append(dirty_options, Preset::process_extruder_options());
 
         for (auto option: dirty_options)
         {
@@ -3609,8 +3643,11 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         }
         //BBS: add lock logic for sync preset in background
 
-        if (m_type == Preset::TYPE_PRINT)
+        if (m_type == Preset::TYPE_PRINT) {
+            // 3DKG: the saved file holds the extruder options (Preset::save() writes them always).
+            preset.extruder_values_from_printer = false;
             preset.config.option<ConfigOptionString>("print_settings_id", true)->value = new_name;
+        }
         else if (m_type == Preset::TYPE_FILAMENT)
             preset.config.option<ConfigOptionStrings>("filament_settings_id", true)->values[0] = new_name;
         else if (m_type == Preset::TYPE_PRINTER)
@@ -3667,8 +3704,11 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         }
         else
             preset.is_project_embedded = false;
-        if (m_type == Preset::TYPE_PRINT)
+        if (m_type == Preset::TYPE_PRINT) {
+            // 3DKG: the saved file holds the extruder options (Preset::save() writes them always).
+            preset.extruder_values_from_printer = false;
             preset.config.option<ConfigOptionString>("print_settings_id", true)->value = new_name;
+        }
         else if (m_type == Preset::TYPE_FILAMENT)
             preset.config.option<ConfigOptionStrings>("filament_settings_id", true)->values[0] = new_name;
         else if (m_type == Preset::TYPE_PRINTER)

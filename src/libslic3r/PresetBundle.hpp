@@ -567,6 +567,13 @@ public:
     // 3DKG: sets the fixed material values (no temperatures, no cooling, the printer's retraction) and turns
     // volumetric speeds off in a full configuration that is about to be sliced.
     static void                 apply_fixed_print_values(DynamicPrintConfig &config);
+    // 3DKG: the extruder options belong to the process. Copies the process values of
+    // Preset::process_extruder_options() over a printer configuration that still holds its own: a vector
+    // option of several extruders takes the process value for extruder 1 only.
+    static void                 apply_process_extruder_values(DynamicPrintConfig &config, const DynamicPrintConfig &process);
+    // 3DKG: process presets that never saved the extruder options (Preset::extruder_values_from_printer, and
+    // all system and default presets) take them from the selected printer, as they did when the printer owned them.
+    void                        update_process_extruder_values();
 
     // Default per-filament nozzle-volume types: each filament inherits the volume type of the
     // extruder it maps to (1-based f_maps), Standard when unknown.

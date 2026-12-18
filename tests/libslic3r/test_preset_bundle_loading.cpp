@@ -41,6 +41,9 @@
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Flow.hpp"
 #include <utility>
 #include "libslic3r/Config.hpp"
 #include <map>
@@ -10050,4 +10053,86 @@ TEST_CASE("What is sliced has fixed filament values whatever the filament profil
     CHECK(static_cast<const ConfigOptionVectorBase*>(config.option("filament_retraction_length"))->is_nil(0));
     CHECK(config.option<ConfigOptionStrings>("filament_start_gcode")->get_at(0).empty());
     CHECK_FALSE(config.opt_bool("enable_volumetric_speeds"));
+}
+
+TEST_CASE("The process extruder values win over an old printer file, also when slicing", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    // An old printer file still holds the extruder options; the process holds others.
+    bundle.printers.get_edited_preset().config.set_deserialize_strict({
+        { "nozzle_diameter", "0.6" }, { "retraction_length", "2" }, { "z_hop", "0.6" } });
+    bundle.prints.get_edited_preset().config.set_deserialize_strict({
+        { "nozzle_diameter", "0.4" }, { "retraction_length", "0.8" }, { "z_hop", "0.2" } });
+
+    const DynamicPrintConfig config = bundle.full_config();
+    CHECK_THAT(config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0), Catch::Matchers::WithinAbs(0.4, EPSILON));
+    CHECK_THAT(config.option<ConfigOptionFloats>("retraction_length")->get_at(0), Catch::Matchers::WithinAbs(0.8, EPSILON));
+    CHECK_THAT(config.option<ConfigOptionFloats>("z_hop")->get_at(0), Catch::Matchers::WithinAbs(0.2, EPSILON));
+
+    Model        model;
+    ModelObject *object = model.add_object("cube", "", make_cube(20, 20, 20));
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    Print print;
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.is_step_done(psSlicingFinished));
+
+    CHECK_THAT(print.config().retraction_length.get_at(0), Catch::Matchers::WithinAbs(0.8, EPSILON));
+    const Layer *layer = print.get_object(0)->layers().front();
+    REQUIRE_FALSE(layer->regions().empty());
+    CHECK_THAT(layer->regions().front()->flow(frPerimeter).nozzle_diameter(), Catch::Matchers::WithinAbs(0.4, EPSILON));
+}
+
+TEST_CASE("A process that never saved the extruder values takes them from the printer", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    bundle.printers.get_edited_preset().config.set_deserialize_strict({ { "nozzle_diameter", "3" }, { "retraction_length", "2" } });
+    // What the user changed in the edited process stays.
+    bundle.prints.get_edited_preset().config.set_deserialize_strict("retraction_length", "1.5");
+
+    bundle.update_process_extruder_values();
+
+    CHECK_THAT(bundle.prints.get_selected_preset().config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0),
+               Catch::Matchers::WithinAbs(3., EPSILON));
+    CHECK_THAT(bundle.prints.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0),
+               Catch::Matchers::WithinAbs(3., EPSILON));
+    CHECK_THAT(bundle.prints.get_edited_preset().config.option<ConfigOptionFloats>("retraction_length")->get_at(0),
+               Catch::Matchers::WithinAbs(1.5, EPSILON));
+}
+
+TEST_CASE("A process that saved the extruder values keeps them when the printer changes", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    DynamicPrintConfig saved(bundle.prints.default_preset().config);
+    saved.set_deserialize_strict({ { "nozzle_diameter", "3" }, { "retraction_length", "1.2" } });
+    bundle.prints.load_preset(std::string(), "PLA 3mm", saved, /*select=*/true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict({ { "nozzle_diameter", "0.4" }, { "retraction_length", "0.8" } });
+
+    bundle.update_process_extruder_values();
+
+    const DynamicPrintConfig config = bundle.full_config();
+    CHECK_THAT(config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0), Catch::Matchers::WithinAbs(3., EPSILON));
+    CHECK_THAT(config.option<ConfigOptionFloats>("retraction_length")->get_at(0), Catch::Matchers::WithinAbs(1.2, EPSILON));
+}
+
+TEST_CASE("A project's extruder values load into its process and leave the printer unmodified", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    Preset &printer = add_inmemory_preset(bundle.printers, "3DKG");
+    printer.config.set_deserialize_strict({ { "nozzle_diameter", "3" }, { "retraction_length", "2" } });
+    bundle.printers.select_preset_by_name("3DKG", true);
+
+    // A project saved with the printer's nozzle, and with a process that changed the retraction.
+    DynamicPrintConfig config = published_pla_file_config();
+    config.opt_string("printer_settings_id", true) = "3DKG";
+    config.opt_string("print_settings_id", true)   = "My Process";
+    config.set_deserialize_strict({ { "nozzle_diameter", "3" }, { "retraction_length", "1" } });
+    Preset::normalize(config);
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    CHECK(bundle.printers.get_edited_preset().name == "3DKG");
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+    const DynamicPrintConfig full = bundle.full_config();
+    CHECK_THAT(full.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0), Catch::Matchers::WithinAbs(3., EPSILON));
+    CHECK_THAT(full.option<ConfigOptionFloats>("retraction_length")->get_at(0), Catch::Matchers::WithinAbs(1., EPSILON));
 }

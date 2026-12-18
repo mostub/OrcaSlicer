@@ -3984,6 +3984,36 @@ void TabPrint::build()
         option.opt.height = 25;//250;
         optgroup->append_single_option_line(option, "others_settings_notes");
 
+    // 3DKG: the former Extruder page of the printer; the process holds these options for extruder 1
+    // (Preset::process_extruder_options()). The printable area, height and collision volumes
+    // of the extruder stay with the printer.
+    page = add_options_page(L("Extruder"), "custom-gcode_extruder"); // ORCA: icon only visible on placeholders
+        optgroup = page->new_optgroup(L("Basic information"), L"param_information", -1, true);
+        optgroup->append_single_option_line("nozzle_diameter", "printer_extruder_basic_information#nozzle-diameter", 0);
+        optgroup->append_single_option_line("nozzle_type", "printer_basic_information_accessory#nozzle-type", 0);
+        optgroup->append_single_option_line("nozzle_volume", "printer_extruder_basic_information#nozzle-volume", 0);
+
+        optgroup = page->new_optgroup(L("Layer height limits"), L"param_layer_height");
+        optgroup->append_single_option_line("min_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", 0);
+        optgroup->append_single_option_line("max_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", 0);
+
+        optgroup = page->new_optgroup(L("Position"), L"param_position");
+        optgroup->append_single_option_line("extruder_offset", "printer_extruder_basic_information#extruder-offset-position", 0);
+
+        optgroup = page->new_optgroup(L("Retraction"), L"param_retraction");
+        for (const PublishablePrinterOption& opt : publishable_printer_retraction_options())
+            optgroup->append_single_option_line(opt.key, opt.icon, 0);
+
+        optgroup = page->new_optgroup(L("Z-Hop"), L"param_extruder_lift_enforcement");
+        for (const PublishablePrinterOption& opt : publishable_printer_z_hop_options())
+            optgroup->append_single_option_line(opt.key, opt.icon, 0);
+
+        optgroup = page->new_optgroup(L("Retraction when switching material"), L"param_retraction_material_change");
+        optgroup->append_single_option_line("retract_length_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", 0);
+        optgroup->append_single_option_line("retract_restart_extra_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", 0);
+        optgroup->append_single_option_line("long_retractions_when_cut", "printer_extruder_retraction#long-retraction-when-cut-beta", 0);
+        optgroup->append_single_option_line("retraction_distances_when_cut", "printer_extruder_retraction#long-retraction-when-cut-beta", 0);
+
     // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
     // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready
     //     optgroup = page->new_optgroup(L("Profile dependencies"), "param_profile_dependencies"); // icons ready
@@ -6812,7 +6842,9 @@ if (is_marlin_flavor)
     // Orca: a single "Extruder" page serves all extruders. Its controls are created once for extruder 0;
     // switch_excluder() re-targets them to the extruder selected on the variant switch (m_extruder_switch),
     // which the printer tab shows on this page too.
-    if (extruder_page() == nullptr && m_extruders_count > 0) {
+    // 3DKG: the extruder options moved to the process (TabPrint::build()); the printer has no Extruder page.
+    constexpr bool build_extruder_page = false;
+    if (build_extruder_page && extruder_page() == nullptr && m_extruders_count > 0) {
         const size_t extruder_idx = 0;
         auto page = add_options_page(L("Extruder"), "custom-gcode_extruder", true); // ORCA: icon only visible on placeholders
         m_pages.insert(m_pages.begin() + n_before_extruders, page);
@@ -7381,7 +7413,7 @@ void TabPrinter::toggle_options()
             new_conf.set_key_value("manual_filament_change", new ConfigOptionBool(false));
             load_config(new_conf);
         }
-        toggle_option("extruders_count", !bSEMM, -1, _L("Extruder count cannot be edited in single extruder multimaterial mode."));
+        toggle_option("extruders_count", false, -1, _L("The extruder settings are part of the process, which holds one extruder."));
         toggle_option("manual_filament_change", bSEMM, -1, _L("Enable single extruder multimaterial mode to use manual filament changes."));
         toggle_option("purge_in_prime_tower", bSEMM && supports_wipe_tower_2, -1,
             _L("Enable single extruder multimaterial mode with wipe tower Type 2 on a non-Bambu printer to use this setting."));

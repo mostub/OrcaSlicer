@@ -279,6 +279,10 @@ public:
 
     //BBS: add type for project-embedded
     bool                is_project_embedded = false;
+    // 3DKG: a process preset whose extruder options (process_extruder_options()) were never saved with it:
+    // a system or default preset, or a user preset saved before they moved from the printer to the process.
+    // Such a preset takes them from the selected printer (PresetBundle::update_process_extruder_values()).
+    bool                extruder_values_from_printer = false;
     ConfigSubstitutions *loading_substitutions{nullptr};
     bool                is_user() const { return ! this->is_default && ! this->is_system && ! this->is_project_embedded && ! this->is_from_bundle(); }
     bool                can_overwrite() const { return ! this->is_default && ! this->is_system && ! this->is_from_bundle(); }
@@ -449,6 +453,9 @@ public:
     static const std::vector<std::string>&  printer_options();
     // Nozzle options of the printer options.
     static const std::vector<std::string>&  nozzle_options();
+    // 3DKG: the extruder options shown and saved with the process. The printer keeps them as a hidden
+    // fallback for old files; wherever the two are merged, the process value wins.
+    static const std::vector<std::string>&  process_extruder_options();
     // Printer machine limits, those are contained in printer_options().
     static const std::vector<std::string>&  machine_limits_options();
 
