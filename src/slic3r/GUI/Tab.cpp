@@ -3487,6 +3487,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("elefant_foot_compensation_layers", "quality_settings_precision#elephant-foot-compensation");
         optgroup->append_single_option_line("outer_wall_overlap", "quality_settings_precision#precise-wall");
         optgroup->append_single_option_line("precise_z_height", "quality_settings_precision#precise-z-height");
+        optgroup->append_single_option_line("shrinkage_compensation_xy", "material_basic_information#shrinkage-xy");
+        optgroup->append_single_option_line("shrinkage_compensation_z", "material_basic_information#shrinkage-z");
         optgroup->append_single_option_line("hole_to_polyhole", "quality_settings_precision#polyholes");
         optgroup->append_single_option_line("hole_to_polyhole_threshold", "quality_settings_precision#polyhole-detection-margin");
         optgroup->append_single_option_line("hole_to_polyhole_twisted", "quality_settings_precision#polyhole-twist");
@@ -3671,8 +3673,8 @@ void TabPrint::build()
 
     page = add_options_page(L("Speed"), "custom-gcode_speed"); // ORCA: icon only visible on placeholders
         // Orca: each speed below is followed by its volumetric alternative; ConfigManipulation shows one of the two.
-        optgroup = page->new_optgroup(L("Speed definition"), L"param_volumetric_speed", 15);
-        optgroup->append_single_option_line("enable_volumetric_speeds", "speed_settings_other_layers_speed#volumetric-speeds");
+        // 3DKG: "Volumetric speeds" is not offered and always off (see PresetBundle::apply_fixed_print_values()), so the
+        // linear speeds are shown.
         optgroup = page->new_optgroup(L("First layer speed"), L"param_speed_first", 15);
         optgroup->append_single_option_line("initial_layer_speed", "speed_settings_initial_layer_speed#initial-layer", 0);
         optgroup->append_single_option_line("initial_layer_volumetric_flow", "speed_settings_initial_layer_speed#initial-layer", 0);

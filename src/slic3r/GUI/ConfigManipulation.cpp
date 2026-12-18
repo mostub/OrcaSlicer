@@ -993,7 +993,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_field("top_surface_volumetric_flow", has_top_shell, variant_index, top_shell_reason);
 
     // Orca: each feature shows either its linear speed or its volumetric alternative.
-    const bool use_volumetric_speeds = config->opt_bool("enable_volumetric_speeds");
+    // 3DKG: volumetric speeds are always off (PresetBundle::apply_fixed_print_values()), whatever an older profile holds.
+    const bool use_volumetric_speeds = false;
     const wxString linear_speed_reason     = _L("Disable volumetric speeds to use this setting.");
     const wxString volumetric_speed_reason = _L("Enable volumetric speeds to use this setting.");
     for (const std::string feature : { "initial_layer", "initial_layer_infill", "outer_wall", "inner_wall", "sparse_infill",

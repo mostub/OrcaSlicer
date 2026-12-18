@@ -15,7 +15,10 @@ of a feature extrudes the same flow whatever its width or height.
 
 `enable_volumetric_speeds` switches every feature at once. It is a global
 `PrintConfig` option and is off by default, so existing profiles and projects
-slice exactly as before.
+slice exactly as before. This build does not offer it: `PresetBundle::apply_fixed_print_values`, which the
+GUI applies to every configuration it slices, sets it off whatever the process
+profile holds, so the GUI always slices with the linear speeds. The generator below still honours it for configurations built
+without the preset bundle.
 
 Each feature whose linear speed is an absolute value has a volumetric alternative,
 `<feature>_volumetric_flow`: first layer, first layer infill, outer and inner
@@ -99,8 +102,8 @@ still a share of the filament's max volumetric speed, not of this limit.
 
 ## GUI
 
-The Speed page opens with a "Speed definition" group holding the switch, and each
-volumetric row sits under its linear row (the bridge rows as a pair).
-`ConfigManipulation::toggle_print_fff_options` shows exactly one row of each pair
-through `toggle_line`, so the choice holds on every page, in the object settings
-and in the Object Table, whose Speed category lists both keys of each pair.
+The Speed page has no switch. Each volumetric row sits under its linear row (the
+bridge rows as a pair), and `ConfigManipulation::toggle_print_fff_options` shows
+exactly one row of each pair through `toggle_line`: always the linear one, since
+the option is always off. That holds on every page, in the object settings and in
+the Object Table, whose Speed category lists both keys of each pair.

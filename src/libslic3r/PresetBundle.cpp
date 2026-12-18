@@ -5789,6 +5789,55 @@ std::set<std::string> PresetBundle::project_different_keys(const std::string &di
     return keys_set;
 }
 
+// 3DKG: the printer prints one fixed material, so no filament profile sets anything the G-code depends on. These
+// options take the same value in every filament slot: the extrusion amount and the estimate keep fixed material
+// values, there are no temperatures and no part cooling, and the retraction is the printer's. The slot count of each
+// option stays as it is, so the per-variant layout of the configuration is untouched. Applied to what is sliced only,
+// not to full_config(): a saved project keeps the values of its filament profiles, which load as before.
+void PresetBundle::apply_fixed_print_values(DynamicPrintConfig &config)
+{
+    static const DynamicPrintConfig fixed = []() {
+        DynamicPrintConfig out;
+        // No filament override of the printer's retraction (nil), no filament G-code.
+        for (const char *key : { "filament_retraction_length", "filament_z_hop", "filament_z_hop_types", "filament_retract_lift_above",
+                                 "filament_retract_lift_below", "filament_retract_lift_enforce", "filament_retraction_speed",
+                                 "filament_deretraction_speed", "filament_retract_restart_extra", "filament_retraction_minimum_travel",
+                                 "filament_retract_when_changing_layer", "filament_wipe", "filament_retract_before_wipe",
+                                 "filament_wipe_distance", "filament_retract_after_wipe", "filament_long_retractions_when_cut",
+                                 "filament_retraction_distances_when_cut" })
+            out.set_deserialize_strict(key, "nil");
+        for (const char *key : { "filament_start_gcode", "filament_end_gcode", "filament_change_extrusion_role_gcode" })
+            out.set_key_value(key, new ConfigOptionStrings{ std::string() });
+        for (const auto &[key, value] : std::initializer_list<std::pair<const char *, const char *>>{
+                 { "filament_diameter", "1.75" }, { "filament_flow_ratio", "0.98" }, { "filament_density", "1.24" }, { "filament_cost", "20" },
+                 { "nozzle_temperature", "0" }, { "nozzle_temperature_initial_layer", "0" }, { "chamber_temperature", "0" },
+                 { "cool_plate_temp", "0" }, { "cool_plate_temp_initial_layer", "0" },
+                 { "textured_cool_plate_temp", "0" }, { "textured_cool_plate_temp_initial_layer", "0" },
+                 { "eng_plate_temp", "0" }, { "eng_plate_temp_initial_layer", "0" },
+                 { "hot_plate_temp", "0" }, { "hot_plate_temp_initial_layer", "0" },
+                 { "textured_plate_temp", "0" }, { "textured_plate_temp_initial_layer", "0" },
+                 { "supertack_plate_temp", "0" }, { "supertack_plate_temp_initial_layer", "0" },
+                 { "fan_min_speed", "0" }, { "fan_max_speed", "0" }, { "overhang_fan_speed", "0" }, { "enable_overhang_bridge_fan", "0" },
+                 { "additional_cooling_fan_speed", "0" }, { "slow_down_for_layer_cooling", "0" },
+                 { "enable_pressure_advance", "0" }, { "adaptive_pressure_advance", "0" } })
+            out.set_deserialize_strict(key, value);
+        return out;
+    }();
+    for (const std::string &key : fixed.keys()) {
+        ConfigOptionVectorBase *dst = dynamic_cast<ConfigOptionVectorBase*>(config.option(key, true));
+        const ConfigOption     *src = fixed.option(key);
+        if (dst == nullptr) {
+            config.set_key_value(key, src->clone());
+            continue;
+        }
+        const size_t slots = std::max<size_t>(dst->size(), 1);
+        dst->clear();
+        dst->resize(slots, src);
+    }
+    // "Volumetric speeds" is not offered in the process settings; every feature prints at its linear speed.
+    config.set_key_value("enable_volumetric_speeds", new ConfigOptionBool(false));
+}
+
 DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optional<std::vector<int>> filament_maps_new, std::optional<std::vector<int>> filament_volume_maps_new) const
 {
     DynamicPrintConfig out;

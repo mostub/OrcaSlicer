@@ -564,6 +564,9 @@ public:
     DynamicPrintConfig          full_config(bool apply_extruder = true, std::optional<std::vector<int>>filament_maps = std::nullopt, std::optional<std::vector<int>> filament_volume_maps = std::nullopt) const;
     // full_config() with the some "useless" config removed.
     DynamicPrintConfig          full_config_secure(std::optional<std::vector<int>>filament_maps = std::nullopt) const;
+    // 3DKG: sets the fixed material values (no temperatures, no cooling, the printer's retraction) and turns
+    // volumetric speeds off in a full configuration that is about to be sliced.
+    static void                 apply_fixed_print_values(DynamicPrintConfig &config);
 
     // Default per-filament nozzle-volume types: each filament inherits the volume type of the
     // extruder it maps to (1-based f_maps), Standard when unknown.

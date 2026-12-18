@@ -2241,6 +2241,9 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // SoftFever
     ((ConfigOptionPercents,            filament_shrink))
     ((ConfigOptionPercents,            filament_shrinkage_compensation_z))
+    // 3DKG: the shrinkage compensation is a process setting; the filament options above are no longer read.
+    ((ConfigOptionPercent,             shrinkage_compensation_xy))
+    ((ConfigOptionPercent,             shrinkage_compensation_z))
     ((ConfigOptionBool,                gcode_label_objects))
     ((ConfigOptionBool,                exclude_object))
     ((ConfigOptionFloat,               exclude_object_tolerance))

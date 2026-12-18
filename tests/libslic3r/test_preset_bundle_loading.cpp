@@ -10023,3 +10023,31 @@ TEST_CASE("A printer switch keeps a project's filaments and gives an empty one t
         }
     }
 }
+
+TEST_CASE("What is sliced has fixed filament values whatever the filament profile holds", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    bundle.filaments.get_edited_preset().config.set_deserialize_strict({
+        { "filament_diameter", "2.85" }, { "filament_flow_ratio", "0.9" }, { "filament_density", "1.1" }, { "filament_cost", "35" },
+        { "nozzle_temperature", "215" }, { "hot_plate_temp", "60" }, { "fan_max_speed", "100" },
+        { "slow_down_for_layer_cooling", "1" }, { "filament_retraction_length", "0.9" }, { "filament_start_gcode", "M117 PLA" },
+    });
+    bundle.prints.get_edited_preset().config.set_deserialize_strict("enable_volumetric_speeds", "1");
+
+    // The full config keeps the profile, so a saved project still holds it.
+    DynamicPrintConfig config = bundle.full_config();
+    CHECK_THAT(config.option<ConfigOptionFloats>("filament_diameter")->get_at(0), Catch::Matchers::WithinAbs(2.85, EPSILON));
+    PresetBundle::apply_fixed_print_values(config);
+
+    CHECK_THAT(config.option<ConfigOptionFloats>("filament_diameter")->get_at(0), Catch::Matchers::WithinAbs(1.75, EPSILON));
+    CHECK_THAT(config.option<ConfigOptionFloatsNullable>("filament_flow_ratio")->get_at(0), Catch::Matchers::WithinAbs(0.98, EPSILON));
+    CHECK_THAT(config.option<ConfigOptionFloats>("filament_density")->get_at(0), Catch::Matchers::WithinAbs(1.24, EPSILON));
+    CHECK_THAT(config.option<ConfigOptionFloats>("filament_cost")->get_at(0), Catch::Matchers::WithinAbs(20., EPSILON));
+    CHECK(config.option<ConfigOptionInts>("nozzle_temperature")->get_at(0) == 0);
+    CHECK(config.option<ConfigOptionInts>("hot_plate_temp")->get_at(0) == 0);
+    CHECK_THAT(config.option<ConfigOptionFloats>("fan_max_speed")->get_at(0), Catch::Matchers::WithinAbs(0., EPSILON));
+    CHECK_FALSE(config.option<ConfigOptionBools>("slow_down_for_layer_cooling")->get_at(0));
+    CHECK(static_cast<const ConfigOptionVectorBase*>(config.option("filament_retraction_length"))->is_nil(0));
+    CHECK(config.option<ConfigOptionStrings>("filament_start_gcode")->get_at(0).empty());
+    CHECK_FALSE(config.opt_bool("enable_volumetric_speeds"));
+}

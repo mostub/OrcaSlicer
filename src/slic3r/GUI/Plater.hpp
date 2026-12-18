@@ -230,6 +230,9 @@ public:
     // deletes, false deletes nothing, none asks. 0 base, -1 means default.
     void delete_filament(size_t filament_id = size_t(-1), int replace_filament_id = -1,
                          std::optional<bool> confirm_tool_shift = std::nullopt);
+    // 3DKG: prints with exactly one filament. Deletes every slot after the first, as delete_filament() does, so that
+    // parts, paint and feature assignments of a project with more filaments fall back to the first one.
+    void keep_single_filament();
     // True unless its question about a physical filament that the mixed target uses was answered no. 0 base.
     bool change_filament(size_t from_id, size_t to_id, std::optional<bool> confirm_tool_shift = std::nullopt);
     // Whether deleting physical filament `filament_id` (0 base) can shift the tool numbers of the slots after it, which

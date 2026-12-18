@@ -3034,7 +3034,7 @@ TEST_CASE("The build height check counts the Z shrinkage compensation once", "[P
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "printable_height", 100. },
-        { "filament_shrinkage_compensation_z", "95%" },
+        { "shrinkage_compensation_z", "95%" },
         { "layer_height", 0.2 },
         { "initial_layer_print_height", 0.2 },
         { "layer_change_gcode", "G92 E0\n" }, // validate() relative-E reset
@@ -3086,8 +3086,8 @@ TEST_CASE("Filament shrinkage compensation scales the sliced object", "[Print][R
 
     Print print;
     init_and_process_print({ cube(20.) }, print, {
-        { "filament_shrink", xy },
-        { "filament_shrinkage_compensation_z", z },
+        { "shrinkage_compensation_xy", xy },
+        { "shrinkage_compensation_z", z },
         { "layer_height", layer_height },
         { "initial_layer_print_height", layer_height },
         { "precise_z_height", false },
@@ -3103,37 +3103,10 @@ TEST_CASE("Filament shrinkage compensation scales the sliced object", "[Print][R
     CHECK_THAT(object.layers().back()->print_z, Catch::Matchers::WithinAbs(20. * 100. / z, layer_height));
 }
 
-TEST_CASE("Filament shrinkage compensation follows the filaments the object prints with", "[Print][Regression]")
-{
-    // Filament 1 shrinks to 90 %, filament 2 not at all. An unused filament does not matter; two used filaments
-    // that disagree switch the compensation off and validate() warns about it.
-    const auto [wall_filament, expected_width] = GENERATE(table<int, double>({ { 1, 20. * 100. / 90. }, { 2, 20. } }));
-
-    Print print;
-    init_and_process_print({ cube(20.) }, print, multifilament_config(2, {
-        { "filament_shrink", "90%,100%" },
-        { "outer_wall_filament_id", wall_filament },
-        { "inner_wall_filament_id", wall_filament },
-        { "xy_contour_compensation", 0. },
-        { "layer_change_gcode", "G92 E0\n" }, // validate() relative-E reset
-    }));
-
-    const PrintObject &object = *print.objects().front();
-    const BoundingBox extents = get_extents(object.get_layer(int(object.layer_count() / 2))->lslices);
-    CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(expected_width, 0.01));
-
-    std::vector<StringObjectException> warnings;
-    CHECK(print.validate(&warnings).string.empty());
-    const bool mismatch_warning = std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
-        return w.string.find("Filament shrinkage will not be used") != std::string::npos;
-    });
-    CHECK(mismatch_warning == (wall_filament == 2));
-}
-
 TEST_CASE("Applying the same model again keeps the filament shrinkage compensation", "[Print][Regression]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({ { "filament_shrink", "90%" }, { "xy_contour_compensation", 0. } });
+    config.set_deserialize_strict({ { "shrinkage_compensation_xy", "90%" }, { "xy_contour_compensation", 0. } });
 
     Print print;
     Model model;
@@ -3146,62 +3119,6 @@ TEST_CASE("Applying the same model again keeps the filament shrinkage compensati
     CHECK_THAT(width(), Catch::Matchers::WithinAbs(20. * 100. / 90., 0.01));
     print.apply(model, config);
     CHECK_THAT(width(), Catch::Matchers::WithinAbs(20. * 100. / 90., 0.01));
-}
-
-TEST_CASE("Height ranges and modifiers count for the filament shrinkage compensation", "[Print][Regression]")
-{
-    // The model is complete before the first apply(), so no PrintRegion tells yet which filaments print.
-    enum class Setup { RangeWall, ModifierInfill, ModifierInheritingObjectFilament };
-    const Setup setup = GENERATE(Setup::RangeWall, Setup::ModifierInfill, Setup::ModifierInheritingObjectFilament);
-    // The object prints with the filament that shrinks to 90 %, the other one does not shrink.
-    const bool object_on_filament_2 = setup == Setup::ModifierInheritingObjectFilament;
-    DynamicPrintConfig config = multifilament_config(2, {
-        { "filament_shrink", object_on_filament_2 ? "100%,90%" : "90%,100%" },
-        { "xy_contour_compensation", 0. },
-        { "layer_change_gcode", "G92 E0\n" }, // validate() relative-E reset
-    });
-
-    Model model;
-    ModelObject *object = model.add_object();
-    object->add_volume(cube(20.));
-    DynamicPrintConfig override;
-    switch (setup) {
-    case Setup::RangeWall:
-        // The walls of a height range print with the other filament.
-        override.set_key_value("outer_wall_filament_id", new ConfigOptionInt(2));
-        // Every layer range must carry a layer_height (see layer_height_profile_from_ranges).
-        override.set_key_value("layer_height", new ConfigOptionFloat(0.2));
-        object->layer_config_ranges[{ 5., 10. }].assign_config(std::move(override));
-        break;
-    case Setup::ModifierInfill:
-        // The infill inside a modifier prints with the other filament.
-        override.set_key_value("sparse_infill_filament_id", new ConfigOptionInt(2));
-        object->add_volume(cube(10.), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(override);
-        break;
-    case Setup::ModifierInheritingObjectFilament:
-        // The modifier only changes the infill density and keeps printing with the filament of the object.
-        object->config.set_key_value("extruder", new ConfigOptionInt(2));
-        override.set_key_value("sparse_infill_density", new ConfigOptionPercent(30));
-        object->add_volume(cube(10.), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(override);
-        break;
-    }
-    object->add_instance()->set_offset(Vec3d(90., 90., 0.));
-    object->ensure_on_bed();
-
-    Print print;
-    print.apply(model, config);
-    print.process();
-
-    const PrintObject &print_object = *print.objects().front();
-    const BoundingBox extents = get_extents(print_object.get_layer(int(print_object.layer_count() / 2))->lslices);
-    const double expected_width = object_on_filament_2 ? 20. * 100. / 90. : 20.;
-    CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(expected_width, 0.01));
-    std::vector<StringObjectException> warnings;
-    CHECK(print.validate(&warnings).string.empty());
-    const bool mismatch_warning = std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
-        return w.string.find("Filament shrinkage will not be used") != std::string::npos;
-    });
-    CHECK(mismatch_warning == ! object_on_filament_2);
 }
 
 TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][Regression]")
@@ -3522,7 +3439,7 @@ TEST_CASE("Belt printers apply the Z shrinkage compensation to the slicing heigh
     const auto [xy, z, angle] = GENERATE(table<double, double, double>({ { 100., 95., 45. }, { 100., 105., 45. }, { 90., 95., 45. }, { 100., 105., 0. } }));
     const auto sliced_height = [](const TriangleMesh &mesh, double xy, double z, double angle) {
         DynamicPrintConfig config = belt_test_config();
-        config.set_deserialize_strict({ { "filament_shrink", xy }, { "filament_shrinkage_compensation_z", z }, { "belt_slice_rotation_angle", angle } });
+        config.set_deserialize_strict({ { "shrinkage_compensation_xy", xy }, { "shrinkage_compensation_z", z }, { "belt_slice_rotation_angle", angle } });
         Print print;
         init_and_process_print({ mesh }, print, config);
         const PrintObject &object = *print.objects().front();
@@ -3547,7 +3464,7 @@ TEST_CASE("The belt build height check uses the compensated height", "[Print][be
         { 95., 97., "because of material shrinkage compensation" },
     }));
     DynamicPrintConfig config = belt_test_config();
-    config.set_deserialize_strict({ { "printable_height", 100. }, { "filament_shrinkage_compensation_z", z } });
+    config.set_deserialize_strict({ { "printable_height", 100. }, { "shrinkage_compensation_z", z } });
 
     Print print;
     Model model;
@@ -3576,7 +3493,7 @@ static DynamicPrintConfig height_range_test_config(double shrinkage_z)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
-        { "filament_shrinkage_compensation_z", shrinkage_z },
+        { "shrinkage_compensation_z", shrinkage_z },
         { "layer_height", 0.2 },
         { "initial_layer_print_height", 0.2 },
         { "precise_z_height", false },
@@ -4112,4 +4029,20 @@ TEST_CASE("Print validation warns about crossing sparse infill walls of more tha
     std::vector<StringObjectException> warnings;
     REQUIRE(validate_cubes(config, warnings).string.empty());
     CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
+}
+
+TEST_CASE("The process shrinkage compensation applies whatever the filaments hold", "[Print][Regression]")
+{
+    // The process scales XY by 100 / 95; the filament options, 90 % and 100 %, are no longer read.
+    Print print;
+    init_and_process_print({ cube(20.) }, print, multifilament_config(2, {
+        { "shrinkage_compensation_xy", "95%" },
+        { "filament_shrink", "90%,100%" },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode", "G92 E0\n" }, // validate() relative-E reset
+    }));
+
+    const PrintObject &object = *print.objects().front();
+    const BoundingBox extents = get_extents(object.get_layer(int(object.layer_count() / 2))->lslices);
+    CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(20. * 100. / 95., 0.01));
 }

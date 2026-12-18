@@ -1537,7 +1537,7 @@ private:
     static bool append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders);
     void        append_tool_change_extruders(std::vector<unsigned int> &extruders) const;
     void        append_wipe_tower_extruder(std::vector<unsigned int> &extruders) const;
-    void        update_shrinkage_compensation(size_t num_extruders, std::vector<int> &variant_index);
+    void        update_shrinkage_compensation();
 
     PrintConfig                             m_config;
     PrintObjectConfig                       m_default_object_config;

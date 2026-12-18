@@ -3566,6 +3566,10 @@ Sidebar::Sidebar(Plater *parent)
     p->m_filament_area_wrapper->SetSizer(wrapper_sizer);
     p->m_filament_area_wrapper->Layout();
     scrolled_sizer->Add(p->m_filament_area_wrapper, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(SidebarProps::ContentMarginV())); // ORCA use vertical margin on parent otherwise it shows scrollbar even on 1 filament
+    // 3DKG: one fixed filament, nothing to choose: the filament area stays built for the code that updates it,
+    // but neither its title (with its buttons) nor its content is ever shown.
+    p->m_panel_filament_title->Hide();
+    p->m_filament_area_wrapper->Hide();
     // ---- End filament area ----
     }
 
@@ -5945,6 +5949,18 @@ void Sidebar::delete_filament(size_t filament_id, int replace_filament_id, std::
     }
 
     filament_list->Scroll(-1, INT_MAX); // ORCA scroll to end of list on changes to inform user about filament count
+}
+
+void Sidebar::keep_single_filament()
+{
+    const std::vector<std::string> &presets = wxGetApp().preset_bundle->filament_presets;
+    while (presets.size() > 1) {
+        const size_t count = presets.size();
+        delete_filament(count - 1, -1, true);
+        // delete_filament() refuses in a G-code preview and when only mixed slots are left beside the first one.
+        if (presets.size() == count)
+            break;
+    }
 }
 
 bool Sidebar::delete_shifts_tools(size_t filament_id) const
@@ -22405,6 +22421,10 @@ void Plater::on_filament_change(size_t filament_idx)
 // BBS.
 void Plater::on_filament_count_change(size_t num_filaments)
 {
+    // 3DKG: a project or preset selection with more filaments is reduced to one, once the current change is through.
+    if (num_filaments > 1)
+        CallAfter([this]() { sidebar().keep_single_filament(); });
+
     // only update elements in plater
     update_filament_colors_in_full_config();
     sidebar().on_filament_count_change(num_filaments);

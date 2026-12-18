@@ -2265,3 +2265,30 @@ TEST_CASE("A loaded config without an outer wall acceleration keeps its general 
     const DynamicPrintConfig config = load_accelerations("0", "30000");
     CHECK_THAT(config.opt<ConfigOptionFloatsNullable>("default_acceleration")->get_at(0), Catch::Matchers::WithinAbs(30000., 1e-9));
 }
+
+TEST_CASE("A full configuration with only filament shrinkage takes the process shrinkage from its first filament", "[Config]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "filament_shrink", "94%,100%" }, { "filament_shrinkage_compensation_z", "97%,100%" } });
+    config.handle_legacy_composite();
+    REQUIRE(config.has("shrinkage_compensation_xy"));
+    REQUIRE(config.has("shrinkage_compensation_z"));
+    CHECK_THAT(config.option<ConfigOptionPercent>("shrinkage_compensation_xy")->value, Catch::Matchers::WithinAbs(94., EPSILON));
+    CHECK_THAT(config.option<ConfigOptionPercent>("shrinkage_compensation_z")->value, Catch::Matchers::WithinAbs(97., EPSILON));
+}
+
+TEST_CASE("A configuration with the process shrinkage keeps it", "[Config]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "filament_shrink", "94%" }, { "shrinkage_compensation_xy", "98%" } });
+    config.handle_legacy_composite();
+    CHECK_THAT(config.option<ConfigOptionPercent>("shrinkage_compensation_xy")->value, Catch::Matchers::WithinAbs(98., EPSILON));
+}
+
+TEST_CASE("A filament profile does not take the process shrinkage", "[Config]")
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "filament_shrink", "94%" } });
+    config.handle_legacy_composite();
+    CHECK_FALSE(config.has("shrinkage_compensation_xy"));
+}

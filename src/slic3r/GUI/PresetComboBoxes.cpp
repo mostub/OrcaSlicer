@@ -1146,7 +1146,8 @@ bool PlaterPresetComboBox::switch_to_tab(bool show_tab)
         // Bind the editor to this slot even when its preset is already open.
         wxGetApp().get_tab(m_type)->get_combo_box()->set_filament_idx(m_filament_idx);
     }
-    if (!show_tab)
+    // 3DKG: the filament settings are fixed; their page is never shown.
+    if (!show_tab || m_type == Preset::TYPE_FILAMENT)
         return true;
 
     /*

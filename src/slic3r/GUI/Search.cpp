@@ -7,6 +7,7 @@
 #include "slic3r/GUI/GUI.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Config.hpp"
+#include <algorithm>
 #include <cstdint>
 #include "slic3r/GUI/SettingsIndex.hpp"
 #include <boost/algorithm/string/trim.hpp>
@@ -282,6 +283,10 @@ OptionsSearcher::~OptionsSearcher() {}
 
 void OptionsSearcher::init(std::vector<InputInfo> input_values)
 {
+    // 3DKG: the filament settings are fixed and have no page to show; the search does not offer them.
+    input_values.erase(std::remove_if(input_values.begin(), input_values.end(),
+                                      [](const InputInfo &info) { return info.type == Preset::TYPE_FILAMENT; }),
+                       input_values.end());
     m_index.init(std::move(input_values));
 
     search(search_line, true, search_type);
@@ -289,6 +294,9 @@ void OptionsSearcher::init(std::vector<InputInfo> input_values)
 
 void OptionsSearcher::apply(DynamicPrintConfig *config, Preset::Type type, ConfigOptionMode mode)
 {
+    // 3DKG: see init().
+    if (type == Preset::TYPE_FILAMENT)
+        return;
     if (m_index.apply(config, type, mode))
         search(search_line, true, search_type);
 }

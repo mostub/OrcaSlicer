@@ -3708,6 +3708,35 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionPercents{ 100 });
 
+    // 3DKG: the process carries the shrinkage compensation; the filament options above remain only so that older
+    // projects and profiles load, and handle_legacy_composite() takes their first value over.
+    def = this->add("shrinkage_compensation_xy", coPercent);
+    def->label = L("Shrinkage (XY)");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Enter the shrinkage percentage that the material will get after cooling (94% if you measure 94mm instead of 100mm). "
+        "The part will be scaled in XY to compensate.\n"
+        "Be sure to allow enough space between objects, as this compensation is done after the checks.");
+    def->sidetext = "%";
+    def->ratio_over = "";
+    def->min = 50;
+    def->max = 150;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("shrinkage_compensation_z", coPercent);
+    def->label = L("Shrinkage (Z)");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Enter the shrinkage percentage that the material will get after cooling (94% if you measure 94mm instead of 100mm)."
+        " The part will be scaled in Z to compensate.");
+    def->sidetext = "%";
+    def->ratio_over = "";
+    def->min = 50;
+    def->max = 150;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
     def           = this->add("filament_adhesiveness_category", coInts);
     def->label    = L("Adhesiveness Category");
     def->tooltip  = L("Filament category.");
@@ -10499,6 +10528,17 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
 // Don't convert single options here, implement such conversion in PrintConfigDef::handle_legacy() instead.
 void PrintConfigDef::handle_legacy_composite(DynamicPrintConfig &config)
 {
+    // 3DKG: the shrinkage compensation moved from the filament to the process. A full configuration (a project or
+    // a G-code, recognised by its process options) that has only the filament options takes the value of its first
+    // filament. A filament profile alone is left as it is, so it does not carry a process option.
+    static constexpr const char *shrinkage_keys[][2] = { { "filament_shrink", "shrinkage_compensation_xy" },
+                                                         { "filament_shrinkage_compensation_z", "shrinkage_compensation_z" } };
+    if (config.has("layer_height"))
+        for (const auto &[filament_key, process_key] : shrinkage_keys)
+            if (const auto *filament_opt = config.option<ConfigOptionPercents>(filament_key);
+                filament_opt != nullptr && !filament_opt->values.empty() && !config.has(process_key))
+                config.set_key_value(process_key, new ConfigOptionPercent(filament_opt->values.front()));
+
     if (config.has("thumbnails")) {
         std::string extention;
         if (config.has("thumbnails_format")) {
