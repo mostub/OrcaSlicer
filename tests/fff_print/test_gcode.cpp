@@ -1361,3 +1361,71 @@ TEST_CASE("First-layer bounds survive replay and assignment but not reset", "[GC
     moved.reset();
     CHECK_FALSE(moved.first_layer_print_bbox.has_value());
 }
+
+TEST_CASE("The height shift prints the walls of a layer below its infill and before it", "[GCode]")
+{
+    // A = height_shift_overlap, B = height_shift_walls; the walls lie (A + B), at most 90%, of the layer height lower.
+    const auto [overlap, walls, shift] = GENERATE(table<const char *, const char *, double>({
+        { "0%", "0%", 0. },
+        { "50%", "25%", 0.75 },
+        { "80%", "80%", 0.9 },
+    }));
+    CAPTURE(overlap, walls);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "20%" },
+        // Infill first is overridden while the walls are shifted.
+        { "is_infill_first", "1" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "height_shift_overlap", overlap },
+        { "height_shift_walls", walls },
+    });
+    const std::string output = Test::slice({ make_cube(10., 10., 2.) }, config);
+
+    const std::string &role_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &layer_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    ExtrusionRole role = erNone;
+    int    layer = 0;
+    bool   infill_done = false;
+    size_t walls_checked = 0, infills_checked = 0, walls_after_infill = 0;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment() == layer_tag) {
+            ++layer;
+            infill_done = false;
+        } else if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (layer == 0 || !line.extruding(self) || line.dist_XY(self) <= EPSILON)
+            return;
+        const double layer_z = 0.2 * layer;
+        if (role == erExternalPerimeter || role == erPerimeter) {
+            // The first layer keeps its walls at the layer height.
+            CHECK_THAT(self.z(), Catch::Matchers::WithinAbs(layer == 1 ? layer_z : layer_z - shift * 0.2, 1e-3));
+            if (infill_done)
+                ++walls_after_infill;
+            ++walls_checked;
+        } else if (role == erInternalInfill) {
+            CHECK_THAT(self.z(), Catch::Matchers::WithinAbs(layer_z, 1e-3));
+            infill_done = true;
+            ++infills_checked;
+        }
+    });
+    CHECK(layer == 10);
+    CHECK(walls_checked > 0);
+    CHECK(infills_checked > 0);
+    // Infill first prints every wall after the infill; the shift puts them all before it.
+    if (shift > 0.)
+        CHECK(walls_after_infill == 0);
+    else
+        CHECK(walls_after_infill > 0);
+}

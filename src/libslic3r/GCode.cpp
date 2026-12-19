@@ -9056,12 +9056,16 @@ static bool is_outer_wall(const ExtrusionEntity &wall)
 std::string GCode::extrude_perimeters(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only)
 {
     std::string gcode;
+    ScopeGuard reset_wall_z_shift([this] { m_wall_z_shift = 0.; });
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.perimeters.empty()) {
             m_config.apply(print.get_print_region(&region - &by_region.front()).config());
             // BBS: for first layer, we always print wall firstly to get better bed adhesive force
             // This behaviour is same with cura
-            const bool should_print = is_first_layer ? !is_infill_first
+            // 3DKG: walls shifted below the layer height are printed before its infill, all of them in the first call.
+            m_wall_z_shift = is_first_layer ? 0. : this->wall_z_shift();
+            const bool should_print = m_wall_z_shift > 0. ? !is_infill_first && !unsupported_loops_only
+                : is_first_layer ? !is_infill_first
                 : (m_config.is_infill_first == is_infill_first);
             if (!should_print) continue;
 
@@ -9087,7 +9091,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 
             // ORCA: loops flagged as extruded in mid air, out of reach of the layer below, are held back
             // for a second pass after the infill that anchors them. Infill already precedes infill first walls.
-            const bool defer_unsupported = !is_infill_first;
+            const bool defer_unsupported = !is_infill_first && m_wall_z_shift == 0.;
             auto waits_for_infill = [](const ExtrusionEntity *ee) {
                 return ee->is_loop() && static_cast<const ExtrusionLoop *>(ee)->print_after_infill;
             };
@@ -9115,6 +9119,15 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
             }
         }
     return gcode;
+}
+
+double GCode::wall_z_shift() const
+{
+    // The first layer, a spiral vase and a belt keep every line at the layer height.
+    if (m_layer == nullptr || m_config.spiral_mode || m_spiral_vase_layer || m_config.belt_printer.value)
+        return 0.;
+    // At most 90% of the layer height, so the walls stay above the layer below.
+    return std::min(0.01 * (m_config.height_shift_overlap.value + m_config.height_shift_walls.value), 0.9) * m_layer->height;
 }
 
 // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
@@ -9515,6 +9528,12 @@ ExtrusionPaths GCode::belt_cut_at_band_edges(const ExtrusionPath &path, std::vec
 std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed)
 {
     std::string gcode;
+
+    // 3DKG: a wall of a shifted layer lies below the layer height. Everything here measured from m_nominal_z, the travel
+    // to the path, a sloped seam and contouring, follows it; the layer height returns for the next path.
+    const double layer_z = m_nominal_z;
+    m_nominal_z -= m_wall_z_shift;
+    ScopeGuard restore_layer_z([this, layer_z] { m_nominal_z = layer_z; });
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;

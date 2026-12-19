@@ -3163,6 +3163,34 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool{false});
 
+    // 3DKG: the line groups of a layer at different heights. Both 0 keeps every line at the layer height.
+    def = this->add("height_shift_overlap", coPercent);
+    def->label    = L("Overlapping lines below infill");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("How far the overlapping sections of walls lie below the infill, as a share of the layer height. "
+                      "The walls lie the wall distance below them, and are printed before the infill. "
+                      "The first layer is printed without a shift. Recommended: 50%. 0% and a wall distance of 0% switch "
+                      "the shift off.");
+    def->sidetext = "%";
+    def->min      = 0;
+    def->max      = 90;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
+    def = this->add("height_shift_walls", coPercent);
+    def->label    = L("Walls below overlapping lines");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("How far the walls lie below the overlapping sections of walls, as a share of the layer height. "
+                      "Together with the overlapping lines' distance this is how far the walls lie below the infill; "
+                      "a sum above 90% is reduced to 90%. Recommended: 25%.");
+    def->sidetext = "%";
+    def->min      = 0;
+    def->max      = 90;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
     def = this->add("wall_direction", coEnum);
     def->label = L("Wall loop direction");
     def->category = L("Quality");

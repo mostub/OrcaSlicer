@@ -3561,6 +3561,11 @@ void TabPrint::build()
         optgroup->append_single_option_line("initial_layer_print_height","quality_settings_layer_height");
         optgroup->append_single_option_line("enable_mixed_color_sublayer");
 
+        // 3DKG: the walls of a layer below its infill
+        optgroup = page->new_optgroup(L("Height shift"), L"param_layer_height");
+        optgroup->append_single_option_line("height_shift_overlap");
+        optgroup->append_single_option_line("height_shift_walls");
+
         optgroup = page->new_optgroup(L("Line width"), L"param_line_width");
         optgroup->append_single_option_line("line_width","quality_settings_line_width");
         optgroup->append_single_option_line("initial_layer_line_width","quality_settings_line_width#first-layer");
