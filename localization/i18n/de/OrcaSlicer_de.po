@@ -39082,3 +39082,42 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG-Import fehlgeschlagen: Die importierten SVG-Daten konnten nicht analysiert werden."
+
+# AI Translated
+msgid "Height shift"
+msgstr "Höhenverschiebung"
+
+# AI Translated
+msgid "Overlapping lines below infill"
+msgstr "Überlappende Linien unter der Füllung"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid ""
+"How far the overlapping sections of walls lie below the infill, as a share "
+"of the layer height. The walls lie the wall distance below them, and are "
+"printed before the infill. The first layer is printed without a shift. "
+"Recommended: 50%. 0% and a wall distance of 0% switch the shift off."
+msgstr ""
+"Wie weit die überlappenden Abschnitte der Wände unter der Füllung liegen, in "
+"Prozent der Schichthöhe. Die Wände liegen um den Wandabstand darunter und "
+"werden vor der Füllung gedruckt. Die erste Schicht wird ohne Verschiebung "
+"gedruckt. Empfohlen: 50%. 0% und ein Wandabstand von 0% schalten die "
+"Verschiebung aus."
+
+# AI Translated
+msgid "Walls below overlapping lines"
+msgstr "Wände unter den überlappenden Linien"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid ""
+"How far the walls lie below the overlapping sections of walls, as a share of "
+"the layer height. Together with the overlapping lines' distance this is how "
+"far the walls lie below the infill; a sum above 90% is reduced to 90%. "
+"Recommended: 25%."
+msgstr ""
+"Wie weit die Wände unter den überlappenden Abschnitten der Wände liegen, in "
+"Prozent der Schichthöhe. Zusammen mit dem Abstand der überlappenden Linien "
+"ergibt das, wie weit die Wände unter der Füllung liegen; eine Summe über 90% "
+"wird auf 90% verringert. Empfohlen: 25%."
