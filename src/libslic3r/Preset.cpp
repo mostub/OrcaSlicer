@@ -3848,6 +3848,16 @@ std::string PresetCollection::add_detached_preset(const std::string &name_base, 
     return final_name;
 }
 
+std::vector<std::string> PresetCollection::own_preset_names() const
+{
+    std::vector<std::string> names;
+    for (size_t i = 0; i < m_presets.size(); ++i)
+        if (const Preset &preset = m_presets[i];
+            preset.is_visible && !preset.is_system && !preset.is_default && (preset.is_compatible || i == m_idx_selected))
+            names.push_back(preset.name);
+    return names;
+}
+
 bool PresetCollection::delete_current_preset()
 {
     Preset &selected = this->get_selected_preset();

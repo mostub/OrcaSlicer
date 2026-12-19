@@ -744,6 +744,9 @@ public:
     // Delete the current preset, activate the first visible preset.
     // returns true if the preset was deleted successfully.
     bool            delete_current_preset();
+    // 3DKG: the names of the user's own presets: shown, neither system nor default, and compatible or selected. The
+    // process's Material and Nozzle fields list these only; the system presets stay loaded as parents.
+    std::vector<std::string> own_preset_names() const;
     // Delete the current preset, activate the first visible preset.
     // returns true if the preset was deleted successfully.
     // When force=true, bypasses the can_overwrite() check (used for bundle preset cleanup).

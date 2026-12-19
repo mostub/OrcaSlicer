@@ -1983,18 +1983,6 @@ void Tab::update_tab_ui(bool update_plater_presets)
     }
 }
 
-// 3DKG: the presets the process fields choose from: those the preset combo box lists.
-static std::vector<std::string> listed_preset_names(PresetCollection &presets)
-{
-    std::vector<std::string>  names;
-    const std::deque<Preset> &all      = presets.get_presets();
-    const size_t              selected = presets.get_selected_idx();
-    for (size_t i = all.front().is_visible ? 0 : presets.num_default_presets(); i < all.size(); ++i)
-        if (all[i].is_visible && (all[i].is_compatible || i == selected))
-            names.push_back(all[i].name);
-    return names;
-}
-
 std::string Tab::process_name_from_fields() const
 {
     if (m_material_combo == nullptr)
@@ -2022,7 +2010,7 @@ void Tab::update_process_name_fields()
     }
     const std::string     material_name = Preset::split_process_name(Preset::remove_suffix_modified(into_u8(material))).first;
     std::set<std::string> materials, nozzles;
-    for (const std::string &name : listed_preset_names(*m_presets)) {
+    for (const std::string &name : m_presets->own_preset_names()) {
         const auto [preset_material, preset_nozzle] = Preset::split_process_name(name);
         materials.insert(preset_material);
         if (preset_material == material_name && !preset_nozzle.empty())
@@ -2045,7 +2033,7 @@ void Tab::select_process_by_name_fields(bool material_chosen)
 {
     if (m_material_combo == nullptr || m_process_name_syncing)
         return;
-    const std::vector<std::string> names    = listed_preset_names(*m_presets);
+    const std::vector<std::string> names    = m_presets->own_preset_names();
     const std::string              material = Preset::remove_suffix_modified(into_u8(m_material_combo->GetValue()));
     std::string                    name     = Preset::find_process_name(names, material, into_u8(m_nozzle_combo->GetValue()));
     if (name.empty() && material_chosen) {
@@ -9275,7 +9263,15 @@ void Tab::delete_preset(Ops::Prompts prompts)
 
     // Select will handle of the preset dependencies, of saving & closing the depending profiles, and
     // finally of deleting the preset.
-    this->select_preset("", true);
+    // 3DKG: a deleted process gives way to another of the user's own, which its fields list, before its parent.
+    std::string next_preset;
+    if (m_type == Preset::TYPE_PRINT)
+        for (const std::string &name : m_presets->own_preset_names())
+            if (name != current_preset.name) {
+                next_preset = name;
+                break;
+            }
+    this->select_preset(next_preset, true);
 
     BOOST_LOG_TRIVIAL(info) << boost::format("delete preset finished");
 }

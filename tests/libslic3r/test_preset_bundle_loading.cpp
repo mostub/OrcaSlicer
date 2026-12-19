@@ -10271,3 +10271,38 @@ TEST_CASE("Process presets named by material and nozzle save, load, switch and r
     CHECK(select(presets, names, "PLA", "0,4mm") == 3);
     CHECK(select(presets, names, "PETG", "3mm") == 4);
 }
+
+TEST_CASE("The process fields list the user's own presets only", "[Preset]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection presets;
+    add_inmemory_preset(presets, "0.08mm Extra Fine @MyMarlin").is_system = true;
+    PresetsConfigSubstitutions substitutions;
+    presets.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions, ForwardCompatibilitySubstitutionRule::Disable);
+
+    // No own preset yet: an empty list, with the system preset selected and shown by its name.
+    REQUIRE(presets.select_preset_by_name("0.08mm Extra Fine @MyMarlin", true));
+    CHECK(presets.own_preset_names().empty());
+    CHECK(Preset::split_process_name(presets.get_selected_preset().name).first == "0.08mm Extra Fine @MyMarlin");
+
+    // Saved from the system preset, own presets are listed, and neither the system nor the default one is.
+    presets.save_current_preset("PLA 3mm");
+    REQUIRE(presets.select_preset_by_name("0.08mm Extra Fine @MyMarlin", true));
+    presets.save_current_preset("PETG 3mm");
+    CHECK(presets.own_preset_names() == std::vector<std::string>{ "PETG 3mm", "PLA 3mm" });
+
+    // With a system preset selected, as after loading an old project, the list stays the own presets.
+    REQUIRE(presets.select_preset_by_name("0.08mm Extra Fine @MyMarlin", true));
+    CHECK(presets.own_preset_names() == std::vector<std::string>{ "PETG 3mm", "PLA 3mm" });
+
+    // Deleting the own presets selects another own one, then a shown system preset.
+    REQUIRE(presets.select_preset_by_name("PLA 3mm", true));
+    REQUIRE(presets.delete_current_preset());
+    CHECK(presets.own_preset_names() == std::vector<std::string>{ "PETG 3mm" });
+    REQUIRE(presets.select_preset_by_name("PETG 3mm", true));
+    REQUIRE(presets.delete_current_preset());
+    CHECK(presets.own_preset_names().empty());
+    const Preset &shown = presets.get_selected_preset();
+    CHECK(shown.is_visible);
+    CHECK((shown.is_system || shown.is_default));
+}
