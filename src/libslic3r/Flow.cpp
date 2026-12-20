@@ -162,9 +162,9 @@ Flow Flow::with_spacing(float new_spacing) const
         auto  new_diameter = new_spacing - gap;
         out.m_width        = out.m_height = new_diameter;
     } else {
-        assert(m_width >= m_height);
+        // 3DKG: a line may be narrower than the layer is tall; the rounded rectangle holds while its spacing is above 0.
         out.m_width += new_spacing - m_spacing;
-        if (out.m_width < out.m_height)
+        if (new_spacing <= 0.f)
             throw Slic3r::InvalidArgument(L("Invalid spacing supplied to Flow::with_spacing(), check your layer height and extrusion width."));
     }
     out.m_spacing = new_spacing;
@@ -175,7 +175,7 @@ Flow Flow::with_spacing(float new_spacing) const
 Flow Flow::with_cross_section(float area_new) const
 {
     assert(! m_bridge);
-    assert(m_width >= m_height);
+    assert(m_spacing > 0.f);
 
     // Adjust for bridge_flow, maintain the extrusion spacing.
     float area = this->mm3_per_mm();

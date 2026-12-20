@@ -168,16 +168,20 @@ SCENARIO("Object layer heights", "[PrintObject]") {
                 REQUIRE_THAT(layers[1]->print_z, Catch::Matchers::WithinAbs(17.0, 1e-4));
             }
         }
-        WHEN("layer height exceeds the nozzle diameter") {
-            // Orca does not clamp an over-large layer height to the nozzle; it
-            // rejects the slice during flow computation. Pin that behavior.
-            THEN("Slicing is rejected") {
+        WHEN("layer height exceeds the nozzle diameter and the line width") {
+            // 3DKG: a layer may be higher than the nozzle diameter and than a line is wide; the cube is sliced
+            // as it is: a 0.3 mm first layer and 0.5 mm layers to its top at 20 mm.
+            THEN("Slicing goes through to the top") {
                 Slic3r::Print print;
-                REQUIRE_THROWS(Slic3r::Test::init_and_process_print({cube(20)}, print, {
+                REQUIRE_NOTHROW(Slic3r::Test::init_and_process_print({cube(20)}, print, {
                     { "initial_layer_print_height", 0.3 },
                     { "layer_height",               0.5 },
                     { "nozzle_diameter",            0.4 }
                 }));
+                ConstLayerPtrsAdaptor layers = print.objects().front()->layers();
+                REQUIRE(layers.size() > 1);
+                CHECK_THAT(layers.front()->print_z, Catch::Matchers::WithinAbs(0.3, 1e-4));
+                CHECK_THAT(layers.back()->print_z, Catch::Matchers::WithinAbs(20., 0.5));
             }
         }
     }

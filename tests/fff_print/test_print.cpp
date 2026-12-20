@@ -924,16 +924,14 @@ TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked 
 {
     const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
 
-    // 100% of a 0.2 mm nozzle is no wider than a 0.2 mm layer. Thick bridges keep the bridge check out of it.
+    // 600% of a 0.2 mm nozzle, 1.2 mm, is wider than the five nozzle diameters a line may be.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "nozzle_diameter",            "0.2" },
         { "layer_height",               "0.2" },
         { "initial_layer_print_height", "0.2" },
-        { "skin_infill_line_width",     "100%" },
-        { "skeleton_infill_line_width", "100%" },
-        { "thick_bridges",              "1" },
-        { "thick_internal_bridges",     "1" },
+        { "skin_infill_line_width",     "600%" },
+        { "skeleton_infill_line_width", "600%" },
         { "sparse_infill_pattern",      pattern },
     });
 
@@ -946,11 +944,12 @@ TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked 
         CHECK(err.string.empty());
 }
 
-TEST_CASE("Print::validate accepts a thin bridge as wide as the layer is tall", "[Print][validate][Regression]")
+TEST_CASE("Print::validate accepts a thin bridge narrower than the layer is tall, but not wider than the nozzle", "[Print][validate][Regression]")
 {
-    const auto [bridge_line_width, rejected] = GENERATE(table<std::string, bool>({ { "100%", false }, { "0.15", true } }));
+    const auto [bridge_line_width, rejected] =
+        GENERATE(table<std::string, bool>({ { "100%", false }, { "0.15", false }, { "0.3", true } }));
 
-    // 0.2 mm layers on a 0.2 mm nozzle, without thick bridges.
+    // 0.2 mm layers on a 0.2 mm nozzle, without thick bridges. A bridge may be narrower than a layer is tall.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "nozzle_diameter",            "0.2" },
@@ -4081,12 +4080,12 @@ TEST_CASE("The process shrinkage compensation applies whatever the filaments hol
     CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(20. * 100. / 95., 0.01));
 }
 
-TEST_CASE("A layer height is free of the printer's layer height limits and of the nozzle diameter", "[Print]")
+TEST_CASE("A layer height is free of the printer's layer height limits, the nozzle diameter and the line width", "[Print]")
 {
-    // A 0.4 mm nozzle whose printer still holds limits of 0.08 to 0.28 mm, with 1.2 mm lines so that no line is
-    // narrower than a layer, and thick bridges, which need not be as wide as a layer is tall. Those limits are read
-    // nowhere: a variable layer height runs from 0.07 mm to 3/4 of the nozzle diameter, 0.3 mm, or up to the layer
-    // height set, which may be more than the nozzle diameter.
+    // A 0.4 mm nozzle whose printer still holds limits of 0.08 to 0.28 mm, with 0.42 mm lines and thin bridges, which
+    // are narrower than a 1 mm layer is tall. Those limits are read nowhere: a variable layer height runs from
+    // 0.07 mm to 3/4 of the nozzle diameter, 0.3 mm, or up to the layer height set, which may be more than the
+    // nozzle diameter and than a line is wide.
     const auto [layer_height, max_layer_height] = GENERATE(table<double, double>({ { 0.2, 0.3 }, { 1.0, 1.0 } }));
     CAPTURE(layer_height);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -4096,16 +4095,16 @@ TEST_CASE("A layer height is free of the printer's layer height limits and of th
         { "max_layer_height", "0.28" },
         { "layer_height", layer_height },
         { "initial_layer_print_height", layer_height },
-        { "line_width", "1.2" },
-        { "initial_layer_line_width", "1.2" },
-        { "outer_wall_line_width", "1.2" },
-        { "inner_wall_line_width", "1.2" },
-        { "sparse_infill_line_width", "1.2" },
-        { "internal_solid_infill_line_width", "1.2" },
-        { "top_surface_line_width", "1.2" },
-        { "support_line_width", "1.2" },
-        { "thick_bridges", "1" },
-        { "thick_internal_bridges", "1" },
+        { "line_width", "0.42" },
+        { "initial_layer_line_width", "0.42" },
+        { "outer_wall_line_width", "0.42" },
+        { "inner_wall_line_width", "0.42" },
+        { "sparse_infill_line_width", "0.42" },
+        { "internal_solid_infill_line_width", "0.42" },
+        { "top_surface_line_width", "0.42" },
+        { "bridge_line_width", "100%" },
+        { "thick_bridges", "0" },
+        { "thick_internal_bridges", "0" },
     });
     Print print;
     Model model;

@@ -49,3 +49,7 @@ height, support layers and the prime tower, it takes the defaults the options ha
 quarters of the nozzle diameter (`Slicing.cpp`), and `SlicingParameters::create_from_config()` widens both to the
 layer height set. A height range takes any layer height from 0.01 mm, the smallest the slicer takes; a layer height
 of 0 is set to it.
+A line may also be narrower than a layer is tall, a bridge as well: `Print::validate()` refuses only a line wider
+than five nozzle diameters, or a bridge wider than the nozzle. The flow model works down to a line of about 0.21
+times the layer height, where its spacing reaches 0 (`Flow::rounded_rectangle_extrusion_spacing()`); a narrower
+one stops the slice with the flow error.

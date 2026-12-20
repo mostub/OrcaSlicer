@@ -2861,20 +2861,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("One or more object were assigned an extruder that the printer does not have.")};
 #endif
 
-        auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
+        auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, std::string &err_msg) -> bool {
             double extrusion_width_min = config.get_abs_value(opt_key, min_nozzle_diameter);
             double extrusion_width_max = config.get_abs_value(opt_key, max_nozzle_diameter);
-            if (extrusion_width_min == 0) {
-                // Default "auto-generated" extrusion width is always valid.
-            } else if (extrusion_width_min <= layer_height) {
-                    err_msg = L("Line width too small");
-                    return false;
-                } else if (extrusion_width_max > max_nozzle_diameter * MAX_LINE_WIDTH_MULTIPLIER) {
+            // 3DKG: a line may be narrower than a layer is tall; only a line too wide for the nozzle is refused.
+            if (extrusion_width_min != 0 && extrusion_width_max > max_nozzle_diameter * MAX_LINE_WIDTH_MULTIPLIER) {
                 err_msg = L("Line width too large");
-				return false;
-			}
-			return true;
-		};
+                return false;
+            }
+            return true;
+        };
         for (PrintObject *object : m_objects) {
             if (object->has_support_material()) {
                 // BBS: remove useless logics and L()
@@ -2945,29 +2941,26 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 }
             }
 
-            // 3DKG: a layer may be higher than the nozzle diameter.
-            double layer_height = object->config().layer_height.value;
+            // Validate extrusion widths. 3DKG: a layer may be higher than the nozzle diameter and than a line is wide.
 
-            // Validate extrusion widths.
             std::string err_msg;
-            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))
+            if (!validate_extrusion_width(object->config(), "line_width", err_msg))
             	return {err_msg, object, "line_width"};
             if (object->has_support() || object->has_raft()) {
-                if (!validate_extrusion_width(object->config(), "support_line_width", layer_height, err_msg))
+                if (!validate_extrusion_width(object->config(), "support_line_width", err_msg))
                     return {err_msg, object, "support_line_width"};
             }
             for (const char *opt_key : { "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width", "top_surface_line_width"})
 				for (const PrintRegion &region : object->all_regions())
-                    if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
+                    if (!validate_extrusion_width(region.config(), opt_key, err_msg))
 		            	return  {err_msg, object, opt_key};
             // Only the Locked Zag sparse infill prints skin and skeleton lines.
             for (const PrintRegion &region : object->all_regions())
                 if (region.config().sparse_infill_pattern == ipLockedZag)
                     for (const char *opt_key : { "skin_infill_line_width", "skeleton_infill_line_width" })
-                        if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
+                        if (!validate_extrusion_width(region.config(), opt_key, err_msg))
                             return {err_msg, object, opt_key};
 
-            const bool allow_thin_bridge_width = object->config().thick_bridges && object->config().thick_internal_bridges;
             for (const PrintRegion &region : object->all_regions()) {
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
@@ -2979,11 +2972,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                         err_msg = L("Bridge line width must not exceed nozzle diameter");
                         return { err_msg, object, "bridge_line_width" };
                     }
-                    // A bridge as wide as the layer is tall is a round strand, the same as a thick bridge.
-                    if (!allow_thin_bridge_width && bridge_width < layer_height) {
-                        err_msg = L("Line width too small");
-                        return { err_msg, object, "bridge_line_width" };
-                    }
+                    // 3DKG: a bridge may be narrower than a layer is tall.
                 }
             }
         }
