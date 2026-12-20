@@ -874,7 +874,7 @@ class SlicePreviewTest:
         refusals = [
             (9, lambda: self.c.call("object_set_height_ranges", object=0,
                                     ranges=[{"min_z": 0, "max_z": 15}, {"min_z": 12, "max_z": 20}]), "overlap"),
-            (10, lambda: on_range(0, 10, {"layer_height": 0.5}), "layer_height 0.5 is outside this printer's 0.08-0.32"),
+            (10, lambda: on_range(0, 10, {"layer_height": 0.005}), "layer_height 0.005 is below the smallest layer height, 0.01"),
             (11, lambda: on_range(0, 10, {"extruder": 9}), "Filament 9 does not exist"),
             (12, lambda: on_range(0, 10, {"enable_support": True}), "not on a height range"),
             (13, lambda: self.c.call("object_set_height_ranges", object=0, ranges=[{"min_z": 5, "max_z": 5}]),

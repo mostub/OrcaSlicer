@@ -2875,7 +2875,9 @@ void check_height_range_layer_height(const DynamicPrintConfig& values, const Dyn
     const double                    height   = values.opt_float("layer_height");
     const std::pair<double, double> bounds   = layer_height_bounds(extruder);
     if (!(height >= bounds.first && height <= bounds.second))
-        throw ToolFailure("layer_height " + mm(height) + " is outside this printer's " + mm(bounds.first) + "-" + mm(bounds.second));
+        throw ToolFailure("layer_height " + mm(height) +
+                          (std::isinf(bounds.second) ? " is below the smallest layer height, " + mm(bounds.first) :
+                                                       " is outside this printer's " + mm(bounds.first) + "-" + mm(bounds.second)));
 }
 
 json layer_height_profile_json(const std::vector<double>& profile)

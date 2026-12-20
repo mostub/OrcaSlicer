@@ -78,10 +78,9 @@ struct SupportParameters {
         this->ironing_spacing = std::max(IRONING_SPACING_MIN, object_config.support_ironing_spacing.value);
         this->ironing_pattern = object_config.support_ironing_pattern;
 
-        // Calculate a minimum support layer height as a minimum over all extruders, but not smaller than 10um.
+        // A minimum support layer height as a minimum over the object layers, but not smaller than 10um. 3DKG: the
+        // printer has no layer height limits.
         this->support_layer_height_min = scaled<coord_t>(0.01);
-        for (auto lh : print_config.min_layer_height.values)
-            this->support_layer_height_min = std::min(this->support_layer_height_min, std::max(0.01, lh));
         for (auto layer : object.layers())
             this->support_layer_height_min = std::min(this->support_layer_height_min, std::max(0.01, layer->height));
         

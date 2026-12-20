@@ -947,12 +947,11 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
     const double rod_height = print.config().extruder_clearance_height_to_rod.value;
     // A skirt is a wall around the whole footprint: a draft shield as tall as the object, otherwise
     // skirt_height layers tall. Once it can reach the rod, the rod can hit the whole footprint, not just
-    // the geometry above the rod. A max_layer_height of 0 means 0.75 x nozzle diameter, as in Slicing.cpp.
+    // the geometry above the rod. 3DKG: the printer has no layer height limits; 0.75 x nozzle diameter, as in
+    // Slicing.cpp.
     double max_layer_height = 0.;
-    for (size_t i = 0; i < print.config().nozzle_diameter.size(); ++i) {
-        const double h = print.config().max_layer_height.get_at(i);
-        max_layer_height = std::max(max_layer_height, h > 0. ? h : 0.75 * print.config().nozzle_diameter.get_at(i));
-    }
+    for (size_t i = 0; i < print.config().nozzle_diameter.size(); ++i)
+        max_layer_height = std::max(max_layer_height, 0.75 * print.config().nozzle_diameter.get_at(i));
     const bool skirt_reaches_rod = print.has_infinite_skirt() ||
         (print.config().skirt_loops > 0 && print.config().skirt_height * max_layer_height > rod_height);
     auto above_rod_y_range = [rod_height](const PrintInstance &instance, coord_t &min_y, coord_t &max_y) -> bool {
@@ -2946,27 +2945,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 }
             }
 
-            double initial_layer_print_height = m_config.initial_layer_print_height.value;
-            double first_layer_min_nozzle_diameter;
-            if (object->has_raft()) {
-                // if we have raft layers, only support material extruder is used on first layer
-                size_t first_layer_extruder = object->config().raft_layers == 1
-                    ? object->config().support_interface_filament-1
-                    : object->config().support_filament-1;
-                first_layer_min_nozzle_diameter = (first_layer_extruder == size_t(-1)) ?
-                    min_nozzle_diameter :
-                    m_config.nozzle_diameter.get_at(first_layer_extruder);
-            } else {
-                // if we don't have raft layers, any nozzle diameter is potentially used in first layer
-                first_layer_min_nozzle_diameter = min_nozzle_diameter;
-            }
-            if (initial_layer_print_height > first_layer_min_nozzle_diameter)
-                return {L("Layer height cannot exceed nozzle diameter."), object, "initial_layer_print_height"};
-
-            // validate layer_height
+            // 3DKG: a layer may be higher than the nozzle diameter.
             double layer_height = object->config().layer_height.value;
-            if (layer_height > min_nozzle_diameter)
-                return {L("Layer height cannot exceed nozzle diameter."), object, "layer_height"};
 
             // Validate extrusion widths.
             std::string err_msg;
@@ -6160,7 +6140,8 @@ float Print::object_skirt_offset(const Polygon* hull, const PrintObjectConfig* o
         return 0;
 
     float max_nozzle_diameter = *std::max_element(m_config.nozzle_diameter.values.begin(), m_config.nozzle_diameter.values.end());
-    float max_layer_height    = *std::max_element(config().max_layer_height.values.begin(), config().max_layer_height.values.end());
+    // 3DKG: the printer has no layer height limits; 0.75 x nozzle diameter, as in Slicing.cpp.
+    float max_layer_height    = 0.75f * max_nozzle_diameter;
     float line_width = m_config.initial_layer_line_width.get_abs_value(max_nozzle_diameter);
     float object_skirt_witdh  = skirt_flow().width() + (skirt_loops - 1) * skirt_flow().spacing();
     float skirt_border        = config().skirt_distance + object_skirt_witdh;

@@ -1,6 +1,6 @@
 # Extruder options in the process
 
-In this build the nozzle, layer height limits, extruder offset, retraction and Z-hop options belong to the
+In this build the nozzle, extruder offset, retraction and Z-hop options belong to the
 process preset. The printer has no Extruder page; the process tab has one. The options are those of
 `Preset::process_extruder_options()`, which keeps their old names and holds them for extruder 1. The
 printable area, height and collision volumes of an extruder stay with the printer: they describe the bed of
@@ -39,3 +39,13 @@ preset, came from the printer: every project saved before the process owned thes
 values there. A local process that holds its own values keeps them for such an option, so an old project neither
 overrides a saved process value nor loads the process as modified. A process that follows the printer takes the
 project's value, which is the printer's.
+
+## Layer height limits
+
+The printer has no layer height limits, and a layer may be higher than the nozzle diameter. `min_layer_height` and
+`max_layer_height` stay in `Preset::process_extruder_options()` and in the configuration, so that older projects and
+profiles load, but no field shows them and nothing reads them. Where slicing needs bounds, for a variable layer
+height, support layers and the prime tower, it takes the defaults the options had when left at 0: 0.07 mm and three
+quarters of the nozzle diameter (`Slicing.cpp`), and `SlicingParameters::create_from_config()` widens both to the
+layer height set. A height range takes any layer height from 0.01 mm, the smallest the slicer takes; a layer height
+of 0 is set to it.

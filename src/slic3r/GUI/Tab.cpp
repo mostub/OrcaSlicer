@@ -4119,10 +4119,6 @@ void TabPrint::build()
         optgroup->append_single_option_line("nozzle_type", "printer_basic_information_accessory#nozzle-type", 0);
         optgroup->append_single_option_line("nozzle_volume", "printer_extruder_basic_information#nozzle-volume", 0);
 
-        optgroup = page->new_optgroup(L("Layer height limits"), L"param_layer_height");
-        optgroup->append_single_option_line("min_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", 0);
-        optgroup->append_single_option_line("max_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", 0);
-
         optgroup = page->new_optgroup(L("Position"), L"param_position");
         optgroup->append_single_option_line("extruder_offset", "printer_extruder_basic_information#extruder-offset-position", 0);
 
@@ -7030,10 +7026,6 @@ if (is_marlin_flavor)
                 on_value_change(opt_key, value);
                 update();
             };
-
-            optgroup = page->new_optgroup(L("Layer height limits"), L"param_layer_height");
-            optgroup->append_single_option_line("min_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", extruder_idx);
-            optgroup->append_single_option_line("max_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", extruder_idx);
 
             optgroup = page->new_optgroup(L("Position"), L"param_position");
             optgroup->append_single_option_line("extruder_offset", "printer_extruder_basic_information#extruder-offset-position", extruder_idx);

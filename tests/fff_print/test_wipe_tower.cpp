@@ -843,7 +843,8 @@ TEST_CASE("A single-filament plate reserves a tower only when one is actually pr
 // Filament 2 on the top surface only, so every layer below it is a toolchange-free tower layer: the
 // run "Combine sparse layers" folds. The two heights decide whether anything folds, so they are the
 // caller's business.
-static DynamicPrintConfig sparse_run_config(double layer_height, const char *max_layer_height, bool combine)
+// The nozzle sets the tallest layer the tower may print, 3/4 of its diameter: the printer has no layer height limits.
+static DynamicPrintConfig sparse_run_config(double layer_height, const char *nozzle_diameter, bool combine)
 {
     DynamicPrintConfig config = multifilament_config(2, {
         { "top_surface_filament_id",        2     },
@@ -859,7 +860,7 @@ static DynamicPrintConfig sparse_run_config(double layer_height, const char *max
     // A taller first layer would top the plan and hide what the run does, so slice at one height.
     config.set_deserialize_strict({ { "layer_height",               std::to_string(layer_height) },
                                     { "initial_layer_print_height", std::to_string(layer_height) },
-                                    { "max_layer_height", max_layer_height },
+                                    { "nozzle_diameter", nozzle_diameter },
                                     { "wipe_tower_sparse_layers_combination", combine ? "1" : "0" } });
     return config;
 }
@@ -907,10 +908,10 @@ static size_t count_height_tags(const std::string &gcode, const char *height)
 
 TEST_CASE("Combining sparse layers folds a run into whole layers the nozzle can lay down", "[WipeTower]")
 {
-    // 0.1 mm layers under a 0.32 mm cap: three fit (0.3), a fourth does not, so a run prints once
-    // every three layers at 0.3 mm.
-    const SparseRunResult plain    = slice_sparse_run(sparse_run_config(0.1, "0.32", false));
-    const SparseRunResult combined = slice_sparse_run(sparse_run_config(0.1, "0.32", true));
+    // 0.1 mm layers under the 0.3 mm cap of a 0.4 mm nozzle: three fit (0.3), a fourth does not, so a run prints
+    // once every three layers at 0.3 mm.
+    const SparseRunResult plain    = slice_sparse_run(sparse_run_config(0.1, "0.4", false));
+    const SparseRunResult combined = slice_sparse_run(sparse_run_config(0.1, "0.4", true));
 
     REQUIRE(plain.planned == combined.planned); // the plan still has one layer per object layer
     REQUIRE(plain.sparse > 10);
@@ -928,10 +929,10 @@ TEST_CASE("Combining sparse layers folds a run into whole layers the nozzle can 
 
 TEST_CASE("A run too thin to reach the nozzle's layer height is left alone", "[WipeTower]")
 {
-    // Only whole layers merge, so two 0.2 mm layers (0.4) do not fit a 0.32 mm maximum and the tower
-    // prints as if the option were off. This is the common 0.4 nozzle case; the tooltip says so.
-    const SparseRunResult plain    = slice_sparse_run(sparse_run_config(0.2, "0.32", false));
-    const SparseRunResult combined = slice_sparse_run(sparse_run_config(0.2, "0.32", true));
+    // Only whole layers merge, so two 0.2 mm layers (0.4) do not fit the 0.3 mm maximum of a 0.4 mm nozzle and the
+    // tower prints as if the option were off. This is the common 0.4 nozzle case; the tooltip says so.
+    const SparseRunResult plain    = slice_sparse_run(sparse_run_config(0.2, "0.4", false));
+    const SparseRunResult combined = slice_sparse_run(sparse_run_config(0.2, "0.4", true));
 
     REQUIRE(plain.sparse > 10);
     CHECK(combined.folded == 0);
@@ -942,9 +943,9 @@ TEST_CASE("A run too thin to reach the nozzle's layer height is left alone", "[W
 TEST_CASE("A merged tower layer declares its own height to the G-code processor", "[WipeTower]")
 {
     // The processor must read the merged tower's height rather than the object's layer height.
-    // 0.2 mm layers under a 0.42 mm maximum merge in pairs.
-    const SparseRunResult plain    = slice_sparse_run(sparse_run_config(0.2, "0.42", false));
-    const SparseRunResult combined = slice_sparse_run(sparse_run_config(0.2, "0.42", true));
+    // 0.2 mm layers under the 0.42 mm maximum of a 0.56 mm nozzle merge in pairs.
+    const SparseRunResult plain    = slice_sparse_run(sparse_run_config(0.2, "0.56", false));
+    const SparseRunResult combined = slice_sparse_run(sparse_run_config(0.2, "0.56", true));
 
     REQUIRE(combined.folded > 0);
     CHECK_THAT(combined.tallest_printed, Catch::Matchers::WithinAbs(0.4f, 1e-4f));

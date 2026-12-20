@@ -253,7 +253,7 @@ after every step `object_list`'s `layer_config_ranges` is compared with the row 
 | 7 | `redo`, `plate_slice` | as after 3 | `[0 ok]`, `layers` 150 ± 1 |
 | 8 | `project_export {format: "gcode", path}` | as after 3 | `gcode()`: every layer up to z 10.0 has height 0.2, every layer from z 10.2 has height 0.1 (to 0.001), and as many layers as the slice reported; layer 30 (z 6.0) has at least 1.8 L of `Sparse infill`: 40 % where the object has 15 % |
 | 9 | `object_set_height_ranges {object: 0, ranges: [{min_z: 0, max_z: 15}, {min_z: 12, max_z: 20}]}` | as after 3 | refused, "overlap" |
-| 10 | `settings_set` on `[0, 10]`, `values: {layer_height: 0.5}` | as after 3 | refused, "layer_height 0.5 is outside this printer's 0.08-0.32" |
+| 10 | `settings_set` on `[0, 10]`, `values: {layer_height: 0.005}` | as after 3 | refused, "layer_height 0.005 is below the smallest layer height, 0.01": the printer has no layer height limits, only that floor |
 | 11 | the same, `values: {extruder: 9}` | as after 3 | refused, "Filament 9 does not exist" |
 | 12 | the same, `values: {enable_support: true}` | as after 3 | refused, "not on a height range" |
 | 13 | `object_set_height_ranges {object: 0, ranges: [{min_z: 5, max_z: 5}]}` | as after 3 | refused, "A height range needs 0 <= min_z < max_z" |

@@ -102,8 +102,7 @@ std::vector<const char*> primitive_size_names(const std::string& type_name);
 bool is_primitive_size(const std::string& type_name, const std::vector<double>& size);
 
 // The layer heights the height range editor accepts for a range printed with filament extruder_idx (0 = the
-// object's): the printer's min_layer_height and max_layer_height, the latter 75 % of the nozzle diameter when 0.
-// The printer's per-nozzle values are indexed by filament number, the first serving any filament beyond them.
+// object's). 3DKG: the printer has no layer height limits: any from 0.01 mm up, whatever the filament.
 double get_min_layer_height(int extruder_idx);
 double get_max_layer_height(int extruder_idx);
 

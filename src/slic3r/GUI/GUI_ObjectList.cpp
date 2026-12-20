@@ -63,6 +63,7 @@
 #include "libslic3r/ObjectID.hpp"
 #include "slic3r/GUI/GUI_ObjectSettings.hpp"
 #include <cmath>
+#include <limits>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <vector>
 #include <unordered_map>
@@ -4944,23 +4945,15 @@ void ObjectList::del_layer_range(const t_layer_height_range& range)
     select_item(selectable_item);
 }
 
-double get_min_layer_height(const int extruder_idx)
+// 3DKG: the printer has no layer height limits. A range takes any layer height from the smallest one the slicer takes.
+double get_min_layer_height(const int)
 {
-    const DynamicPrintConfig& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    return config.opt_float("min_layer_height", std::max(0, extruder_idx - 1));
+    return 0.01;
 }
 
-double get_max_layer_height(const int extruder_idx)
+double get_max_layer_height(const int)
 {
-    const DynamicPrintConfig& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    int extruder_idx_zero_based = std::max(0, extruder_idx - 1);
-    double max_layer_height = config.opt_float("max_layer_height", extruder_idx_zero_based);
-
-    // In case max_layer_height is set to zero, it should default to 75 % of nozzle diameter:
-    if (max_layer_height < EPSILON)
-        max_layer_height = 0.75 * config.opt_float("nozzle_diameter", extruder_idx_zero_based);
-
-    return max_layer_height;
+    return std::numeric_limits<double>::infinity();
 }
 
 // When editing this function, please synchronize the conditions with can_add_new_range_after_current().

@@ -34,38 +34,37 @@ static const coordf_t MIN_LAYER_HEIGHT = 0.01;
 static const coordf_t MIN_LAYER_HEIGHT_DEFAULT = 0.07;
 static const double LAYER_HEIGHT_CHANGE_STEP = 0.04;
 
+// 3DKG: the printer has no layer height limits any more; the options min_layer_height and max_layer_height stay in
+// the configuration only so that older files load, and nothing reads them. A variable layer height and the support
+// layers keep the defaults they had when the limits were 0: from MIN_LAYER_HEIGHT_DEFAULT to 3/4 of the nozzle
+// diameter. SlicingParameters::create_from_config() widens both to the layer height set, so that is always free.
+
 // Minimum layer height for the variable layer height algorithm.
-inline coordf_t min_layer_height_from_nozzle(const PrintConfig &print_config, int idx_nozzle)
+inline coordf_t min_layer_height_from_nozzle(const PrintConfig &, int)
 {
-    coordf_t min_layer_height = print_config.min_layer_height.get_at(idx_nozzle - 1);
-    return (min_layer_height == 0.) ? MIN_LAYER_HEIGHT_DEFAULT : std::max(MIN_LAYER_HEIGHT, min_layer_height);
+    return MIN_LAYER_HEIGHT_DEFAULT;
 }
 
 // Maximum layer height for the variable layer height algorithm, 3/4 of a nozzle dimaeter by default,
 // it should not be smaller than the minimum layer height.
 inline coordf_t max_layer_height_from_nozzle(const PrintConfig &print_config, int idx_nozzle)
 {
-    coordf_t min_layer_height = min_layer_height_from_nozzle(print_config, idx_nozzle);
-    coordf_t max_layer_height = print_config.max_layer_height.get_at(idx_nozzle - 1);
-    coordf_t nozzle_dmr       = print_config.nozzle_diameter.get_at(idx_nozzle - 1);
-    return std::max(min_layer_height, (max_layer_height == 0.) ? (0.75 * nozzle_dmr) : max_layer_height);
+    return std::max(min_layer_height_from_nozzle(print_config, idx_nozzle),
+                    0.75 * print_config.nozzle_diameter.get_at(idx_nozzle - 1));
 }
 
 // Minimum layer height for the variable layer height algorithm.
-coordf_t Slicing::min_layer_height_from_nozzle(const DynamicPrintConfig &print_config, int idx_nozzle)
+coordf_t Slicing::min_layer_height_from_nozzle(const DynamicPrintConfig &, int)
 {
-    coordf_t min_layer_height = print_config.opt_float("min_layer_height", idx_nozzle - 1);
-    return (min_layer_height == 0.) ? MIN_LAYER_HEIGHT_DEFAULT : std::max(MIN_LAYER_HEIGHT, min_layer_height);
+    return MIN_LAYER_HEIGHT_DEFAULT;
 }
 
 // Maximum layer height for the variable layer height algorithm, 3/4 of a nozzle dimaeter by default,
 // it should not be smaller than the minimum layer height.
 coordf_t Slicing::max_layer_height_from_nozzle(const DynamicPrintConfig &print_config, int idx_nozzle)
 {
-    coordf_t min_layer_height = min_layer_height_from_nozzle(print_config, idx_nozzle);
-    coordf_t max_layer_height = print_config.opt_float("max_layer_height", idx_nozzle - 1);
-    coordf_t nozzle_dmr       = print_config.opt_float("nozzle_diameter", idx_nozzle - 1);
-    return std::max(min_layer_height, (max_layer_height == 0.) ? (0.75 * nozzle_dmr) : max_layer_height);
+    return std::max(min_layer_height_from_nozzle(print_config, idx_nozzle),
+                    0.75 * print_config.opt_float("nozzle_diameter", idx_nozzle - 1));
 }
 
 SlicingParameters SlicingParameters::create_from_config(

@@ -1186,14 +1186,12 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     float nozzle_diameter = float(config.nozzle_diameter.get_at(idx));
     m_filpar[idx].nozzle_diameter = nozzle_diameter; // to be used in future with (non-single) multiextruder MM
 
-    // Orca: max_layer_height is per nozzle, so read it through the filament->nozzle map rather than
-    // by filament id. Zero means three quarters of the nozzle diameter, as in Slicing.cpp.
+    // Orca: the nozzle is found through the filament->nozzle map rather than by filament id. 3DKG: the printer has
+    // no layer height limits; three quarters of the nozzle diameter, as in Slicing.cpp.
     {
         const std::vector<int> &filament_map = config.filament_map.values; // 1 based nozzle indices
         const size_t nozzle_idx = idx < filament_map.size() && filament_map[idx] > 0 ? size_t(filament_map[idx] - 1) : 0;
-        const float  max_layer_height = float(config.max_layer_height.get_at(nozzle_idx));
-        m_filpar[idx].max_layer_height = max_layer_height > 0.f ? max_layer_height
-                                                                : 0.75f * float(config.nozzle_diameter.get_at(nozzle_idx));
+        m_filpar[idx].max_layer_height = 0.75f * float(config.nozzle_diameter.get_at(nozzle_idx));
     }
 
     // ORCA: the filament's max volumetric speed sets no limit (unlimited), so max_e_speed keeps its default.

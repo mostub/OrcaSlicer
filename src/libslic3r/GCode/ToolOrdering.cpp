@@ -183,23 +183,18 @@ static double calc_max_layer_height(const PrintConfig &config, double max_object
 {
     double max_layer_height = std::numeric_limits<double>::max();
     for (size_t i = 0; i < config.nozzle_diameter.values.size(); ++ i) {
-        // max_layer_height may be shorter than the extruder count; get_at() clamps.
-        double mlh = config.max_layer_height.get_at(i);
-        if (mlh == 0.)
-            mlh = 0.75 * config.nozzle_diameter.values[i];
-        max_layer_height = std::min(max_layer_height, mlh);
+        // 3DKG: the printer has no layer height limits; 3/4 of the nozzle diameter, as in Slicing.cpp.
+        max_layer_height = std::min(max_layer_height, 0.75 * config.nozzle_diameter.values[i]);
     }
     // The Prusa3D Fast (0.35mm layer height) print profile sets a higher layer height than what is normally allowed
     // by the nozzle. This is a hack and it works by increasing extrusion width. See GH #3919.
     return std::max(max_layer_height, max_object_layer_height);
 }
 
-static double calc_min_layer_height(const PrintConfig &config)
+// 3DKG: the printer has no layer height limits; the tower takes the default minimum, as in Slicing.cpp.
+static double calc_min_layer_height(const PrintConfig &)
 {
-    double min_layer_height = std::numeric_limits<double>::max();
-    for (size_t i = 0; i < config.nozzle_diameter.values.size(); ++ i)
-        min_layer_height = std::min(min_layer_height, config.min_layer_height.get_at(i));
-    return config.nozzle_diameter.values.empty() ? 0. : min_layer_height;
+    return 0.07;
 }
 
 //calculate the flush weight (first value) and filament change count(second value)

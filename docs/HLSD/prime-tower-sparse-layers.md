@@ -146,13 +146,14 @@ Four constraints shape the rule:
   layer has to end on an object layer boundary. The merged height is therefore a
   sum of whole layer heights, never a clamped value.
 - **The nozzle's maximum layer height.** A run stops growing as soon as one more
-  layer would pass `max_layer_height` for the nozzle printing it — three quarters
-  of the nozzle diameter when that is left at 0, as elsewhere in slicing. The cap
-  is read through the filament-to-nozzle map, since `max_layer_height` is per
-  nozzle while the tower indexes filaments. This is what makes the setting inert
+  layer would pass the maximum layer height of the nozzle printing it: three
+  quarters of its diameter, as elsewhere in slicing. The printer has no layer
+  height limits; `max_layer_height` stays in the configuration and is not read.
+  The nozzle is found through the filament-to-nozzle map, since the tower indexes
+  filaments. This is what makes the setting inert
   at common layer heights: two 0.2 mm layers are 0.4 mm and do not fit under a
   0.3 mm maximum, so nothing merges until the layer height is 0.15 mm or below,
-  or the maximum is raised.
+  or the nozzle is larger.
 - **A filament change purges at its own z.** A layer with a real change can
   neither be merged away nor absorb the run below it, so a run always ends on its
   own last sparse layer and the change above it is untouched.

@@ -3245,7 +3245,7 @@ SlicingParameters slicing_parameters_on_filament(unsigned int filament)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
-        { "nozzle_diameter",  "0.4,0.4" },
+        { "nozzle_diameter",  "0.4,0.6" },
         { "min_layer_height", "0.08,0.08" },
         { "max_layer_height", "0.32,0.28" },
         { "layer_height",     0.2 },
@@ -3412,10 +3412,13 @@ TEST_CASE("No sparse layers counts a raft toward whether an object near the towe
         CHECK(error.empty());
 }
 
-TEST_CASE("An object takes the layer height limits of the extruder of its own filament", "[Print]")
+TEST_CASE("An object takes the layer height limits of the nozzle of its own filament, not the printer's", "[Print]")
 {
-    CHECK_THAT(slicing_parameters_on_filament(1).max_layer_height, Catch::Matchers::WithinAbs(0.32, EPSILON));
-    CHECK_THAT(slicing_parameters_on_filament(2).max_layer_height, Catch::Matchers::WithinAbs(0.28, EPSILON));
+    // The printer holds limits of 0.08 to 0.32 and 0.28 mm, which nothing reads: the limits are 0.07 mm and 3/4 of
+    // the nozzle diameter, 0.3 mm for the 0.4 mm nozzle and 0.45 mm for the 0.6 mm one.
+    CHECK_THAT(slicing_parameters_on_filament(1).max_layer_height, Catch::Matchers::WithinAbs(0.3, EPSILON));
+    CHECK_THAT(slicing_parameters_on_filament(2).max_layer_height, Catch::Matchers::WithinAbs(0.45, EPSILON));
+    CHECK_THAT(slicing_parameters_on_filament(2).min_layer_height, Catch::Matchers::WithinAbs(0.07, EPSILON));
 }
 
 // Supports printed with the object's filament list it twice before the filaments are deduplicated.
@@ -4076,4 +4079,44 @@ TEST_CASE("The process shrinkage compensation applies whatever the filaments hol
     const PrintObject &object = *print.objects().front();
     const BoundingBox extents = get_extents(object.get_layer(int(object.layer_count() / 2))->lslices);
     CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(20. * 100. / 95., 0.01));
+}
+
+TEST_CASE("A layer height is free of the printer's layer height limits and of the nozzle diameter", "[Print]")
+{
+    // A 0.4 mm nozzle whose printer still holds limits of 0.08 to 0.28 mm, with 1.2 mm lines so that no line is
+    // narrower than a layer, and thick bridges, which need not be as wide as a layer is tall. Those limits are read
+    // nowhere: a variable layer height runs from 0.07 mm to 3/4 of the nozzle diameter, 0.3 mm, or up to the layer
+    // height set, which may be more than the nozzle diameter.
+    const auto [layer_height, max_layer_height] = GENERATE(table<double, double>({ { 0.2, 0.3 }, { 1.0, 1.0 } }));
+    CAPTURE(layer_height);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "nozzle_diameter", "0.4" },
+        { "min_layer_height", "0.08" },
+        { "max_layer_height", "0.28" },
+        { "layer_height", layer_height },
+        { "initial_layer_print_height", layer_height },
+        { "line_width", "1.2" },
+        { "initial_layer_line_width", "1.2" },
+        { "outer_wall_line_width", "1.2" },
+        { "inner_wall_line_width", "1.2" },
+        { "sparse_infill_line_width", "1.2" },
+        { "internal_solid_infill_line_width", "1.2" },
+        { "top_surface_line_width", "1.2" },
+        { "support_line_width", "1.2" },
+        { "thick_bridges", "1" },
+        { "thick_internal_bridges", "1" },
+    });
+    Print print;
+    Model model;
+    init_print({ Test::cube(20.) }, print, model, config);
+    const StringObjectException error = print.validate();
+    INFO(error.string + " " + error.opt_key);
+    CHECK(error.string.empty());
+    const SlicingParameters &params = print.objects().front()->slicing_parameters();
+    CHECK_THAT(params.min_layer_height, Catch::Matchers::WithinAbs(0.07, 1e-9));
+    CHECK_THAT(params.max_layer_height, Catch::Matchers::WithinAbs(max_layer_height, 1e-9));
+    print.process();
+    // A 20 mm cube has 20 / layer_height layers.
+    CHECK(print.objects().front()->layer_count() == size_t(std::lround(20. / layer_height)));
 }

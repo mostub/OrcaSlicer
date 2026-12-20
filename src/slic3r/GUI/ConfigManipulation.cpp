@@ -284,22 +284,14 @@ void ConfigManipulation::check_chamber_minimal_temperature(DynamicPrintConfig* c
     }
 }
 
-void ConfigManipulation::layer_height_limits(double& min_layer_height, double& max_layer_height) const
-{
-    const DynamicPrintConfig& printer_config = GUI::wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    const std::vector<double>& min_limits = printer_config.option<ConfigOptionFloats>("min_layer_height")->values;
-    const std::vector<double>& max_limits = printer_config.option<ConfigOptionFloats>("max_layer_height")->values;
-    min_layer_height = *std::min_element(min_limits.begin(), min_limits.end());
-    max_layer_height = *std::max_element(max_limits.begin(), max_limits.end());
-}
-
+// 3DKG: the printer has no layer height limits, so any layer height is kept; only none at all is set to the smallest
+// one the slicer takes.
 bool ConfigManipulation::check_layer_height(DynamicPrintConfig* config)
 {
-    double min_layer_height = 0., max_layer_height = 0.;
-    layer_height_limits(min_layer_height, max_layer_height);
-    const double layer_height = config->opt_float("layer_height");
+    const double min_layer_height = 0.01;
+    const double layer_height     = config->opt_float("layer_height");
 
-    if (min_layer_height > EPSILON && layer_height < EPSILON) {
+    if (layer_height < EPSILON) {
         const wxString msg_text = wxString::Format(_L("Layer height is too small. It will be set to the minimum (%g mm)."), min_layer_height);
         MessageDialog dialog(wxGetApp().plater(), msg_text, "", wxICON_WARNING | wxOK);
         dialog.SetButtonLabel(wxID_OK, _L("OK"));
@@ -311,30 +303,7 @@ bool ConfigManipulation::check_layer_height(DynamicPrintConfig* config)
         apply(config, &new_conf);
         return true;
     }
-    if (max_layer_height > EPSILON && layer_height > max_layer_height + EPSILON)
-        return layer_height_out_of_range_dialog(config, max_layer_height);
-    if (min_layer_height > EPSILON && layer_height < min_layer_height - EPSILON)
-        return layer_height_out_of_range_dialog(config, min_layer_height);
     return false;
-}
-
-bool ConfigManipulation::layer_height_out_of_range_dialog(DynamicPrintConfig* config, double clamp_to)
-{
-    wxString msg_text = _(L("Layer height is outside the limits set in Printer Settings -> Extruder -> Layer height limits, "
-                            "this may cause printing quality issues."));
-    msg_text += "\n\n" + wxString::Format(_L("Adjust it to the limit (%g mm) automatically?"), clamp_to);
-    MessageDialog dialog(wxGetApp().plater(), msg_text, "", wxICON_WARNING | wxYES | wxNO);
-    dialog.SetButtonLabel(wxID_YES, _L("Adjust"));
-    dialog.SetButtonLabel(wxID_NO, _L("Ignore"));
-    is_msg_dlg_already_exist = true;
-    const bool adjust = dialog.ShowModal() == wxID_YES;
-    if (adjust) {
-        DynamicPrintConfig new_conf = *config;
-        new_conf.set_key_value("layer_height", new ConfigOptionFloat(clamp_to));
-        apply(config, &new_conf);
-    }
-    is_msg_dlg_already_exist = false;
-    return adjust;
 }
 
 void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, const bool is_global_config, const bool is_plate_config)
