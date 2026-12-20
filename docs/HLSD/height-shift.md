@@ -1,0 +1,41 @@
+# Height shift of the line groups
+
+Two process options print the lines of a layer at different heights: `height_shift_overlap` (A) and
+`height_shift_walls` (B), both a share of the layer height. From the second layer on:
+
+- the infill, top and bottom surfaces and everything else that is not a wall stay at the layer height;
+- the sections of a wall that run over a wall printed before them lie A below it (the overlap level);
+- the rest of the walls lie A + B below it (the wall level).
+
+A + B is held to 90 % of the layer height, both shrinking alike, so a wall stays above the layer below. Both 0
+switch the shift off and leave the G-code as it was; that is their default, so projects and profiles without
+the options print unchanged. The first layer, a spiral vase and a belt printer are never shifted.
+
+## Order
+
+While a layer is shifted all its walls are printed before its infill, whatever `is_infill_first` says and
+including the walls `print_after_infill` holds back: a wall after the infill would have the nozzle come down
+through it. `GCode::extrude_perimeters()` decides this per region and sets the shift of the walls it prints.
+
+## Levels and ramps
+
+`GCode::_extrude_piece()` lowers a wall path by the wall level. A wall that has raised sections instead carries
+its own Z per point, relative to the layer height, as a `z_contoured` path; its extrusion is not scaled by the Z
+change, unlike Z anti-aliasing. `GCode/HeightShift.cpp` finds the sections and builds the ramps:
+
+- A section is raised where the wall's centre line lies within half its width of a wall the pass printed before
+  it, or of an earlier part of the wall itself (more than a width behind it along the wall). The pass keeps the
+  centre lines of the walls it has printed; a gap fill neither rises nor counts.
+- A raised section is on the overlap level all along. The ramp up ends where it starts and the ramp down starts
+  where it ends, so a ramp always runs over the wall level beside the overlap and never into it. A ramp is
+  B high and 20 times as long, always in full.
+- Sections closer than two ramps merge. A wall shorter than two ramps stays on the wall level. An open wall
+  without room for a ramp before its first or after its last section starts or ends raised; a loop raised all
+  round is raised everywhere.
+- A ramp is written as up to five straight pieces of at least 0.1 mm. Walls with raised sections are never
+  arc-fitted, so the G-code has no arc with a Z change.
+
+A loop with a sloped seam sets its own Z and is not raised; it still counts as a wall under the walls after it.
+
+The layer change marker is written once per layer as before, so the preview, the layer count and the time
+estimate see one layer; the Z moves inside it are ordinary moves.

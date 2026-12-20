@@ -14,6 +14,7 @@
 #include "PrintConfig.hpp"
 #include "GCode/AvoidCrossingPerimeters.hpp"
 #include "GCode/CoolingBuffer.hpp"
+#include "GCode/HeightShift.hpp"
 #include "GCode/ExclusionVolumeTravelAvoidance.hpp"
 #include "GCode/FanMover.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
@@ -673,8 +674,11 @@ protected:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
-    // 3DKG: how far the walls of the current layer lie below its height, by the current region's height shift.
-    double          wall_z_shift() const;
+    // 3DKG: the height shift of the current layer's walls, by the current region's options.
+    HeightShift     height_shift() const;
+    // 3DKG: in the wall pass of a shifted layer, raises the overlapping sections of a wall unless it may not, and keeps
+    // its lines for the walls after it. Returns whether it raised any.
+    bool            shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_raise = true);
     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
 
@@ -862,8 +866,11 @@ protected:
     // Current layer processed. In sequential printing mode, only a single copy will be printed.
     // In non-sequential mode, all its copies will be printed.
     const Layer*                        m_layer;
-    // 3DKG: how far the walls being extruded lie below the layer height (height_shift_overlap + height_shift_walls).
-    double                              m_wall_z_shift { 0. };
+    // 3DKG: the height shift of the walls being extruded, the lines of the walls the pass has printed, and whether the
+    // wall being extruded carries its own Z (raised sections and ramps), so it is not lowered as a whole.
+    HeightShift                         m_height_shift;
+    Lines                               m_height_shift_printed;
+    bool                                m_height_shift_ramped { false };
     // m_layer is an object layer and it is being printed over raft surface.
     bool                                m_object_layer_over_raft;
     //double                              m_volumetric_speed;
