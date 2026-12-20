@@ -14,6 +14,9 @@ struct HeightShift
 {
     double walls   = 0.; // mm below the layer height
     double overlap = 0.; // mm below the layer height, at most `walls`
+    // How much a wall has to overlap a wall before it to rise, as a share of its width: 100% less the distance of
+    // their centre lines over its width (height_shift_overlap_threshold). 0.5 has its centre line within half its width.
+    double threshold = 0.5;
 
     static constexpr double ramp_ratio = 20.;
 
@@ -21,9 +24,9 @@ struct HeightShift
     double ramp_length() const { return ramp_ratio * this->ramp_height(); }
 };
 
-// Raises the sections of a wall, given as its paths in print order (`closed` for a loop), whose centre line lies on a
-// line in `printed` or on an earlier part of the wall itself, that is within half its width of it. A raised section is
-// on the overlap level all along; its ramps lie outside it, the one up ending where it starts, the one down starting
+// Raises the sections of a wall, given as its paths in print order (`closed` for a loop), that overlap a line in
+// `printed` or an earlier part of the wall itself by at least `threshold` of their width. A raised section is on the
+// overlap level all along; its ramps lie outside it, the one up ending where it starts, the one down starting
 // where it ends. Sections closer than two ramps merge. A wall shorter than two ramps stays on the wall level, an open
 // wall without the room for a ramp before its first or after its last section starts or ends on the overlap level,
 // and a loop raised all round is on it everywhere. Each point gets its Z relative to the layer height and the paths

@@ -390,6 +390,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "is_infill_first",
         "height_shift_overlap",
         "height_shift_walls",
+        "height_shift_overlap_threshold",
         // Orca
         "chamber_temperature",
         "chamber_minimal_temperature",

@@ -41,17 +41,17 @@ bool raise_overlapping_sections(ExtrusionPaths &paths, bool closed, const Height
             return false;
     const double ramp = scale_(shift.ramp_length());
 
-    // The wall as one line, in scaled coordinates: its vertices, the arc length to each, and the half width of the
-    // segment that ends at each.
+    // The wall as one line, in scaled coordinates: its vertices, the arc length to each, and the width of the segment
+    // that ends at each.
     std::vector<Vec2d>  vertices;
     std::vector<double> arc;
-    std::vector<double> half_width;
+    std::vector<double> width;
     for (const ExtrusionPath &path : paths)
         for (const Point3 &p : path.polyline.points) {
             const Vec2d v(double(p.x()), double(p.y()));
             arc.push_back(vertices.empty() ? 0. : arc.back() + (v - vertices.back()).norm());
             vertices.push_back(v);
-            half_width.push_back(0.5 * scale_(path.width));
+            width.push_back(scale_(path.width));
         }
     const double length = arc.back();
     // A wall shorter than two ramps stays on the wall level.
@@ -65,15 +65,16 @@ bool raise_overlapping_sections(ExtrusionPaths &paths, bool closed, const Height
     const AABBTreeLines::LinesDistancer<Line> earlier_walls(printed);
     const AABBTreeLines::LinesDistancer<Line> itself(own);
 
-    // Whether the centre line at arc length s lies within r of a wall printed before it.
-    auto overlaps = [&](const Vec2d &p, double s, double r) {
+    // Whether the centre line at arc length s lies within r of a wall printed before it, or of its own line at least
+    // `away` back along it.
+    auto overlaps = [&](const Vec2d &p, double s, double r, double away) {
         const Point point = p.cast<coord_t>();
         if (!printed.empty() && !earlier_walls.all_lines_in_radius(point, r).empty())
             return true;
         for (size_t i : itself.all_lines_in_radius(point, r)) {
             const double behind = s - (arc[i] + along(vertices[i], vertices[i + 1], p));
-            // Its own line counts a width behind it; on a loop not where the end comes back to the start.
-            if (behind > 2. * r && (!closed || length - behind > 2. * r))
+            // On a loop not where the end comes back to the start.
+            if (behind > away && (!closed || length - behind > away))
                 return true;
         }
         return false;
@@ -83,15 +84,19 @@ bool raise_overlapping_sections(ExtrusionPaths &paths, bool closed, const Height
     std::vector<Section> sections;
     bool                 last_overlaps = false;
     for (size_t i = 0; i + 1 < vertices.size(); ++i) {
-        const double r = half_width[i + 1];
-        if (r <= 0.)
+        const double w = width[i + 1];
+        if (w <= 0.)
             continue;
+        // Two lines a width w apart overlap by `threshold` where their centre lines are (1 - threshold) w apart. Its own
+        // line counts from twice that far behind it on, at least a width, which keeps a corner from meeting itself.
+        const double r       = std::max((1. - shift.threshold) * w, double(SCALED_EPSILON));
+        const double away    = std::max(w, 2. * r);
         const double segment = arc[i + 1] - arc[i];
-        const size_t steps   = std::max<size_t>(1, size_t(std::ceil(segment / (0.5 * r))));
+        const size_t steps   = std::max<size_t>(1, size_t(std::ceil(segment / (0.25 * w))));
         for (size_t k = i == 0 ? 0 : 1; k <= steps; ++k) {
             const double t = double(k) / double(steps);
             const double s = arc[i] + t * segment;
-            const bool   hit = overlaps(vertices[i] + t * (vertices[i + 1] - vertices[i]), s, r);
+            const bool   hit = overlaps(vertices[i] + t * (vertices[i + 1] - vertices[i]), s, r, away);
             if (hit && last_overlaps)
                 sections.back().end = s;
             else if (hit)

@@ -23,8 +23,11 @@ through it. `GCode::extrude_perimeters()` decides this per region and sets the s
 its own Z per point, relative to the layer height, as a `z_contoured` path; its extrusion is not scaled by the Z
 change, unlike Z anti-aliasing. `GCode/HeightShift.cpp` finds the sections and builds the ramps:
 
-- A section is raised where the wall's centre line lies within half its width of a wall the pass printed before
-  it, or of an earlier part of the wall itself (more than a width behind it along the wall). The pass keeps the
+- A section is raised where the wall overlaps a wall the pass printed before it, or an earlier part of the wall
+  itself, by at least `height_shift_overlap_threshold` (t, default 50 %) of its width w. The overlap of two lines
+  is 100 % less the distance of their centre lines over w: 0 % where they just touch, 100 % where they lie on
+  each other. So the centre line has to lie within (1 - t) w of the other one; an earlier part of the wall itself
+  counts from 2 (1 - t) w and at least w behind it along the wall, so a corner never meets itself. The pass keeps the
   centre lines of the walls it has printed; a gap fill neither rises nor counts.
 - A raised section is on the overlap level all along. The ramp up ends where it starts and the ramp down starts
   where it ends, so a ramp always runs over the wall level beside the overlap and never into it. A ramp is

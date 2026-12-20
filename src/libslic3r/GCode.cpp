@@ -9159,7 +9159,8 @@ HeightShift GCode::height_shift() const
     const double overlap = 0.01 * m_config.height_shift_overlap.value;
     const double walls   = overlap + 0.01 * m_config.height_shift_walls.value;
     const double scale   = walls > 0.9 ? 0.9 / walls : 1.;
-    return { walls * scale * m_layer->height, overlap * scale * m_layer->height };
+    return { walls * scale * m_layer->height, overlap * scale * m_layer->height,
+             0.01 * m_config.height_shift_overlap_threshold.value };
 }
 
 bool GCode::shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_raise)

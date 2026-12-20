@@ -1290,7 +1290,7 @@ static std::vector<std::string> s_Preset_print_options{
     "staggered_inner_seams",
     "wall_sequence",
     "is_infill_first",
-    "height_shift_overlap", "height_shift_walls",
+    "height_shift_overlap", "height_shift_walls", "height_shift_overlap_threshold",
     "sparse_infill_density",
     "fill_multiline",
     "sparse_infill_strategy",

@@ -3191,6 +3191,18 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(0));
 
+    def = this->add("height_shift_overlap_threshold", coPercent);
+    def->label    = L("Overlap from");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("A wall section rises to the overlapping lines once it overlaps a wall printed before it by this share "
+                      "of its line width: 0% when the lines just touch, 100% when they lie exactly on top of each other.");
+    def->sidetext = "%";
+    def->min      = 1;
+    def->max      = 100;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(50));
+
     def = this->add("wall_direction", coEnum);
     def->label = L("Wall loop direction");
     def->category = L("Quality");

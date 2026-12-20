@@ -1,5 +1,6 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -177,4 +178,16 @@ TEST_CASE("The extra round lays a wall flat with the share of its extrusion it l
     CHECK_THAT(highest, WithinAbs(0.75, 1e-6));
     // Wall level, five ramp pieces, overlap level, five ramp pieces, wall level.
     CHECK(round.size() == 13);
+}
+
+TEST_CASE("A wall rises once it overlaps the wall before it by the threshold", "[HeightShift]")
+{
+    // Lines 0.4 mm wide whose centre lines are 0.3 mm apart overlap by 100% - 0.3 / 0.4 = 25% of their width.
+    const auto [threshold, rises] = GENERATE(table<double, bool>({
+        { 0.1, true }, { 0.25, true }, { 0.3, false }, { 0.5, false } }));
+    CAPTURE(threshold);
+    HeightShift    with_threshold = shift;
+    with_threshold.threshold      = threshold;
+    ExtrusionPaths paths          = wall({ { 0., 0. }, { 20., 0. } });
+    CHECK(raise_overlapping_sections(paths, false, with_threshold, printed_line(5., 0.3, 15., 0.3)) == rises);
 }

@@ -1573,3 +1573,53 @@ TEST_CASE("The height shift ends an object with the walls once more at the top w
     CHECK_THAT((e_round[0] / mm_round[0]) / (e_pass[0] / mm_pass[0]), Catch::Matchers::WithinRel(0.75, 0.01));
     CHECK_THAT((e_round[1] / mm_round[1]) / (e_pass[1] / mm_pass[1]), Catch::Matchers::WithinRel(0.5, 0.01));
 }
+
+TEST_CASE("The overlap threshold decides which walls rise", "[GCode]")
+{
+    // At 30% outer wall overlap the outer wall overlaps the inner wall printed before it by about 30% of its width:
+    // a threshold of 10% raises it to the overlap level (A = 50% below the layer height), one of 50% leaves it on the
+    // wall level (A + B = 75%).
+    const auto [threshold, depth] = GENERATE(table<const char *, double>({ { "10%", 0.5 }, { "50%", 0.75 } }));
+    CAPTURE(threshold);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "wall_sequence", "inner wall/outer wall" },
+        { "outer_wall_overlap", "30%" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "20%" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "height_shift_overlap", "50%" },
+        { "height_shift_walls", "25%" },
+        { "height_shift_overlap_threshold", threshold },
+    });
+    const std::string output = Test::slice({ make_cube(10., 10., 2.) }, config);
+
+    const std::string &role_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &layer_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    ExtrusionRole role  = erNone;
+    int           layer = 0;
+    size_t        outer = 0;
+    GCodeReader   parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment() == layer_tag)
+            ++layer;
+        else if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        // The last layer ends with an extra round, which has a test of its own.
+        if (layer < 2 || layer == 10 || role != erExternalPerimeter || !line.extruding(self) ||
+            line.dist_XY(self) <= EPSILON)
+            return;
+        CHECK_THAT(line.new_Z(self), Catch::Matchers::WithinAbs(0.2 * layer - depth * 0.2, 1e-3));
+        ++outer;
+    });
+    CHECK(outer > 0);
+}

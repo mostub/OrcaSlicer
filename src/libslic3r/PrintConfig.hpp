@@ -1700,6 +1700,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                is_infill_first))
     ((ConfigOptionPercent,             height_shift_overlap))
     ((ConfigOptionPercent,             height_shift_walls))
+    ((ConfigOptionPercent,             height_shift_overlap_threshold))
     ((ConfigOptionBool,                small_area_infill_flow_compensation))
     ((ConfigOptionEnum<WallDirection>,  wall_direction))
 

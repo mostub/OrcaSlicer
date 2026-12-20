@@ -3565,6 +3565,7 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Height shift"), L"param_layer_height");
         optgroup->append_single_option_line("height_shift_overlap");
         optgroup->append_single_option_line("height_shift_walls");
+        optgroup->append_single_option_line("height_shift_overlap_threshold");
 
         optgroup = page->new_optgroup(L("Line width"), L"param_line_width");
         optgroup->append_single_option_line("line_width","quality_settings_line_width");

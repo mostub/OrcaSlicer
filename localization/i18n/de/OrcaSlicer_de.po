@@ -39121,3 +39121,19 @@ msgstr ""
 "Prozent der Schichthöhe. Zusammen mit dem Abstand der überlappenden Linien "
 "ergibt das, wie weit die Wände unter der Füllung liegen; eine Summe über 90% "
 "wird auf 90% verringert. Empfohlen: 25%."
+
+# AI Translated
+msgid "Overlap from"
+msgstr "Überlappung ab"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid ""
+"A wall section rises to the overlapping lines once it overlaps a wall "
+"printed before it by this share of its line width: 0% when the lines just "
+"touch, 100% when they lie exactly on top of each other."
+msgstr ""
+"Ein Wandstück wird auf die Ebene der überlappenden Linien gehoben, sobald es "
+"eine vorher gedruckte Wand um diesen Anteil seiner Linienbreite überlappt: 0% "
+"bei Linien, die sich nur berühren, 100% bei Linien, die genau aufeinander "
+"liegen."

@@ -1902,6 +1902,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "retract_after_outer_wall"
             || opt_key == "height_shift_overlap"
             || opt_key == "height_shift_walls"
+            || opt_key == "height_shift_overlap_threshold"
             || opt_key == "spiral_starting_flow_ratio"
             || opt_key == "spiral_finishing_flow_ratio"
             || opt_key == "range_spiral_mode_smooth"
