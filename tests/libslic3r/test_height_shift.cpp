@@ -150,3 +150,31 @@ TEST_CASE("A wall that comes back over itself raises its second pass", "[HeightS
         if (unscale<double>(p.y()) < 0.05 && x_of(p) < 8.)
             CHECK_THAT(z_of(p), WithinAbs(-0.15, 1e-6));
 }
+
+TEST_CASE("The extra round lays a wall flat with the share of its extrusion it lay below the layer height", "[HeightShift]")
+{
+    // Layer height 0.2 mm: the wall level lies 75% of it below, the overlap level 50%.
+    ExtrusionPaths flat = wall({ { 0., 0. }, { 20., 0. } });
+    const ExtrusionPaths flat_round = top_round_paths(flat, shift, 0.2);
+    REQUIRE(flat_round.size() == 1);
+    CHECK_THAT(flat_round.front().mm3_per_mm, WithinAbs(0.02 * 0.75, 1e-9));
+
+    ExtrusionPaths raised = wall({ { 0., 0. }, { 20., 0. } });
+    REQUIRE(raise_overlapping_sections(raised, false, shift, printed_line(8., 0.1, 12., 0.1)));
+    const ExtrusionPaths round = top_round_paths(raised, shift, 0.2);
+    double length = 0., lowest = 1., highest = 0.;
+    for (const ExtrusionPath &path : round) {
+        CHECK_FALSE(path.z_contoured);
+        for (const Point3 &p : path.polyline.points)
+            CHECK(p.z() == 0);
+        length += unscale<double>(path.polyline.length());
+        lowest  = std::min(lowest, path.mm3_per_mm / 0.02);
+        highest = std::max(highest, path.mm3_per_mm / 0.02);
+    }
+    CHECK_THAT(length, WithinAbs(20., 1e-3));
+    // The overlap level gets 50%, the wall level 75%, the ramps what lies between.
+    CHECK_THAT(lowest, WithinAbs(0.5, 1e-6));
+    CHECK_THAT(highest, WithinAbs(0.75, 1e-6));
+    // Wall level, five ramp pieces, overlap level, five ramp pieces, wall level.
+    CHECK(round.size() == 13);
+}

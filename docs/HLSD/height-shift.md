@@ -37,5 +37,13 @@ change, unlike Z anti-aliasing. `GCode/HeightShift.cpp` finds the sections and b
 
 A loop with a sloped seam sets its own Z and is not raised; it still counts as a wall under the walls after it.
 
+## The last layer
+
+Shifted walls leave the top of an object short by their depth. After the infill of an object's last layer,
+`GCode::extrude_top_round()` prints its walls once more, flat at the layer height, each part with the share of its
+extrusion it lay below it: A + B on the wall level, A on the overlap level, what lies between on a ramp
+(`top_round_paths()`). The infill already lies at the layer height and is not printed again. The round writes no
+layer change, so it is part of the last layer.
+
 The layer change marker is written once per layer as before, so the preview, the layer count and the time
 estimate see one layer; the Z moves inside it are ordinary moves.

@@ -185,6 +185,34 @@ bool raise_overlapping_sections(ExtrusionPaths &paths, bool closed, const Height
     return true;
 }
 
+ExtrusionPaths top_round_paths(const ExtrusionPaths &paths, const HeightShift &shift, double layer_height)
+{
+    ExtrusionPaths out;
+    if (layer_height <= 0.)
+        return out;
+    for (const ExtrusionPath &path : paths) {
+        if (!path.z_contoured) {
+            out.push_back(path);
+            out.back().mm3_per_mm *= shift.walls / layer_height;
+            continue;
+        }
+        const Points3 &points = path.polyline.points;
+        auto           flat   = [](const Point3 &p) { return Point3(p.x(), p.y(), coord_t(0)); };
+        double         share  = -1.;
+        for (size_t i = 1; i < points.size(); ++i) {
+            const double depth = -0.5 * unscale<double>(points[i - 1].z() + points[i].z());
+            if (i == 1 || std::abs(depth / layer_height - share) > 1e-6) {
+                share = depth / layer_height;
+                out.emplace_back(Polyline3(Points3{ flat(points[i - 1]) }), path);
+                out.back().mm3_per_mm *= share;
+                out.back().z_contoured = false;
+            }
+            out.back().polyline.points.push_back(flat(points[i]));
+        }
+    }
+    return out;
+}
+
 void append_printed_lines(const ExtrusionPaths &paths, Lines &printed)
 {
     for (const ExtrusionPath &path : paths)

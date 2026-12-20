@@ -679,6 +679,9 @@ protected:
     // 3DKG: in the wall pass of a shifted layer, raises the overlapping sections of a wall unless it may not, and keeps
     // its lines for the walls after it. Returns whether it raised any.
     bool            shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_raise = true);
+    // 3DKG: on the last layer of an object with a height shift, the walls once more at the layer height with the share of
+    // their extrusion they lay below it, after its infill.
+    std::string     extrude_top_round(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer);
     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
 
@@ -871,6 +874,8 @@ protected:
     HeightShift                         m_height_shift;
     Lines                               m_height_shift_printed;
     bool                                m_height_shift_ramped { false };
+    // 3DKG: the walls being extruded are the extra round on top of an object's last layer.
+    bool                                m_height_shift_top { false };
     // m_layer is an object layer and it is being printed over raft surface.
     bool                                m_object_layer_over_raft;
     //double                              m_volumetric_speed;

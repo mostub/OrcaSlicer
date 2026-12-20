@@ -7880,6 +7880,8 @@ LayerResult GCode::process_layer(
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         // Then print perimeters of regions that has is_infill_first == true
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
+                        // 3DKG: the extra round on top of an object's last layer
+                        gcode += this->extrude_top_round(print, by_region_specific, first_layer);
                     }
                     // ironing
                     gcode += this->extrude_infill(print,by_region_specific, true);
@@ -8178,6 +8180,8 @@ LayerResult GCode::process_layer(
                         gcode += this->extrude_infill(print, by_region_specific, false);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
+                        // 3DKG: the extra round on top of an object's last layer
+                        gcode += this->extrude_top_round(print, by_region_specific, first_layer);
                         // ironing
                         gcode += this->extrude_infill(print, by_region_specific, true);
                     }
@@ -8986,7 +8990,7 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
     m_height_shift_ramped = this->shift_wall_heights(shifted, false);
     ScopeGuard reset_ramped([this] { m_height_shift_ramped = false; });
 
-    for (const ExtrusionPath &path : m_height_shift_ramped ? shifted : multipath.paths){
+    for (const ExtrusionPath &path : shifted.empty() ? multipath.paths : shifted){
         gcode += this->_extrude(path, description, speed);
         // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
         // as we have already set the PA value to the average flow over the totality of the path
@@ -9029,7 +9033,11 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
     if (m_height_shift.walls > 0. && !path.is_force_no_extrusion())
         shifted.push_back(path);
     m_height_shift_ramped = this->shift_wall_heights(shifted, false);
-    std::string gcode = this->_extrude(m_height_shift_ramped ? shifted.front() : path, description, speed);
+    std::string gcode;
+    if (shifted.empty())
+        gcode = this->_extrude(path, description, speed);
+    for (const ExtrusionPath &piece : shifted)
+        gcode += this->_extrude(piece, description, speed);
     m_height_shift_ramped = false;
     if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
         m_wipe.reset_path();
@@ -9084,7 +9092,8 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
             // This behaviour is same with cura
             // 3DKG: walls shifted below the layer height are printed before its infill, all of them in the first call.
             m_height_shift = is_first_layer ? HeightShift{} : this->height_shift();
-            const bool should_print = m_height_shift.walls > 0. ? !is_infill_first && !unsupported_loops_only
+            const bool should_print = m_height_shift_top ? m_height_shift.walls > 0. && !is_infill_first && !unsupported_loops_only
+                : m_height_shift.walls > 0. ? !is_infill_first && !unsupported_loops_only
                 : is_first_layer ? !is_infill_first
                 : (m_config.is_infill_first == is_infill_first);
             if (!should_print) continue;
@@ -9155,12 +9164,28 @@ HeightShift GCode::height_shift() const
 
 bool GCode::shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_raise)
 {
-    // A gap fill lies between the walls; it neither rises nor counts as a wall under the walls after it.
-    if (m_height_shift.walls <= 0. || paths.empty() || paths.front().role() == erGapFill)
+    if (m_height_shift.walls <= 0. || paths.empty())
         return false;
-    const bool raised = may_raise && raise_overlapping_sections(paths, closed, m_height_shift, m_height_shift_printed);
-    append_printed_lines(paths, m_height_shift_printed);
+    // A gap fill lies between the walls; it neither rises nor counts as a wall under the walls after it.
+    const bool gap_fill = paths.front().role() == erGapFill;
+    const bool raised   = !gap_fill && may_raise && raise_overlapping_sections(paths, closed, m_height_shift, m_height_shift_printed);
+    if (!gap_fill)
+        append_printed_lines(paths, m_height_shift_printed);
+    // The extra round lays the same lines flat at the layer height, with what they left out.
+    if (m_height_shift_top) {
+        paths = top_round_paths(paths, m_height_shift, m_layer->height);
+        return false;
+    }
     return raised;
+}
+
+std::string GCode::extrude_top_round(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer)
+{
+    if (is_first_layer || m_layer == nullptr || m_layer->upper_layer != nullptr)
+        return {};
+    m_height_shift_top = true;
+    ScopeGuard reset_top([this] { m_height_shift_top = false; });
+    return this->extrude_perimeters(print, by_region, is_first_layer, false);
 }
 
 // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
@@ -9567,7 +9592,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // raised sections carries its Z relative to the layer height and keeps its extrusion.
     const bool   ramped  = m_height_shift_ramped && path.z_contoured;
     const double layer_z = m_nominal_z;
-    if (!ramped)
+    if (!ramped && !m_height_shift_top)
         m_nominal_z -= m_height_shift.walls;
     ScopeGuard restore_layer_z([this, layer_z] { m_nominal_z = layer_z; });
 

@@ -1408,6 +1408,9 @@ TEST_CASE("The height shift prints the walls of a layer below its infill and bef
         if (layer == 0 || !line.extruding(self) || line.dist_XY(self) <= EPSILON)
             return;
         const double layer_z = 0.2 * layer;
+        // The extra round after the infill of the last layer has a test of its own.
+        if (shift > 0. && layer == 10 && infill_done)
+            return;
         if (role == erExternalPerimeter || role == erPerimeter) {
             // The first layer keeps its walls at the layer height.
             CHECK_THAT(self.z(), Catch::Matchers::WithinAbs(layer == 1 ? layer_z : layer_z - shift * 0.2, 1e-3));
@@ -1473,7 +1476,8 @@ TEST_CASE("The height shift raises a wall printed over another to the overlap le
                 ++layer;
             else if (line.comment().find(role_tag) == 0)
                 role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
-            if (!line.extruding(self) || line.dist_XY(self) <= EPSILON)
+            // The last layer ends with an extra round, which has a test of its own.
+            if (layer == 10 || !line.extruding(self) || line.dist_XY(self) <= EPSILON)
                 return;
             e += line.dist_E(self);
             if (!check_z || layer < 2)
@@ -1495,4 +1499,77 @@ TEST_CASE("The height shift raises a wall printed over another to the overlap le
         return e;
     };
     CHECK_THAT(extruded(config, output, true), Catch::Matchers::WithinRel(extruded(config_off, output_off, false), 1e-4));
+}
+
+TEST_CASE("The height shift ends an object with the walls once more at the top with what they left out", "[GCode]")
+{
+    // A 2 mm cube at 0.2 mm has 10 layers. At 90% outer wall overlap the outer wall lies on the overlap level
+    // (A = 50%) and the inner wall on the wall level (A + B = 75%). After the infill of the last layer both run
+    // once more at its height, with 50% and 75% of their extrusion; no other layer has such a round.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "wall_sequence", "inner wall/outer wall" },
+        { "outer_wall_overlap", "90%" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "20%" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "height_shift_overlap", "50%" },
+        { "height_shift_walls", "25%" },
+    });
+    const std::string output = Test::slice({ make_cube(10., 10., 2.) }, config);
+
+    const std::string &role_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &layer_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    ExtrusionRole role  = erNone;
+    int           layer = 0;
+    bool          infill_done = false;
+    // Extrusion per mm of each wall in the last layer's normal pass and its extra round.
+    double        e_pass[2] = { 0., 0. }, mm_pass[2] = { 0., 0. }, e_round[2] = { 0., 0. }, mm_round[2] = { 0., 0. };
+    size_t        top_walls_before_last = 0;
+    GCodeReader   parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment() == layer_tag) {
+            ++layer;
+            infill_done = false;
+        } else if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (layer < 2 || !line.extruding(self) || line.dist_XY(self) <= EPSILON)
+            return;
+        if (role == erInternalInfill)
+            infill_done = true;
+        const bool outer = role == erExternalPerimeter;
+        if (!outer && role != erPerimeter)
+            return;
+        const double z = line.has(Z) ? line.new_Z(self) : self.z();
+        const bool   at_top = std::abs(z - 0.2 * layer) < 1e-3;
+        if (layer < 10) {
+            if (at_top)
+                ++top_walls_before_last;
+            return;
+        }
+        if (infill_done) {
+            CHECK(at_top);
+            e_round[outer] += line.dist_E(self);
+            mm_round[outer] += line.dist_XY(self);
+        } else {
+            CHECK_FALSE(at_top);
+            e_pass[outer] += line.dist_E(self);
+            mm_pass[outer] += line.dist_XY(self);
+        }
+    });
+    CHECK(layer == 10);
+    CHECK(top_walls_before_last == 0);
+    REQUIRE(mm_round[0] > 0.);
+    REQUIRE(mm_round[1] > 0.);
+    CHECK_THAT((e_round[0] / mm_round[0]) / (e_pass[0] / mm_pass[0]), Catch::Matchers::WithinRel(0.75, 0.01));
+    CHECK_THAT((e_round[1] / mm_round[1]) / (e_pass[1] / mm_pass[1]), Catch::Matchers::WithinRel(0.5, 0.01));
 }

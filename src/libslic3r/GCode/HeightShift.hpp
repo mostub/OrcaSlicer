@@ -31,6 +31,12 @@ struct HeightShift
 // paths alone when no section is raised: they then lie flat on the wall level.
 bool raise_overlapping_sections(ExtrusionPaths &paths, bool closed, const HeightShift &shift, const Lines &printed);
 
+// The paths of a wall for the extra round on top of an object's last layer, which fills the layer up to its height:
+// flat at the layer height, each part with the share of its extrusion it lay below it, its depth over the layer
+// height. Takes the paths as raise_overlapping_sections() left them: a flat path lay on the wall level, a z_contoured
+// one at the Z of its points; it comes back in flat pieces of one share each.
+ExtrusionPaths top_round_paths(const ExtrusionPaths &paths, const HeightShift &shift, double layer_height);
+
 // Appends the centre lines of `paths` to `printed`.
 void append_printed_lines(const ExtrusionPaths &paths, Lines &printed);
 
