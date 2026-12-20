@@ -47,6 +47,9 @@ enum ExtrusionRole : uint8_t {
     erCustom,
     // Extrusion role for a collection with multiple extrusion roles.
     erMixed,
+    // 3DKG: a section of a wall raised to the overlapping lines by the height shift. Only the G-code type tag and the
+    // preview know it; the wall keeps its own role.
+    erHeightShifted,
     erCount
 };
 

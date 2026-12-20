@@ -50,3 +50,18 @@ layer change, so it is part of the last layer.
 
 The layer change marker is written once per layer as before, so the preview, the layer count and the time
 estimate see one layer; the Z moves inside it are ordinary moves.
+
+## The height-shifted line type
+
+The parts of a wall that run flat on the overlap level are written as their own line type, `erHeightShifted`
+("Height-shifted line", red in the preview), so the preview shows them, can hide them, and gives their time and
+material. Only the G-code type tag carries it: `_extrude_piece()` switches the tag where a raised wall reaches and
+leaves the overlap level, inside one path, and the path keeps the role of its wall. Speeds, accelerations, flow,
+cooling and every other setting that depends on the role are therefore those of the outer or inner wall the part
+belongs to, and the G-code without the shift has no such type. The G-code processor takes a height-shifted line as
+that wall where the role matters to it, for the seam marker and the line width; it adds no other behaviour. The ramps
+and the walls on the wall level keep their own type, and so does the extra round of the last layer, which lies flat
+at the layer height.
+
+`erHeightShifted` comes after `erMixed` and `EGCodeExtrusionRole::HeightShifted` after `Mixed`, so the values of the
+other roles stay as they were.

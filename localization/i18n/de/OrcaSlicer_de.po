@@ -39137,3 +39137,7 @@ msgstr ""
 "eine vorher gedruckte Wand um diesen Anteil seiner Linienbreite überlappt: 0% "
 "bei Linien, die sich nur berühren, 100% bei Linien, die genau aufeinander "
 "liegen."
+
+# AI Translated
+msgid "Height-shifted line"
+msgstr "Höhenversetzte Linie"

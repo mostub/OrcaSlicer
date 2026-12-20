@@ -1389,6 +1389,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 // ORCA: Add Pressure Advance visualization support
         float m_pressure_advance;
         ExtrusionRole m_extrusion_role;
+        // 3DKG: the role of the wall a height-shifted line is part of, the role before it.
+        ExtrusionRole m_height_shifted_wall_role{ erNone };
         std::vector<int> m_filament_maps;
         std::vector<unsigned char> m_last_filament_id;
         std::vector<unsigned char> m_filament_id;
@@ -1755,6 +1757,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void finalize_object_masses();
 
         void set_extrusion_role(ExtrusionRole role);
+        // The role of the move, a height-shifted line taken as the wall it is part of.
+        ExtrusionRole wall_role() const
+        {
+            return m_extrusion_role == erHeightShifted ? m_height_shifted_wall_role : m_extrusion_role;
+        }
         // Resolve the SKIPPABLE_TYPE payload to a SkipType.
         void set_skippable_type(const std::string_view type);
 

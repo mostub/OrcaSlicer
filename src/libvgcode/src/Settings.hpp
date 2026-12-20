@@ -82,6 +82,8 @@ struct Settings
 		        true, // Brim
 		        true, // SupportTransition
 		        true, // Mixed
+		        // 3DKG
+		        true, // HeightShifted
 		};
 };
 

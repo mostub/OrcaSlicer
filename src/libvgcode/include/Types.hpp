@@ -173,6 +173,8 @@ enum class EGCodeExtrusionRole : uint8_t
       Brim,
       SupportTransition,
       Mixed,
+      // 3DKG
+      HeightShifted,
     COUNT
 };
 

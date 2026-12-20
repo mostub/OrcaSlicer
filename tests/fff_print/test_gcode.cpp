@@ -1484,7 +1484,8 @@ TEST_CASE("The height shift raises a wall printed over another to the overlap le
                 return;
             const double layer_z = 0.2 * layer;
             const double z       = line.has(Z) ? line.new_Z(self) : self.z();
-            if (role == erExternalPerimeter) {
+            // On the overlap level it is typed as a height-shifted line.
+            if (role == erExternalPerimeter || role == erHeightShifted) {
                 CHECK_THAT(z, Catch::Matchers::WithinAbs(layer_z - 0.1, 1e-3));
                 ++outer;
             } else if (role == erPerimeter) {
@@ -1546,7 +1547,8 @@ TEST_CASE("The height shift ends an object with the walls once more at the top w
             return;
         if (role == erInternalInfill)
             infill_done = true;
-        const bool outer = role == erExternalPerimeter;
+        // The outer wall is typed as a height-shifted line on the overlap level.
+        const bool outer = role == erExternalPerimeter || role == erHeightShifted;
         if (!outer && role != erPerimeter)
             return;
         const double z = line.has(Z) ? line.new_Z(self) : self.z();
@@ -1615,11 +1617,84 @@ TEST_CASE("The overlap threshold decides which walls rise", "[GCode]")
         else if (line.comment().find(role_tag) == 0)
             role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
         // The last layer ends with an extra round, which has a test of its own.
-        if (layer < 2 || layer == 10 || role != erExternalPerimeter || !line.extruding(self) ||
+        if (layer < 2 || layer == 10 || (role != erExternalPerimeter && role != erHeightShifted) || !line.extruding(self) ||
             line.dist_XY(self) <= EPSILON)
             return;
         CHECK_THAT(line.new_Z(self), Catch::Matchers::WithinAbs(0.2 * layer - depth * 0.2, 1e-3));
         ++outer;
     });
     CHECK(outer > 0);
+}
+
+TEST_CASE("The height shift types the walls on the overlap level as height-shifted lines", "[GCode]")
+{
+    // At 90% outer wall overlap the outer wall lies on the overlap level, A = 50% below the layer height, and the
+    // inner wall on the wall level. Each wall move that starts and ends on the overlap level is a height-shifted
+    // line, and no other move is. Without the shift no such line is written.
+    const auto [overlap, walls] = GENERATE(table<const char *, const char *>({ { "50%", "25%" }, { "0%", "0%" } }));
+    CAPTURE(overlap, walls);
+    const bool         shifted = std::string(overlap) != "0%";
+    DynamicPrintConfig config  = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "wall_sequence", "inner wall/outer wall" },
+        { "outer_wall_overlap", "90%" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "20%" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "height_shift_overlap", overlap },
+        { "height_shift_walls", walls },
+    });
+    const std::string output = Test::slice({ make_cube(10., 10., 2.) }, config);
+
+    const std::string &role_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &layer_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    const std::string  type      = role_tag + ExtrusionEntity::role_to_string(erHeightShifted);
+    ExtrusionRole role  = erNone;
+    int           layer = 0;
+    size_t        typed_lines = 0, typed_runs = 0, level_lines = 0, level_runs = 0;
+    double        typed_mm = 0., level_mm = 0.;
+    bool          in_typed = false, in_level = false;
+    GCodeReader   parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment() == layer_tag)
+            ++layer;
+        else if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (!line.extruding(self) || line.dist_XY(self) <= EPSILON)
+            return;
+        const bool typed = role == erHeightShifted;
+        // The extra round at the end of the last layer runs at its height, so it is not on the overlap level.
+        const double level    = 0.2 * layer - 0.1;
+        const double end_z    = line.has(Z) ? line.new_Z(self) : self.z();
+        const bool   wall     = typed || is_perimeter(role);
+        const bool   on_level = shifted && layer >= 2 && wall && std::abs(self.z() - level) < 1e-3 &&
+                              std::abs(end_z - level) < 1e-3;
+        CHECK(typed == on_level);
+        if (typed) {
+            ++typed_lines;
+            typed_mm += line.dist_XY(self);
+            typed_runs += !in_typed;
+        }
+        if (on_level) {
+            ++level_lines;
+            level_mm += line.dist_XY(self);
+            level_runs += !in_level;
+        }
+        in_typed = typed;
+        in_level = on_level;
+    });
+    CHECK(typed_lines == level_lines);
+    CHECK(typed_runs == level_runs);
+    CHECK_THAT(typed_mm, Catch::Matchers::WithinAbs(level_mm, 1e-6));
+    CHECK((output.find(type) != std::string::npos) == shifted);
+    CHECK((typed_mm > 0.) == shifted);
 }

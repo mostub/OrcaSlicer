@@ -9596,6 +9596,19 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     if (!ramped && !m_height_shift_top)
         m_nominal_z -= m_height_shift.walls;
     ScopeGuard restore_layer_z([this, layer_z] { m_nominal_z = layer_z; });
+    // The sections of such a wall on the overlap level are typed as height-shifted lines, for the preview. The path
+    // keeps its role, so they print as the rest of the wall does.
+    auto tag_height_shifted = [&](const Point3 &a, const Point3 &b) {
+        if (!ramped)
+            return;
+        const coord_t level = coord_t(scale_(-m_height_shift.overlap));
+        const ExtrusionRole role = std::abs(a.z() - level) <= SCALED_EPSILON && std::abs(b.z() - level) <= SCALED_EPSILON ?
+                                       erHeightShifted : path.role();
+        if (role != m_last_processor_extrusion_role) {
+            m_last_processor_extrusion_role = role;
+            gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) + ExtrusionEntity::role_to_string(role) + "\n";
+        }
+    };
 
     const std::string  bridge_description = is_bridge(path.role()) ? path_description + " (bridge)" : std::string();
     const std::string &description        = bridge_description.empty() ? path_description : bridge_description;
@@ -10286,6 +10299,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         }
                     }
                     tag_belt_band(line.midpoint());
+                    tag_height_shifted(line.a, line.b);
                     if (path.z_contoured) {
                         // ZAA: Z anti-aliased extrusion with variable Z per point
                         Vec2d dest2d = this->point_to_gcode(line.b.to_point());
@@ -10495,6 +10509,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                     flow_description = description + Slic3r::format(" | Old Flow Value: %0.5f Length: %0.5f",oldE, line_length);
                 }
             }
+            tag_height_shifted(pre_processed_point.p, processed_point.p);
             if (path.z_contoured) {
                 Vec2d    dest2d = p.head<2>();
                 coordf_t z_diff = unscale_(processed_point.p.z());

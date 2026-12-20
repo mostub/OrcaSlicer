@@ -3850,6 +3850,7 @@ void GCodeProcessor::reset()
     m_pressure_advance = 0.0f;
 
     m_extrusion_role = erNone;
+    m_height_shifted_wall_role = erNone;
 
     m_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_last_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
@@ -5498,7 +5499,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
 
         if (m_forced_width > 0.0f)
             m_width = m_forced_width;
-        else if (m_extrusion_role == erExternalPerimeter)
+        else if (wall_role() == erExternalPerimeter)
             // cross section: rectangle
             m_width = delta_pos[E] * static_cast<float>(M_PI * sqr(1.05f * filament_radius)) / (delta_xyz * m_height);
         else if (m_extrusion_role == erBridgeInfill || m_extrusion_role == erInternalBridgeInfill || m_extrusion_role == erNone)
@@ -5835,8 +5836,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         m_outer_overhang_candidate = m_extrusion_role == erOverhangPerimeter;
         m_outer_overhang_pending = false;
     }
-    const bool external_for_seam = m_extrusion_role == erExternalPerimeter ||
-                                   (m_extrusion_role == erOverhangPerimeter && m_outer_overhang_candidate);
+    const bool external_for_seam = wall_role() == erExternalPerimeter ||
+                                   (wall_role() == erOverhangPerimeter && m_outer_overhang_candidate);
 
     if (m_seams_detector.is_active()) {
         // check for seam starting vertex
@@ -5854,7 +5855,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             }
         }
         // check for seam ending vertex and store the resulting move
-        else if ((type != EMoveType::Extrude || (m_extrusion_role != erExternalPerimeter && m_extrusion_role != erOverhangPerimeter)) && m_seams_detector.has_first_vertex()) {
+        else if ((type != EMoveType::Extrude || (wall_role() != erExternalPerimeter && wall_role() != erOverhangPerimeter)) && m_seams_detector.has_first_vertex()) {
             auto set_end_position = [this](const Vec3f& pos) {
                 m_end_position[X] = pos.x(); m_end_position[Y] = pos.y(); m_end_position[Z] = pos.z();
             };
@@ -7954,6 +7955,8 @@ void GCodeProcessor::finalize_object_masses()
 void GCodeProcessor::set_extrusion_role(ExtrusionRole role)
 {
     m_used_filaments.process_role_cache(this);
+    if (role == erHeightShifted && m_extrusion_role != erHeightShifted)
+        m_height_shifted_wall_role = m_extrusion_role;
     m_extrusion_role = role;
 }
 
