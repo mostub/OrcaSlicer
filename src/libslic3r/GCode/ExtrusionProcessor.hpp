@@ -495,6 +495,9 @@ class ExtrusionQualityEstimator
     std::unordered_map<const PrintObject*, std::shared_ptr<const CurledLines>> prev_curled_extrusions;
     // The layers the trees above are built from.
     std::unordered_map<const PrintObject*, const Layer*>                      prev_layer_sources;
+    // The layer being generated and the tree of its own outline, built when a wall first asks for its inward lean.
+    std::unordered_map<const PrintObject*, const Layer*>                      curr_layers;
+    std::unordered_map<const PrintObject*, std::shared_ptr<const Boundaries>> curr_layer_boundaries;
     std::vector<PrecomputedOverhangLayer>                                     precomputed_layers;
     const PrintObject                                                        *current_object;
 
@@ -525,6 +528,8 @@ public:
         const PrintObject *object = obj;
         const Layer *prev = layer->lower_layer;
         prev_layer_sources[object] = prev;
+        curr_layers[object]           = layer;
+        curr_layer_boundaries[object] = nullptr;
         const PrecomputedOverhangLayer *precomputed = precomputed_for(object);
         if (prev == nullptr) {
             prev_layer_boundaries[object]  = nullptr;
@@ -711,6 +716,59 @@ public:
             processed_points.push_back({Point3(scaled(curr.position)), extrusion_speed, overlap});
         }
         return processed_points;
+    }
+
+    // 3DKG: The speed of a wall that leans inward by `lean`, a share of the layer height: the wall speed at no lean,
+    // blending linearly to `speed_25` at 0.25 and on to `speed_100` at 1, which holds further in.
+    static float inward_lean_speed(float lean, float wall_speed, float speed_25, float speed_100)
+    {
+        if (lean <= 0.f)
+            return wall_speed;
+        if (lean <= 0.25f)
+            return wall_speed + (speed_25 - wall_speed) * lean / 0.25f;
+        if (lean <= 1.f)
+            return speed_25 + (speed_100 - speed_25) * (lean - 0.25f) / 0.75f;
+        return speed_100;
+    }
+
+    // 3DKG: Slows down a wall, whose speeds estimate_extrusion_quality() computed into `points`, where it leans inward:
+    // where the outline of this layer lies inside that of the layer below. The lean at a position is how far, as a
+    // share of `layer_height`, the outline of the layer below lies beyond that of this layer, measured as the
+    // position's signed distance to this layer's outline less its signed distance to the outline below. Measured
+    // between the two outlines, a vertical wall leans by 0 whatever its place in the wall and its line width, and a wall
+    // that sticks out leans by less than 0, which leaves it to the overhang speeds.
+    // Each piece of the path, which prints at the speed of the point it starts at, is measured inside it, at its middle
+    // and about every 2mm along a longer one, and prints at the lowest speed found there. Not at its ends: at a corner
+    // of the wall the nearest edge of both outlines can be the other side of the corner, which would read the lean of
+    // that side, and an end shared with the piece beyond the corner would carry its speed over.
+    void slow_down_inward_lean(std::vector<ProcessedPoint> &points, float layer_height, float wall_speed, float speed_25,
+                               float speed_100, float original_speed)
+    {
+        const Layer *layer = curr_layers[current_object];
+        if (points.size() < 2 || layer == nullptr || layer->lower_layer == nullptr || layer_height <= 0.f)
+            return;
+        std::shared_ptr<const Boundaries> &own = curr_layer_boundaries[current_object];
+        if (!own)
+            own = std::make_shared<const Boundaries>(to_unscaled_linesf3(layer->lslices));
+        const Boundaries &below = or_empty(prev_layer_boundaries[current_object]);
+
+        auto speed_at = [&](const Vec2d &position) {
+            const Vec3d  planar(position.x(), position.y(), 0.);
+            const double to_own   = own->distance_from_lines<true>(planar);
+            const double to_below = below.distance_from_lines<true>(planar);
+            const float  lean     = std::isfinite(to_own) && std::isfinite(to_below) ? float((to_own - to_below) / layer_height) : 0.f;
+            return std::min(float(std::round(inward_lean_speed(lean, wall_speed, speed_25, speed_100))), original_speed);
+        };
+        constexpr double sample_spacing = 2.; // mm
+        for (size_t i = 0; i + 1 < points.size(); ++i) {
+            const Vec2d  a       = unscaled(points[i].p).head<2>();
+            const Vec2d  b       = unscaled(points[i + 1].p).head<2>();
+            const int    samples = std::max(1, int(std::ceil((b - a).norm() / sample_spacing)));
+            float        speed   = points[i].speed;
+            for (int k = 0; k < samples; ++k)
+                speed = std::min(speed, speed_at(a + (b - a) * ((k + 0.5) / samples)));
+            points[i].speed = speed;
+        }
     }
 };
 

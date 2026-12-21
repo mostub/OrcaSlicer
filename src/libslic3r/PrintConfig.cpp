@@ -2161,6 +2161,41 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
+    // xgettext:no-c-format, no-boost-format
+    const char *overhang_inward_speed_tooltip = L("Speeds for walls that lean inward, lying 25% and 100% of the height of the layer "
+                                                  "being printed inside the wall of the layer below, blending from the wall speed of a "
+                                                  "vertical wall to each speed in turn and holding the 100% speed further in, where a "
+                                                  "percentage is taken of the outer wall speed for outer walls and of the inner wall "
+                                                  "speed for inner walls.");
+
+    def = this->add("overhang_inward_25_speed", coFloatsOrPercents);
+    // xgettext:no-c-format, no-boost-format
+    def->label = L("25% inward");
+    def->category = L("Speed");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("25% inward");
+    def->tooltip = overhang_inward_speed_tooltip;
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(100, true)});
+
+    def = this->add("overhang_inward_100_speed", coFloatsOrPercents);
+    // xgettext:no-c-format, no-boost-format
+    def->label = L("100% inward");
+    def->category = L("Speed");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("100% inward");
+    def->tooltip = overhang_inward_speed_tooltip;
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(100, true)});
+
     // 3DKG: the overhang speed thresholds of walls are always measured against the layer height (GCode.cpp). The option
     // is kept so that projects and profiles that store it load without a message; handle_legacy() reads every stored
     // value as layer_height. It is not shown in the settings and has no label or tooltip of its own.
@@ -10665,6 +10700,8 @@ std::set<std::string> print_options_with_variant = {
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "overhang_inward_25_speed",
+    "overhang_inward_100_speed",
     "slowdown_for_curled_perimeters",
     "bridge_speed",
     "internal_bridge_speed",

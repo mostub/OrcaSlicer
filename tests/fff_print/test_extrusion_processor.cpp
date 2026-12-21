@@ -21,6 +21,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include "libslic3r/Line.hpp"
 #include "libslic3r/Point.hpp"
@@ -1135,6 +1136,134 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
         REQUIRE(actual.size() == expected.size());
         for (size_t i = 0; i < actual.size(); ++i)
             CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1.));
+    }
+}
+
+namespace {
+
+// A wall printed 0.2mm inside the y = 0 edge of its own layer, 5 to 35mm along it, as estimate_extrusion_quality() and
+// slow_down_inward_lean() compute its speeds. The layer below reaches `offset` past this layer at y = 0, which is an
+// inward lean for a positive offset and an overhang for a negative one. Overhangs slow down to 100, 70, 40 and 20mm/s
+// at 25%, 100%, 175% and 250% of the 0.2mm layer height from the 120mm/s wall speed; inward leans to `speed_25` and
+// `speed_100` at 25% and 100%. Without inward speeds, only the overhang speeds are applied.
+std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::pair<float, float>> inward_speeds)
+{
+    Print print;
+    Model model;
+    init_print({cube(20.)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *below = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *layer = object->add_layer(1, 0.2, 0.4, 0.3);
+    layer->lower_layer = below;
+    below->lslices = {ExPolygon(Polygon{Point::new_scale(0, -offset), Point::new_scale(40, -offset), Point::new_scale(40, 10),
+                                        Point::new_scale(0, 10)})};
+    layer->lslices = {ExPolygon(Polygon{Point::new_scale(0, 0), Point::new_scale(40, 0), Point::new_scale(40, 10),
+                                        Point::new_scale(0, 10)})};
+    const float   width        = 0.4f;
+    const double  layer_height = 0.2;
+    ExtrusionPath wall(erExternalPerimeter, 0.08, width, float(layer_height));
+    wall.polyline.points = {Point3::new_scale(5, 0.2, 0), Point3::new_scale(35, 0.2, 0)};
+
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, layer);
+    auto overlap_at = [&](double share) { return 100. * (1. - share * layer_height / width); };
+    std::vector<ProcessedPoint> points = estimator.estimate_extrusion_quality(wall,
+        ConfigOptionPercents({100., overlap_at(0.25), overlap_at(1.), overlap_at(1.75), overlap_at(2.5)}),
+        ConfigOptionFloatsOrPercents({FloatOrPercent{100, true}, FloatOrPercent{100, false}, FloatOrPercent{70, false},
+                                      FloatOrPercent{40, false}, FloatOrPercent{20, false}, FloatOrPercent{50, false}}),
+        120.f, 120.f, false);
+    if (inward_speeds)
+        estimator.slow_down_inward_lean(points, float(layer_height), 120.f, inward_speeds->first, inward_speeds->second, 120.f);
+    return points;
+}
+
+// The wedge of the tests above turned round: its front face leans in by one layer height per layer (45 degrees,
+// 100% inward), from y = 0 at the bed to y = 2 at the top, while its back face at y = 12 stands vertical.
+TriangleMesh inward_wedge_mesh()
+{
+    const float length = 20.f, top = float(wedge_height), lean = float(wedge_base_front_y), back = float(wedge_back_y);
+    return TriangleMesh(
+        {
+            {0.f, 0.f, 0.f},   {length, 0.f, 0.f},   {length, back, 0.f},   {0.f, back, 0.f},
+            {0.f, lean, top},  {length, lean, top},  {length, back, top},   {0.f, back, top},
+        },
+        {
+            {0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+            {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
+            {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7},
+        });
+}
+
+std::string inward_wedge_gcode(const std::vector<std::pair<std::string, std::string>> &settings)
+{
+    DynamicPrintConfig config = caged_overhang_config("classic");
+    for (const auto &[key, value] : settings)
+        config.set_deserialize_strict(key, value);
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{inward_wedge_mesh()}, print, model, config, nullptr, false);
+    return gcode(print);
+}
+
+} // namespace
+
+TEST_CASE("Walls leaning inward blend to the inward speeds and hold the 100% speed further in", "[ExtrusionProcessor]")
+{
+    // The speeds at 25% and 100% inward are 80 and 40mm/s, from the 120mm/s wall speed of a vertical wall.
+    const auto [lean, expected_speed] = GENERATE(table<double, double>({
+        {0., 120.}, {0.125, 100.}, {0.25, 80.}, {0.4375, 70.}, {0.625, 60.}, {1., 40.}, {1.5, 40.}, {2., 40.},
+    }));
+    CAPTURE(lean);
+    const std::vector<ProcessedPoint> points = lean_wall_speeds(lean * 0.2, std::make_pair(80.f, 40.f));
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
+}
+
+TEST_CASE("Vertical walls and overhangs keep their speeds when walls leaning inward slow down", "[ExtrusionProcessor]")
+{
+    // A vertical wall, and walls sticking out 25%, 50% and 300% of the layer height.
+    const double offset = GENERATE(0., -0.05, -0.1, -0.6);
+    CAPTURE(offset);
+    const std::vector<ProcessedPoint> without = lean_wall_speeds(offset, std::nullopt);
+    const std::vector<ProcessedPoint> with    = lean_wall_speeds(offset, std::make_pair(80.f, 40.f));
+    REQUIRE(without.size() == with.size());
+    for (size_t i = 0; i < with.size(); ++i) {
+        CHECK(with[i].p == without[i].p);
+        CHECK(with[i].speed == without[i].speed);
+        CHECK(with[i].overlap == without[i].overlap);
+    }
+}
+
+TEST_CASE("The face of a wedge leaning inward prints at the 100% inward speed, and at the wall speed by default", "[ExtrusionProcessor]")
+{
+    const bool set = GENERATE(false, true);
+    INFO((set ? "inward speeds 60 and 30mm/s" : "default inward speeds"));
+    const std::string gcode = set ? inward_wedge_gcode({{"overhang_inward_25_speed", "60"}, {"overhang_inward_100_speed", "30"}}) :
+                                    inward_wedge_gcode({});
+    const double expected = set ? 30. : caged_outer_wall_speed;
+    // Only the speeds change: the walls are still written as straight G1 moves.
+    CHECK(gcode.find("\nG2 ") == std::string::npos);
+    CHECK(gcode.find("\nG3 ") == std::string::npos);
+
+    // Every layer above the first, which is never slowed down.
+    const int layer_count = int(std::lround(wedge_height / caged_layer_height));
+    for (int layer = 2; layer <= layer_count; ++layer) {
+        const double print_z = layer * caged_layer_height;
+        INFO("z = " << print_z);
+        const std::vector<double> front = outer_wall_feed_rates(gcode, [print_z](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            const auto on_face = [](double y) { return y < wedge_base_front_y + 1.; };
+            return std::abs(line.new_Z(self) - print_z) < 0.5 * caged_layer_height && on_face(self.y()) && on_face(line.new_Y(self));
+        });
+        REQUIRE_FALSE(front.empty());
+        for (const double feed_rate : front)
+            CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, 1.));
+        // The vertical back wall keeps the wall speed.
+        const std::vector<double> back = wedge_wall_feed_rates(gcode, print_z, false);
+        REQUIRE_FALSE(back.empty());
+        for (const double feed_rate : back)
+            CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinRel(caged_outer_wall_speed, 0.01));
     }
 }
 

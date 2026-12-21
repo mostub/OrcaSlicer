@@ -16592,6 +16592,25 @@ msgid "Slow down for overhangs"
 msgstr "Verlangsamen bei Überhängen"
 
 # AI Translated
+msgid "Inward lean"
+msgstr "Neigung nach innen"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "25% inward"
+msgstr "25 % innen"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "100% inward"
+msgstr "100 % innen"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Speeds for walls that lean inward, lying 25% and 100% of the height of the layer being printed inside the wall of the layer below, blending from the wall speed of a vertical wall to each speed in turn and holding the 100% speed further in, where a percentage is taken of the outer wall speed for outer walls and of the inner wall speed for inner walls."
+msgstr "Geschwindigkeiten für Wände, die sich nach innen neigen und 25 % bzw. 100 % der Höhe der gedruckten Schicht innerhalb der Wand der Schicht darunter liegen, mit linearem Übergang von der Wandgeschwindigkeit einer senkrechten Wand zu jeder Geschwindigkeit und mit der 100-%-Geschwindigkeit bei stärkerer Neigung, wobei ein Prozentwert sich bei Außenwänden auf die Geschwindigkeit der Außenwand und bei Innenwänden auf die der Innenwand bezieht."
+
+# AI Translated
 msgid "Enable this option to slow down when printing overhangs. The speeds for different overhang percentages are set below."
 msgstr "Aktivieren Sie diese Option, um den Druck bei Überhängen zu verlangsamen. Die Geschwindigkeiten für die verschiedenen Überhangsgrade werden unten festgelegt."
 

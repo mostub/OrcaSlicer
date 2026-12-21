@@ -3843,6 +3843,11 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("overhang_3_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_4_4_speed", 0));
         optgroup->append_line(line);
+        line = { L("Inward lean"), optgroup->get_option("overhang_inward_25_speed", 0).opt.tooltip };
+        line.label_path = "speed_settings_overhang_speed#speed";
+        line.append_option(optgroup->get_option("overhang_inward_25_speed", 0));
+        line.append_option(optgroup->get_option("overhang_inward_100_speed", 0));
+        optgroup->append_line(line);
         optgroup->append_separator();
         line = { L("Bridge"), L("Set speed for external and internal bridges") };
         line.label_path = "speed_settings_overhang_speed#bridge-speed";
