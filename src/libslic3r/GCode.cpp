@@ -9964,12 +9964,12 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             }
             
             ConfigOptionPercents         overhang_overlap_levels({90, 75, 50, 25, 13, 0});
-            // ORCA: Measured against the layer height, a wall's thresholds are how far it sticks out past the layer below:
+            // 3DKG: A wall's thresholds are measured against the layer height: how far it sticks out past the layer below,
             // 25%, 100%, 175% and 250% of the height of this layer, which can be more than the line width. The estimator
             // takes them as overlaps of the path width, negative past it. The speed blends from the wall speed at no
             // overhang, and with one level fewer the speeds below lose their last entry, so the fourth speed holds past
-            // the last threshold.
-            if (m_config.overhang_threshold_reference.value == OverhangThresholdReference::LayerHeight && is_perimeter(path.role())) {
+            // the last threshold. Bridges keep the line width thresholds above.
+            if (is_perimeter(path.role())) {
                 const double layer_height = m_layer->height;
                 auto overlap_at = [&path, layer_height](double share_of_layer_height) {
                     return 100. * (1. - share_of_layer_height * layer_height / path.width);

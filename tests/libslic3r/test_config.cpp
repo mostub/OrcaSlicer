@@ -2216,6 +2216,19 @@ TEST_CASE("A legacy precise wall loads as an outer wall overlap", "[Config]")
     CHECK_THAT(config.opt<ConfigOptionPercent>("outer_wall_overlap")->value, Catch::Matchers::WithinAbs(overlap, 1e-9));
 }
 
+TEST_CASE("Overhang thresholds stored as relative to the line width load as relative to the layer height", "[Config]")
+{
+    const std::string stored = GENERATE("line_width", "layer_height");
+    CAPTURE(stored);
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Disable };
+    config.set_deserialize("overhang_threshold_reference", stored, ctxt);
+    CHECK(ctxt.substitutions.empty());
+    CHECK(config.opt_enum<OverhangThresholdReference>("overhang_threshold_reference") == OverhangThresholdReference::LayerHeight);
+    CHECK(DynamicPrintConfig::full_print_config().opt_enum<OverhangThresholdReference>("overhang_threshold_reference") ==
+          OverhangThresholdReference::LayerHeight);
+}
+
 TEST_CASE("A loaded preset that chose the Arachne wall generator gets the classic one", "[Config]")
 {
     DynamicPrintConfig config;

@@ -2107,21 +2107,16 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
 
     // xgettext:no-c-format, no-boost-format
-    const char *overhang_speed_tooltip = L("Speeds for walls that overhang the layer below, by how much of their line width overhangs. "
-                                           "The speed blends from the wall speed at 10% to each speed in turn, and reaches each one at the "
-                                           "top of its range.\n"
-                                           "Above 87%, the last speed holds while \"Slow down for curled perimeters\" is on. Otherwise the "
-                                           "speed blends into the external bridge speed at 100%.\n"
-                                           "With \"Overhang thresholds relative to\" set to Layer height, the speeds apply instead where a "
-                                           "wall sticks out 25%, 100%, 175% and 250% of the layer height past the layer below, blending from "
-                                           "the wall speed at no overhang, and the last speed holds above 250%.\n"
+    const char *overhang_speed_tooltip = L("Speeds for walls that stick out past the layer below by 25%, 100%, 175% and 250% of the "
+                                           "height of the layer being printed. The speed blends from the wall speed at no overhang to "
+                                           "each speed in turn, and the last speed holds above 250%.\n"
                                            "A percentage is taken of the outer wall speed for outer walls, and of the inner wall speed for "
                                            "inner walls. 0 keeps the wall speed at that point.");
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
-    def->label = "10-25%";
+    def->label = "25%";
     def->category = L("Speed");
-    def->full_label = "10-25%";
+    def->full_label = "25%";
     def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
@@ -2131,9 +2126,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
-    def->label = "25-50%";
+    def->label = "100%";
     def->category = L("Speed");
-    def->full_label = "25-50%";
+    def->full_label = "100%";
     def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
@@ -2143,9 +2138,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
-    def->label = "50-75%";
+    def->label = "175%";
     def->category = L("Speed");
-    def->full_label = "50-75%";
+    def->full_label = "175%";
     def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
@@ -2155,9 +2150,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
-    def->label = "75-87%";
+    def->label = "250%";
     def->category = L("Speed");
-    def->full_label = "75-87%";
+    def->full_label = "250%";
     def->tooltip = overhang_speed_tooltip;
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
@@ -2166,22 +2161,18 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
+    // 3DKG: the overhang speed thresholds of walls are always measured against the layer height (GCode.cpp). The option
+    // is kept so that projects and profiles that store it load without a message; handle_legacy() reads every stored
+    // value as layer_height. It is not shown in the settings and has no label or tooltip of its own.
     def = this->add("overhang_threshold_reference", coEnum);
-    def->label = L("Overhang thresholds relative to");
     def->category = L("Speed");
-    // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("What the overhang speed thresholds are measured against.\n"
-                     " - Line width: the share of the wall's line width that overhangs the layer below, at 10%, 25%, 50% and 75%.\n"
-                     " - Layer height: how far the wall sticks out past the layer below, at 25%, 100%, 175% and 250% of the "
-                     "height of the layer being printed. Above 250%, the last speed holds. This applies to walls only; "
-                     "bridges keep the line width thresholds.");
     def->enum_keys_map = &ConfigOptionEnum<OverhangThresholdReference>::get_enum_values();
     def->enum_values.push_back("line_width");
     def->enum_values.push_back("layer_height");
     def->enum_labels.push_back(L("Line width"));
     def->enum_labels.push_back(L("Layer height"));
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<OverhangThresholdReference>(OverhangThresholdReference::LineWidth));
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionEnum<OverhangThresholdReference>(OverhangThresholdReference::LayerHeight));
 
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
@@ -10524,6 +10515,10 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         else if (opt_key == "imex_carriage_width_y")
             opt_key = "imex_nozzle_clearance_y";
     }
+
+    // 3DKG: the overhang speed thresholds of walls are always measured against the layer height.
+    if (opt_key == "overhang_threshold_reference")
+        value = "layer_height";
 
     // Ignore the following obsolete configuration keys:
     static std::set<std::string> ignore = {

@@ -209,7 +209,6 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"overhang_2_4_speed", "", 8},
        {"overhang_3_4_speed", "", 9},
        {"overhang_4_4_speed", "", 10},
-       {"overhang_threshold_reference", "", 10},
        {"bridge_speed", "", 11},
        {"bridge_volumetric_flow", "", 11},
        {"gap_infill_speed", "", 12},

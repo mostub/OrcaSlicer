@@ -803,8 +803,8 @@ TEST_CASE("Walls are slowed for the curled edges of the layer below them whichev
     }
 }
 
-// With overhang_threshold_reference = layer_height, GCode.cpp hands the estimator thresholds at 25%, 100%, 175% and
-// 250% of the layer height as overlaps of the path width, one level fewer than the speeds it passes.
+// For walls, GCode.cpp hands the estimator thresholds at 25%, 100%, 175% and 250% of the layer height as overlaps of
+// the path width, one level fewer than the speeds it passes.
 TEST_CASE("Overhang speed thresholds relative to the layer height reach past the line width", "[ExtrusionProcessor]")
 {
     // How far the 0.4mm wide wall sticks out past the layer below, and the speed it prints at with a 0.2mm layer:
