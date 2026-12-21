@@ -1,6 +1,7 @@
 #include "HeightShift.hpp"
 
 #include "libslic3r/AABBTreeLines.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/libslic3r.h"
@@ -213,6 +214,50 @@ ExtrusionPaths top_round_paths(const ExtrusionPaths &paths, const HeightShift &s
                 out.back().z_contoured = false;
             }
             out.back().polyline.points.push_back(flat(points[i]));
+        }
+    }
+    return out;
+}
+
+ExtrusionPaths clip_paths(const ExtrusionPaths &paths, const ExPolygons &area)
+{
+    ExtrusionPaths out;
+    for (const ExtrusionPath &path : paths) {
+        const Polyline polyline = path.polyline.to_polyline();
+        if (polyline.points.size() < 2)
+            continue;
+        // How far along the path a point of it lies, to bring the parts back into print order and direction.
+        std::vector<double> start(polyline.points.size(), 0.);
+        for (size_t i = 1; i < polyline.points.size(); ++i)
+            start[i] = start[i - 1] + (polyline.points[i] - polyline.points[i - 1]).cast<double>().norm();
+        auto position = [&](const Point &p) {
+            double best = std::numeric_limits<double>::max(), pos = 0.;
+            for (size_t i = 1; i < polyline.points.size(); ++i) {
+                const Vec2d  a = polyline.points[i - 1].cast<double>(), b = polyline.points[i].cast<double>();
+                const double t = along(a, b, p.cast<double>());
+                const double d = (a + (b - a).normalized() * t - p.cast<double>()).squaredNorm();
+                if ((b - a).squaredNorm() > 0. && d < best) {
+                    best = d;
+                    pos  = start[i - 1] + t;
+                }
+            }
+            return pos;
+        };
+        std::vector<std::pair<double, Polyline>> parts;
+        for (Polyline &part : intersection_pl(Polylines{ polyline }, area)) {
+            if (part.length() < scale_(path.width))
+                continue;
+            double begin = position(part.first_point()), end = position(part.last_point());
+            if (end < begin) {
+                part.reverse();
+                std::swap(begin, end);
+            }
+            parts.emplace_back(begin, std::move(part));
+        }
+        std::sort(parts.begin(), parts.end(), [](const auto &l, const auto &r) { return l.first < r.first; });
+        for (auto &[begin, part] : parts) {
+            out.push_back(path);
+            out.back().polyline = Polyline3(part);
         }
     }
     return out;

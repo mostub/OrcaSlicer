@@ -22,6 +22,7 @@
 #include "Line.hpp"
 #include "ObjectID.hpp"
 #include "Layer.hpp"
+#include "Surface.hpp"
 #include "Polygon.hpp"
 #include "Polyline.hpp"
 #include "PrintBase.hpp"
@@ -7880,7 +7881,7 @@ LayerResult GCode::process_layer(
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         // Then print perimeters of regions that has is_infill_first == true
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
-                        // 3DKG: the extra round on top of an object's last layer
+                        // 3DKG: the extra round along the top surfaces of the layer
                         gcode += this->extrude_top_round(print, by_region_specific, first_layer);
                     }
                     // ironing
@@ -8180,7 +8181,7 @@ LayerResult GCode::process_layer(
                         gcode += this->extrude_infill(print, by_region_specific, false);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, true);
-                        // 3DKG: the extra round on top of an object's last layer
+                        // 3DKG: the extra round along the top surfaces of the layer
                         gcode += this->extrude_top_round(print, by_region_specific, first_layer);
                         // ironing
                         gcode += this->extrude_infill(print, by_region_specific, true);
@@ -8676,7 +8677,9 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     bool enable_seam_slope = ((seam_scarf_type == SeamScarfType::External && !is_hole) || seam_scarf_type == SeamScarfType::All) &&
         !m_config.spiral_mode && !m_spiral_vase_layer && !m_config.belt_printer.value &&
         (loop.role() == erExternalPerimeter || (loop.role() == erPerimeter && m_config.seam_slope_inner_walls)) &&
-        layer_id() > 0;
+        layer_id() > 0 &&
+        // 3DKG: the extra round along a top surface prints a loop in parts, without a seam.
+        !(m_height_shift_top && m_height_shift_top_area != nullptr);
     const auto nozzle_diameter = EXTRUDER_CONFIG(nozzle_diameter);
     if (enable_seam_slope && m_config.seam_slope_conditional.value) {
         enable_seam_slope = loop.is_smooth(m_config.scarf_angle_threshold.value * M_PI / 180., nozzle_diameter);
@@ -8819,6 +8822,11 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
     // 3DKG: a sloped seam sets its own Z, so such a loop only counts as a wall under the walls after it.
     m_height_shift_ramped = this->shift_wall_heights(paths, true, !enable_seam_slope);
+    // 3DKG: the extra round leaves out a loop away from the top surfaces.
+    if (paths.empty()) {
+        m_outer_overhang_tag_pending = false;
+        return gcode;
+    }
     ScopeGuard reset_ramped([this] { m_height_shift_ramped = false; });
 
     if (!enable_seam_slope) {
@@ -8989,6 +8997,9 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
         shifted = multipath.paths;
     m_height_shift_ramped = this->shift_wall_heights(shifted, false);
     ScopeGuard reset_ramped([this] { m_height_shift_ramped = false; });
+    // 3DKG: the extra round leaves out a wall away from the top surfaces.
+    if (m_height_shift_top && shifted.empty())
+        return gcode;
 
     for (const ExtrusionPath &path : shifted.empty() ? multipath.paths : shifted){
         gcode += this->_extrude(path, description, speed);
@@ -9032,8 +9043,12 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
     ExtrusionPaths shifted;
     if (m_height_shift.walls > 0. && !path.is_force_no_extrusion())
         shifted.push_back(path);
+    // 3DKG: the extra round leaves out a wall away from the top surfaces, and moves without extrusion.
+    const bool to_shift = !shifted.empty();
     m_height_shift_ramped = this->shift_wall_heights(shifted, false);
     std::string gcode;
+    if (m_height_shift_top && (!to_shift || shifted.empty()))
+        return gcode;
     if (shifted.empty())
         gcode = this->_extrude(path, description, speed);
     for (const ExtrusionPath &piece : shifted)
@@ -9092,6 +9107,12 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
             // This behaviour is same with cura
             // 3DKG: walls shifted below the layer height are printed before its infill, all of them in the first call.
             m_height_shift = is_first_layer ? HeightShift{} : this->height_shift();
+            if (m_height_shift_top && m_layer->upper_layer != nullptr) {
+                const size_t id = size_t(&region - &by_region.front());
+                if (id >= m_height_shift_top_areas.size() || m_height_shift_top_areas[id].empty())
+                    continue;
+                m_height_shift_top_area = &m_height_shift_top_areas[id];
+            }
             const bool should_print = m_height_shift_top ? m_height_shift.walls > 0. && !is_infill_first && !unsupported_loops_only
                 : m_height_shift.walls > 0. ? !is_infill_first && !unsupported_loops_only
                 : is_first_layer ? !is_infill_first
@@ -9172,9 +9193,12 @@ bool GCode::shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_rais
     const bool raised   = !gap_fill && may_raise && raise_overlapping_sections(paths, closed, m_height_shift, m_height_shift_printed);
     if (!gap_fill)
         append_printed_lines(paths, m_height_shift_printed);
-    // The extra round lays the same lines flat at the layer height, with what they left out.
+    // The extra round lays the same lines flat at the layer height, with what they left out; below an object's last
+    // layer only along its top surfaces.
     if (m_height_shift_top) {
         paths = top_round_paths(paths, m_height_shift, m_layer->height);
+        if (m_height_shift_top_area != nullptr)
+            paths = clip_paths(paths, *m_height_shift_top_area);
         return false;
     }
     return raised;
@@ -9182,10 +9206,41 @@ bool GCode::shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_rais
 
 std::string GCode::extrude_top_round(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool is_first_layer)
 {
-    if (is_first_layer || m_layer == nullptr || m_layer->upper_layer != nullptr)
+    if (is_first_layer || m_layer == nullptr)
         return {};
+    // On an object's last layer the round runs along all its walls. Below it, on a layer with a top surface, along the
+    // walls that border it: those within the width of the walls of the top surface, as far as the layer above leaves
+    // them uncovered, by a quarter of the outer wall's width. The top surface is that of the slices, which keep it
+    // without a top shell too.
+    m_height_shift_top_areas.clear();
+    if (m_layer->upper_layer != nullptr) {
+        bool any = false;
+        for (const LayerRegion *layerm : m_layer->regions()) {
+            ExPolygons top;
+            for (const Surface &surface : layerm->slices.surfaces)
+                if (surface.surface_type == stTop)
+                    top.push_back(surface.expolygon);
+            if (top.empty())
+                continue;
+            const int     id     = layerm->region().print_region_id();
+            const coord_t outer  = layerm->flow(frExternalPerimeter).scaled_width();
+            const coord_t inner  = layerm->flow(frPerimeter).scaled_width();
+            const int     loops  = std::max(1, layerm->region().config().wall_loops.value);
+            const float   band   = float(outer + loops * inner);
+            if (size_t(id) >= m_height_shift_top_areas.size())
+                m_height_shift_top_areas.resize(id + 1);
+            m_height_shift_top_areas[id] = diff_ex(offset_ex(top, band), offset_ex(m_layer->upper_layer->lslices, -0.25f * outer));
+            any |= !m_height_shift_top_areas[id].empty();
+        }
+        if (!any)
+            return {};
+    }
     m_height_shift_top = true;
-    ScopeGuard reset_top([this] { m_height_shift_top = false; });
+    ScopeGuard reset_top([this] {
+        m_height_shift_top      = false;
+        m_height_shift_top_area = nullptr;
+        m_height_shift_top_areas.clear();
+    });
     return this->extrude_perimeters(print, by_region, is_first_layer, false);
 }
 

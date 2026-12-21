@@ -40,13 +40,22 @@ change, unlike Z anti-aliasing. `GCode/HeightShift.cpp` finds the sections and b
 
 A loop with a sloped seam sets its own Z and is not raised; it still counts as a wall under the walls after it.
 
-## The last layer
+## The top surfaces
 
-Shifted walls leave the top of an object short by their depth. After the infill of an object's last layer,
-`GCode::extrude_top_round()` prints its walls once more, flat at the layer height, each part with the share of its
-extrusion it lay below it: A + B on the wall level, A on the overlap level, what lies between on a ramp
-(`top_round_paths()`). The infill already lies at the layer height and is not printed again. The round writes no
-layer change, so it is part of the last layer.
+Shifted walls leave the top of an object short by their depth, and so the edge of every top surface: the top of the
+object, and a step or a slope further down. After the infill of a layer with a top surface, `GCode::extrude_top_round()`
+prints its walls once more, flat at the layer height, each part with the share of its extrusion it lay below it:
+A + B on the wall level, A on the overlap level, what lies between on a ramp (`top_round_paths()`). The infill already
+lies at the layer height and is not printed again. The round writes no layer change, so it is part of the layer.
+
+On an object's last layer the round runs along all its walls. On a layer below it, only along the walls that border a
+top surface (a surface of type `stTop` in the region's slices, which keep it without a top shell too; the layers of
+the top shell below it have none): `clip_paths()` keeps the
+parts of a wall within the width of the region's walls of its top surfaces, the outer wall's and one inner wall's for
+each wall loop, and outside the layer above shrunk by a quarter of the outer wall's width. A wall the layer above goes
+on over keeps its depth, so the walls above it stand on it as on any other layer; a part shorter than its width is left
+out. Such a loop is printed in parts, without a sloped seam. A layer without a top surface gets no round, and neither
+does one without a height shift.
 
 The layer change marker is written once per layer as before, so the preview, the layer count and the time
 estimate see one layer; the Z moves inside it are ordinary moves.
@@ -60,8 +69,8 @@ leaves the overlap level, inside one path, and the path keeps the role of its wa
 cooling and every other setting that depends on the role are therefore those of the outer or inner wall the part
 belongs to, and the G-code without the shift has no such type. The G-code processor takes a height-shifted line as
 that wall where the role matters to it, for the seam marker and the line width; it adds no other behaviour. The ramps
-and the walls on the wall level keep their own type, and so does the extra round of the last layer, which lies flat
-at the layer height.
+and the walls on the wall level keep their own type, and so does the extra round on a top surface, which lies
+flat at the layer height.
 
 `erHeightShifted` comes after `erMixed` and `EGCodeExtrusionRole::HeightShifted` after `Mixed`, so the values of the
 other roles stay as they were.

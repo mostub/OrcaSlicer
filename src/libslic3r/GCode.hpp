@@ -2,6 +2,7 @@
 #define slic3r_GCode_hpp_
 
 #include "ExtrusionEntity.hpp"
+#include "ExPolygon.hpp"
 #include "Polygon.hpp"
 #include "Config.hpp"
 #include "Print.hpp"
@@ -45,6 +46,7 @@
 #include <unordered_map>
 #include <optional>
 #include <set>
+#include <vector>
 #include <string>
 #include <cfloat>
 #include <vector>
@@ -679,8 +681,8 @@ protected:
     // 3DKG: in the wall pass of a shifted layer, raises the overlapping sections of a wall unless it may not, and keeps
     // its lines for the walls after it. Returns whether it raised any.
     bool            shift_wall_heights(ExtrusionPaths &paths, bool closed, bool may_raise = true);
-    // 3DKG: on the last layer of an object with a height shift, the walls once more at the layer height with the share of
-    // their extrusion they lay below it, after its infill.
+    // 3DKG: on a layer with a top surface and a height shift, the walls along it once more at the layer height with the
+    // share of their extrusion they lay below it, after its infill; on an object's last layer all its walls.
     std::string     extrude_top_round(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer);
     std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
@@ -874,8 +876,11 @@ protected:
     HeightShift                         m_height_shift;
     Lines                               m_height_shift_printed;
     bool                                m_height_shift_ramped { false };
-    // 3DKG: the walls being extruded are the extra round on top of an object's last layer.
+    // 3DKG: the walls being extruded are the extra round on a layer with a top surface, and below an object's last layer
+    // the area of each print region they are kept to, and that of the region being extruded.
     bool                                m_height_shift_top { false };
+    std::vector<ExPolygons>             m_height_shift_top_areas;
+    const ExPolygons*                   m_height_shift_top_area { nullptr };
     // m_layer is an object layer and it is being printed over raft surface.
     bool                                m_object_layer_over_raft;
     //double                              m_volumetric_speed;

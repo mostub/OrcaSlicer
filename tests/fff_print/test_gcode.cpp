@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -1574,6 +1575,86 @@ TEST_CASE("The height shift ends an object with the walls once more at the top w
     REQUIRE(mm_round[1] > 0.);
     CHECK_THAT((e_round[0] / mm_round[0]) / (e_pass[0] / mm_pass[0]), Catch::Matchers::WithinRel(0.75, 0.01));
     CHECK_THAT((e_round[1] / mm_round[1]) / (e_pass[1] / mm_pass[1]), Catch::Matchers::WithinRel(0.5, 0.01));
+}
+
+TEST_CASE("The height shift closes every top surface with an extra round along its walls", "[GCode]")
+{
+    // A 20 x 10 mm base 2 mm tall with a 10 x 10 mm block on its left half up to 4 mm, at 0.2 mm layers. Layer 10, at
+    // 2 mm, has a top surface on the right half of the base: after its infill the walls along it run once more at its
+    // height, and only there, not under the block. The layers of the top shell below it, the other layers of the
+    // base and of the block have no such round; the last layer has its own test. Without a height shift no wall
+    // follows the infill. Without a top shell and at 100% infill the top surface gets the round all the same.
+    const auto [overlap, walls, top_shell_layers, density] = GENERATE(table<const char *, const char *, const char *, const char *>(
+        { { "50%", "25%", "3", "20%" }, { "50%", "25%", "0", "100%" }, { "0%", "0%", "3", "20%" } }));
+    const bool shifted = std::string(walls) != "0%";
+    CAPTURE(overlap, walls, top_shell_layers, density);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "wall_sequence", "inner wall/outer wall" },
+        { "top_shell_layers", top_shell_layers },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", density },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "height_shift_overlap", overlap },
+        { "height_shift_walls", walls },
+    });
+    TriangleMesh part = make_cube(20., 10., 2.);
+    TriangleMesh block = make_cube(10., 10., 2.);
+    block.translate(0.f, 0.f, 2.f);
+    part.merge(block);
+    const std::string output = Test::slice({ part }, config);
+
+    const std::string &role_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    const std::string &layer_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change);
+    ExtrusionRole role  = erNone;
+    int           layer = 0;
+    bool          infill_done = false;
+    // The left edge of the base, from the walls of layer 10 before its infill, and the walls after an infill.
+    double        min_x = std::numeric_limits<double>::max(), round_min_x = std::numeric_limits<double>::max(), round_mm = 0.;
+    size_t        walls_after_infill_elsewhere = 0;
+    GCodeReader   parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment() == layer_tag) {
+            ++layer;
+            infill_done = false;
+        } else if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (layer < 2 || layer == 20 || !line.extruding(self) || line.dist_XY(self) <= EPSILON)
+            return;
+        if (is_infill(role))
+            infill_done = true;
+        if (role != erExternalPerimeter && role != erPerimeter && role != erHeightShifted)
+            return;
+        const double z = line.has(Z) ? line.new_Z(self) : self.z();
+        if (!infill_done) {
+            if (layer == 10)
+                min_x = std::min({ min_x, double(self.x()), double(line.new_X(self)) });
+            return;
+        }
+        if (layer != 10) {
+            ++walls_after_infill_elsewhere;
+            return;
+        }
+        CHECK_THAT(z, Catch::Matchers::WithinAbs(2., 1e-3));
+        round_min_x = std::min({ round_min_x, double(self.x()), double(line.new_X(self)) });
+        round_mm += line.dist_XY(self);
+    });
+    CHECK(layer == 20);
+    CHECK(walls_after_infill_elsewhere == 0);
+    if (shifted) {
+        // The walls along three sides of the right half, 10 + 10 + 10 mm for each of the two.
+        CHECK(round_mm > 40.);
+        CHECK(round_min_x > min_x + 9.);
+    } else
+        CHECK(round_mm == 0.);
 }
 
 TEST_CASE("The overlap threshold decides which walls rise", "[GCode]")
