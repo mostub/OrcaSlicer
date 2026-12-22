@@ -39267,3 +39267,64 @@ msgstr "Wandbereich: Radiergummi"
 # AI Translated
 msgid "Available while a painting gizmo is open: supports, seam, wall zone or color painting."
 msgstr "Verfügbar, solange ein Malwerkzeug geöffnet ist: Stützen, Naht, Wandbereiche oder Farben."
+
+# AI Translated
+msgid "Painted zones"
+msgstr "Bemalte Bereiche"
+
+# AI Translated
+msgid "Speed of walls painted green"
+msgstr "Geschwindigkeit grün bemalter Wände"
+
+# AI Translated
+msgid "X-Y compensation of walls painted green"
+msgstr "X-Y-Kompensation grün bemalter Wände"
+
+# AI Translated
+msgid "Speed of walls painted blue"
+msgstr "Geschwindigkeit blau bemalter Wände"
+
+# AI Translated
+msgid "X-Y compensation of walls painted blue"
+msgstr "X-Y-Kompensation blau bemalter Wände"
+
+# AI Translated
+msgid "Speed of walls painted red"
+msgstr "Geschwindigkeit rot bemalter Wände"
+
+# AI Translated
+msgid "X-Y compensation of walls painted red"
+msgstr "X-Y-Kompensation rot bemalter Wände"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "The walls painted in this color print at this share of the speed they would print at without the paint, overhang speeds included: 50% halves it, 100% leaves it as it is. Values above 100% have no effect on the slow first layers, on scarf joints and where resonance avoidance slows a wall down."
+msgstr "Die in dieser Farbe bemalten Wände drucken mit diesem Anteil der Geschwindigkeit, die sie ohne Bemalung hätten, auch an Überhängen: 50% halbiert sie, 100% ändert nichts. Werte über 100% wirken nicht auf den langsamen ersten Schichten, an Schrägnähten und dort, wo die Resonanzvermeidung eine Wand bremst."
+
+# AI Translated
+msgid "Moves the walls painted in this color, in addition to the X-Y contour compensation. Positive values move the wall away from the material, so an outer contour grows and a hole gets smaller. Negative values move it into the material, so an outer contour shrinks and a hole gets bigger. Each wall moves by this value, so the diameter of a painted hole changes by twice the value. At the edge of the paint the shift ramps up inside the paint, over 10 times its value: 0.1 mm takes 1 mm."
+msgstr "Verschiebt die in dieser Farbe bemalten Wände, zusätzlich zur X-Y-Konturkompensation. Plus schiebt die Wand vom Material weg: Eine Außenkontur wird größer, ein Loch wird kleiner. Minus schiebt sie ins Material hinein: Eine Außenkontur wird kleiner, ein Loch wird größer. Jede Wand wandert um diesen Wert, der Durchmesser eines bemalten Lochs ändert sich also um das Doppelte. Am Rand der Bemalung läuft die Verschiebung innerhalb der bemalten Fläche an, auf dem 10-fachen ihres Werts: Bei 0,1 mm sind das 1 mm."
+
+# AI Translated
+msgid "Speed, green"
+msgstr "Geschwindigkeit Grün"
+
+# AI Translated
+msgid "Speed, blue"
+msgstr "Geschwindigkeit Blau"
+
+# AI Translated
+msgid "Speed, red"
+msgstr "Geschwindigkeit Rot"
+
+# AI Translated
+msgid "X-Y compensation, green"
+msgstr "X-Y-Kompensation Grün"
+
+# AI Translated
+msgid "X-Y compensation, blue"
+msgstr "X-Y-Kompensation Blau"
+
+# AI Translated
+msgid "X-Y compensation, red"
+msgstr "X-Y-Kompensation Rot"

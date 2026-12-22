@@ -57,6 +57,14 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
                                                               IncludeTopAndBottomLayers                                        include_top_and_bottom_layers,
                                                               const std::function<void()>                                     &throw_on_cancel_callback);
 
+// 3DKG: The contours of the merged slices of each layer, split by the state painted on them, without a segmentation of the area
+// inside. Empty for a layer without paint. Facets tilted less than min_tilt_deg to the bed count as not painted.
+std::vector<std::vector<ColoredLines>> painted_contours(const PrintObject                                               &print_object,
+                                                        const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                        size_t                                                           num_facets_states,
+                                                        float                                                            min_tilt_deg,
+                                                        const std::function<void()>                                     &throw_on_cancel_callback);
+
 // Returns multi-material segmentation based on painting in multi-material segmentation gizmo
 std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
 

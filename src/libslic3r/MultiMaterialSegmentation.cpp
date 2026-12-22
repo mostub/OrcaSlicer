@@ -2206,17 +2206,20 @@ static ExPolygons segmentation_input_expolygons(const ExPolygons &slices)
     return remove_duplicates(expolygons_simplify(offset_ex(ex_polygons, -10.f * float(SCALED_EPSILON)), 5 * SCALED_EPSILON), scaled<coord_t>(0.01), PI/6);
 }
 
-// Splits each layer by the state of the nearest painted part of its contour, after projecting the painted facets of painted_volumes onto the contours.
-static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(const PrintObject                                               &print_object,
-                                                                               const std::vector<ExPolygons>                                   &input_expolygons,
-                                                                               const std::vector<BoundingBox>                                  &layer_bboxes,
-                                                                               const std::vector<const ModelVolume *>                          &painted_volumes,
-                                                                               const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
-                                                                               const size_t                                                     num_facets_states,
-                                                                               const std::function<void()>                                     &throw_on_cancel_callback)
+// Projects the painted facets of painted_volumes onto the contours of each layer. Empty for a layer no facet is projected on.
+// Facets tilted less than min_tilt_deg to the bed are left out.
+static std::vector<std::vector<ColoredLines>> project_painted_facets(const PrintObject                                               &print_object,
+                                                                     const std::vector<ExPolygons>                                   &input_expolygons,
+                                                                     const std::vector<BoundingBox>                                  &layer_bboxes,
+                                                                     const std::vector<const ModelVolume *>                          &painted_volumes,
+                                                                     const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                                     const size_t                                                     num_facets_states,
+                                                                     const float                                                      min_tilt_deg,
+                                                                     const std::function<void()>                                     &throw_on_cancel_callback)
 {
     const size_t                          num_layers = input_expolygons.size();
-    std::vector<std::vector<ExPolygons>>  segmented_regions(num_layers, std::vector<ExPolygons>(num_facets_states));
+    std::vector<std::vector<ColoredLines>> colored_contours(num_layers);
+    const float                            flat_limit = min_tilt_deg > 0.f ? std::cos(float(Geometry::deg2rad(min_tilt_deg))) + 1e-5f : 2.f;
     std::vector<std::vector<PaintedLine>> painted_lines(num_layers);
     std::array<std::mutex, 64>            painted_lines_mutex;
     std::vector<EdgeGrid::Grid>           edge_grids(num_layers);
@@ -2246,7 +2249,7 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
     const Transform3d object_trafo = print_object.trafo_sliced();
     for (const ModelVolume *mv : painted_volumes) {
         const ModelVolumeFacetsInfo facets_info = extract_facets_info(*mv);
-        tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &object_trafo, &facets_info, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+        tbb::parallel_for(tbb::blocked_range<size_t>(1, num_facets_states), [&mv, &object_trafo, flat_limit, &facets_info, &layers, &edge_grids, &painted_lines, &painted_lines_mutex, &input_expolygons, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
             for (size_t extruder_idx = range.begin(); extruder_idx < range.end(); ++extruder_idx) {
                 throw_on_cancel_callback();
                 const indexed_triangle_set custom_facets = facets_info.facets_annotation.get_facets(*mv, EnforcerBlockerType(extruder_idx));
@@ -2254,7 +2257,7 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                     continue;
 
                 const Transform3f tr = (object_trafo * mv->get_matrix()).cast<float>();
-                tbb::parallel_for(tbb::blocked_range<size_t>(0, custom_facets.indices.size()), [&tr, &custom_facets, &layers, &edge_grids, &input_expolygons, &painted_lines, &painted_lines_mutex, &extruder_idx](const tbb::blocked_range<size_t> &range) {
+                tbb::parallel_for(tbb::blocked_range<size_t>(0, custom_facets.indices.size()), [&tr, flat_limit, &custom_facets, &layers, &edge_grids, &input_expolygons, &painted_lines, &painted_lines_mutex, &extruder_idx](const tbb::blocked_range<size_t> &range) {
                     for (size_t facet_idx = range.begin(); facet_idx < range.end(); ++facet_idx) {
                         float min_z = std::numeric_limits<float>::max();
                         float max_z = std::numeric_limits<float>::lowest();
@@ -2267,6 +2270,8 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                         }
 
                         if (is_equal(min_z, max_z))
+                            continue;
+                        if (std::abs((facet[1] - facet[0]).cross(facet[2] - facet[0]).normalized().z()) > flat_limit)
                             continue;
 
                         // Sort the vertices by z-axis for simplification of projected_facet on slices
@@ -2338,8 +2343,7 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - painted layers count: "
                              << std::count_if(painted_lines.begin(), painted_lines.end(), [](const std::vector<PaintedLine> &pl) { return !pl.empty(); });
 
-    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - layers segmentation in parallel - begin";
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_expolygons, &painted_lines, &segmented_regions, &num_facets_states, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_expolygons, &painted_lines, &colored_contours, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
             if (!painted_lines[layer_idx].empty()) {
@@ -2353,12 +2357,45 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                 export_painted_lines_to_svg(debug_out_path("1-mm-painted-lines-post-processed-%d-%d.svg", layer_idx, iRun), post_processed_painted_lines, input_expolygons[layer_idx]);
 #endif // MM_SEGMENTATION_DEBUG_PAINTED_LINES
 
-                std::vector<ColoredLines> color_poly = colorize_contours(edge_grids[layer_idx].contours(), post_processed_painted_lines);
+                colored_contours[layer_idx] = colorize_contours(edge_grids[layer_idx].contours(), post_processed_painted_lines);
 
 #ifdef MM_SEGMENTATION_DEBUG_COLORIZED_POLYGONS
-                export_colorized_polygons_to_svg(debug_out_path("2-mm-colorized_polygons-%d-%d.svg", layer_idx, iRun), color_poly, input_expolygons[layer_idx]);
+                export_colorized_polygons_to_svg(debug_out_path("2-mm-colorized_polygons-%d-%d.svg", layer_idx, iRun), colored_contours[layer_idx], input_expolygons[layer_idx]);
 #endif // MM_SEGMENTATION_DEBUG_COLORIZED_POLYGONS
+            }
+        }
+    }); // end of parallel_for
 
+#ifdef MM_SEGMENTATION_DEBUG
+    ++iRun;
+#endif // MM_SEGMENTATION_DEBUG
+
+    return colored_contours;
+}
+
+// Splits each layer by the state of the nearest painted part of its contour, after projecting the painted facets of painted_volumes onto the contours.
+static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(const PrintObject                                               &print_object,
+                                                                               const std::vector<ExPolygons>                                   &input_expolygons,
+                                                                               const std::vector<BoundingBox>                                  &layer_bboxes,
+                                                                               const std::vector<const ModelVolume *>                          &painted_volumes,
+                                                                               const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                                               const size_t                                                     num_facets_states,
+                                                                               const std::function<void()>                                     &throw_on_cancel_callback)
+{
+    const size_t                                 num_layers = input_expolygons.size();
+    std::vector<std::vector<ExPolygons>>         segmented_regions(num_layers, std::vector<ExPolygons>(num_facets_states));
+    const std::vector<std::vector<ColoredLines>> colored_contours = project_painted_facets(print_object, input_expolygons, layer_bboxes, painted_volumes, extract_facets_info,
+                                                                                           num_facets_states, 0.f, throw_on_cancel_callback);
+
+#ifdef MM_SEGMENTATION_DEBUG
+    static int iRun = 0;
+#endif // MM_SEGMENTATION_DEBUG
+
+    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - layers segmentation in parallel - begin";
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&input_expolygons, &colored_contours, &segmented_regions, &num_facets_states, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
+            throw_on_cancel_callback();
+            if (const std::vector<ColoredLines> &color_poly = colored_contours[layer_idx]; !color_poly.empty()) {
                 assert(!color_poly.empty());
                 assert(!color_poly.front().empty());
                 // Each island (an ExPolygon with its holes) is segmented on its own. Any point of an island is closer to
@@ -2427,24 +2464,18 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
     return segmented_regions;
 }
 
-std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
-                                                              const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
-                                                              const size_t                                                     num_facets_states,
-                                                              const float                                                      segmentation_max_width,
-                                                              const float                                                      segmentation_interlocking_depth,
-                                                              const bool                                                       segmentation_interlocking_beam,
-                                                              const IncludeTopAndBottomLayers                                  include_top_and_bottom_layers,
-                                                              const std::function<void()>                                     &throw_on_cancel_callback)
+struct SegmentationInput
 {
-    const size_t                          num_layers    = print_object.layers().size();
-    const ConstLayerPtrsAdaptor           layers = print_object.layers();
-    std::vector<ExPolygons>               input_expolygons(num_layers);
+    std::vector<ExPolygons>          expolygons;
+    std::vector<BoundingBox>         bboxes;
+    std::vector<const ModelVolume *> model_parts;
+};
 
-    throw_on_cancel_callback();
-
-#ifdef MM_SEGMENTATION_DEBUG
-    static int iRun = 0;
-#endif // MM_SEGMENTATION_DEBUG
+static SegmentationInput segmentation_input(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback)
+{
+    const size_t                num_layers = print_object.layers().size();
+    const ConstLayerPtrsAdaptor layers     = print_object.layers();
+    std::vector<ExPolygons>     input_expolygons(num_layers);
 
     // Merge all regions and remove small holes
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Slices preprocessing in parallel - Begin";
@@ -2457,9 +2488,6 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
                     slices.push_back(surface.expolygon);
             input_expolygons[layer_idx] = segmentation_input_expolygons(slices);
 
-#ifdef MM_SEGMENTATION_DEBUG_INPUT
-            export_processed_input_expolygons_to_svg(debug_out_path("mm-input-%d-%d.svg", layer_idx, iRun), layers[layer_idx]->regions(), input_expolygons[layer_idx]);
-#endif // MM_SEGMENTATION_DEBUG_INPUT
         }
     }); // end of parallel_for
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - Slices preprocessing in parallel - End";
@@ -2475,6 +2503,35 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
     for (const ModelVolume *mv : print_object.model_object()->volumes)
         if (mv->is_model_part())
             model_parts.push_back(mv);
+    return {std::move(input_expolygons), std::move(layer_bboxes), std::move(model_parts)};
+}
+
+std::vector<std::vector<ColoredLines>> painted_contours(const PrintObject                                               &print_object,
+                                                        const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                        const size_t                                                     num_facets_states,
+                                                        const float                                                      min_tilt_deg,
+                                                        const std::function<void()>                                     &throw_on_cancel_callback)
+{
+    const auto [input_expolygons, layer_bboxes, model_parts] = segmentation_input(print_object, throw_on_cancel_callback);
+    return project_painted_facets(print_object, input_expolygons, layer_bboxes, model_parts, extract_facets_info, num_facets_states, min_tilt_deg, throw_on_cancel_callback);
+}
+
+std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
+                                                              const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
+                                                              const size_t                                                     num_facets_states,
+                                                              const float                                                      segmentation_max_width,
+                                                              const float                                                      segmentation_interlocking_depth,
+                                                              const bool                                                       segmentation_interlocking_beam,
+                                                              const IncludeTopAndBottomLayers                                  include_top_and_bottom_layers,
+                                                              const std::function<void()>                                     &throw_on_cancel_callback)
+{
+    throw_on_cancel_callback();
+
+#ifdef MM_SEGMENTATION_DEBUG
+    static int iRun = 0;
+#endif // MM_SEGMENTATION_DEBUG
+
+    const auto [input_expolygons, layer_bboxes, model_parts] = segmentation_input(print_object, throw_on_cancel_callback);
     std::vector<std::vector<ExPolygons>> segmented_regions = segment_layers_by_painted_contours(print_object, input_expolygons, layer_bboxes, model_parts,
                                                                                                extract_facets_info, num_facets_states, throw_on_cancel_callback);
     throw_on_cancel_callback();

@@ -2335,3 +2335,31 @@ TEST_CASE("A filament profile does not take the process shrinkage", "[Config]")
     config.handle_legacy_composite();
     CHECK_FALSE(config.has("shrinkage_compensation_xy"));
 }
+
+TEST_CASE("The settings of the painted wall zones change nothing by default and are limited", "[Config]")
+{
+    const std::string color = GENERATE("green", "blue", "red");
+    const std::string speed = "wall_zone_" + color + "_speed", shift = "wall_zone_" + color + "_xy_compensation";
+    CAPTURE(color);
+    const DynamicPrintConfig defaults = DynamicPrintConfig::full_print_config();
+    CHECK(defaults.option<ConfigOptionPercent>(speed)->value == 100.);
+    CHECK(defaults.opt_float(shift) == 0.);
+    const std::vector<std::string> &process_keys = Preset::print_options();
+    CHECK(std::find(process_keys.begin(), process_keys.end(), speed) != process_keys.end());
+    CHECK(std::find(process_keys.begin(), process_keys.end(), shift) != process_keys.end());
+
+    auto refused = [&defaults](const std::string &key, double value) {
+        FullPrintConfig config;
+        config.apply(defaults, true);
+        config.set_deserialize_strict(key, std::to_string(value));
+        return validate(config).count(key) > 0;
+    };
+    CHECK_FALSE(refused(speed, 10.));
+    CHECK_FALSE(refused(speed, 300.));
+    CHECK(refused(speed, 9.));
+    CHECK(refused(speed, 301.));
+    CHECK_FALSE(refused(shift, 1.));
+    CHECK_FALSE(refused(shift, -1.));
+    CHECK(refused(shift, 1.01));
+    CHECK(refused(shift, -1.01));
+}

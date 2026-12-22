@@ -508,6 +508,8 @@ set(lisbslic3r_sources
     SlicingAdaptive.hpp
     SlopeCompensation.cpp
     SlopeCompensation.hpp
+    WallZones.cpp
+    WallZones.hpp
     Slicing.cpp
     Slicing.hpp
     SourceDateEpoch.cpp

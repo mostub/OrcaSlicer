@@ -3,6 +3,7 @@
 
 // This algorithm is copied from PrusaSlicer, original author is Pavel Mikus(pavel.mikus.mail@seznam.cz)
 
+#include "../WallZones.hpp"
 #include "../AABBTreeLines.hpp"
 //#include "../SupportSpotsGenerator.hpp"
 #include "../libslic3r.h"
@@ -31,6 +32,7 @@
 #include <numeric>
 #include <unordered_map>
 #include <utility>
+#include <optional>
 #include <vector>
 
 namespace Slic3r {
@@ -509,6 +511,59 @@ struct ProcessedPoint
     // Whether curled lines of the layer below slow the piece starting here down.
     bool slowed_for_curled_edges = false;
 };
+
+// 3DKG: Splits the path at the borders of the painted wall zones and scales the speed of each piece by the share of its zone.
+// Returns the share when the whole path has the same one, which leaves the path unsplit.
+inline std::optional<double> apply_wall_zone_speeds(std::vector<ProcessedPoint> &points, const WallZoneMap &zones, const WallZoneValues &shares)
+{
+    constexpr double sample_spacing   = 0.25; // mm
+    constexpr double border_tolerance = 0.01; // mm
+    std::vector<ProcessedPoint> out;
+    out.reserve(points.size() + 8);
+    double first_share = 1., share = 1.;
+    bool   uniform = true;
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        const ProcessedPoint &from = points[i], &to = points[i + 1];
+        const Vec2d  a = unscaled(from.p).head<2>(), b = unscaled(to.p).head<2>();
+        const double length  = (b - a).norm();
+        const int    samples = std::max(1, int(std::ceil(length / sample_spacing)));
+        auto share_at = [&](double t) { return shares[zones.zone_at(a + (b - a) * t)]; };
+        double t_before = 0.5 / samples;
+        share           = share_at(t_before);
+        if (i == 0)
+            first_share = share;
+        uniform = uniform && share == first_share;
+        ProcessedPoint start = from;
+        for (int k = 1; k < samples; ++k) {
+            const double t = (k + 0.5) / samples, next_share = share_at(t);
+            if (next_share != share) {
+                uniform = false;
+                double low = t_before, high = t;
+                while ((high - low) * length > border_tolerance) {
+                    const double middle = 0.5 * (low + high);
+                    (share_at(middle) == share ? low : high) = middle;
+                }
+                ProcessedPoint border = from;
+                border.p = from.p + Point3(((to.p - from.p).cast<double>() * (0.5 * (low + high))).array().round().matrix().cast<coord_t>().eval());
+                // The overhang fan runs on a piece whose two ends need it. Both pieces keep the state of the undivided one.
+                border.overlap = std::max(from.overlap, to.overlap);
+                start.speed    = float(from.speed * share);
+                out.emplace_back(start);
+                start = border;
+                share = next_share;
+            }
+            t_before = t;
+        }
+        start.speed = float(from.speed * share);
+        out.emplace_back(start);
+    }
+    if (points.empty())
+        return 1.;
+    out.emplace_back(points.back());
+    out.back().speed = float(points.back().speed * share);
+    points = std::move(out);
+    return uniform ? std::optional<double>(first_share) : std::nullopt;
+}
 
 class ExtrusionQualityEstimator
 {

@@ -117,6 +117,8 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"xy_slope_compensation_25", "",6}, {"xy_slope_compensation_100", "",6},
                     {"xy_slope_compensation_175", "",6}, {"xy_slope_compensation_250", "",6},
                     {"xy_slope_compensation_inward_25", "",6}, {"xy_slope_compensation_inward_100", "",6},
+                    {"wall_zone_green_speed", "",6}, {"wall_zone_blue_speed", "",6}, {"wall_zone_red_speed", "",6},
+                    {"wall_zone_green_xy_compensation", "",6}, {"wall_zone_blue_xy_compensation", "",6}, {"wall_zone_red_xy_compensation", "",6},
                     {"elefant_foot_compensation", "",7},
                     {"make_overhang_printable_angle","", 8},{"make_overhang_printable_hole_size","",9}, {"wall_sequence","",10},
                     {"precise_z_height", "",10}
@@ -263,6 +265,8 @@ std::vector<SimpleSettingData> SettingsFactory::get_visible_options(const std::s
         "layer_height", "initial_layer_print_height", "adaptive_layer_height", "seam_position", "xy_hole_compensation", "xy_contour_compensation",
         "xy_slope_compensation_25", "xy_slope_compensation_100", "xy_slope_compensation_175", "xy_slope_compensation_250",
         "xy_slope_compensation_inward_25", "xy_slope_compensation_inward_100",
+        "wall_zone_green_speed", "wall_zone_blue_speed", "wall_zone_red_speed",
+        "wall_zone_green_xy_compensation", "wall_zone_blue_xy_compensation", "wall_zone_red_xy_compensation",
         "elefant_foot_compensation", "support_line_width",
         //Support
         "enable_support", "support_type", "support_threshold_angle", "support_threshold_overlap", "support_on_build_plate_only", "support_critical_regions_only", "enforce_support_layers",

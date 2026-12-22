@@ -9166,6 +9166,82 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 
+    // 3DKG: The walls painted with the paint tool for wall zones.
+    // xgettext:no-c-format, no-boost-format
+    const char *wall_zone_speed_tooltip = L("The walls painted in this color print at this share of the speed they would print at without the paint, overhang speeds "
+                                            "included: 50% halves it, 100% leaves it as it is. Values above 100% have no effect on the slow first layers, on scarf joints "
+                                            "and where resonance avoidance slows a wall down.");
+    const char *wall_zone_xy_tooltip = L("Moves the walls painted in this color, in addition to the X-Y contour compensation. Positive values move the wall away from the "
+                                         "material, so an outer contour grows and a hole gets smaller. Negative values move it into the material, so an outer contour "
+                                         "shrinks and a hole gets bigger. Each wall moves by this value, so the diameter of a painted hole changes by twice the value. "
+                                         "At the edge of the paint the shift ramps up inside the paint, over 10 times its value: 0.1 mm takes 1 mm.");
+
+    def = this->add("wall_zone_green_speed", coPercent);
+    def->label = L("Speed, green");
+    def->category = L("Quality");
+    def->full_label = L("Speed of walls painted green");
+    def->tooltip = wall_zone_speed_tooltip;
+    def->sidetext = "%";
+    def->min = 10;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("wall_zone_blue_speed", coPercent);
+    def->label = L("Speed, blue");
+    def->category = L("Quality");
+    def->full_label = L("Speed of walls painted blue");
+    def->tooltip = wall_zone_speed_tooltip;
+    def->sidetext = "%";
+    def->min = 10;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("wall_zone_red_speed", coPercent);
+    def->label = L("Speed, red");
+    def->category = L("Quality");
+    def->full_label = L("Speed of walls painted red");
+    def->tooltip = wall_zone_speed_tooltip;
+    def->sidetext = "%";
+    def->min = 10;
+    def->max = 300;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("wall_zone_green_xy_compensation", coFloat);
+    def->label = L("X-Y compensation, green");
+    def->category = L("Quality");
+    def->full_label = L("X-Y compensation of walls painted green");
+    def->tooltip = wall_zone_xy_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("wall_zone_blue_xy_compensation", coFloat);
+    def->label = L("X-Y compensation, blue");
+    def->category = L("Quality");
+    def->full_label = L("X-Y compensation of walls painted blue");
+    def->tooltip = wall_zone_xy_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("wall_zone_red_xy_compensation", coFloat);
+    def->label = L("X-Y compensation, red");
+    def->category = L("Quality");
+    def->full_label = L("X-Y compensation of walls painted red");
+    def->tooltip = wall_zone_xy_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
     def = this->add("hole_to_polyhole", coBool);
     def->label = L("Convert holes to polyholes");
     def->category = L("Quality");

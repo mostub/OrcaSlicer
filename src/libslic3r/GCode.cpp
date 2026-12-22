@@ -9869,6 +9869,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             m_belt_in_band = in_band;
         }
     };
+    const double full_speed = speed;
     if (path_on_first_layer || object_layer_over_raft()) {
         //BBS: for solid infill of first layer, speed can be higher as long as
         //wall lines have be attached
@@ -10068,6 +10069,29 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
                     }) != new_points.end();
             }
+    }
+
+    // 3DKG: The painted wall zones scale the speeds found above. A share above 1 is left out where the wall is held down: on
+    // the slow first layers, on a scarf joint and by resonance avoidance.
+    if (is_perimeter(path.role()) && m_layer != nullptr && m_layer->wall_zones != nullptr) {
+        WallZoneValues shares = wall_zone_speeds(m_config);
+        if (path_on_first_layer || object_layer_over_raft() || sloped != nullptr || speed < full_speed - EPSILON)
+            for (double &share : shares)
+                share = std::min(share, 1.);
+        if (std::any_of(shares.begin(), shares.end(), [](double share) { return share != 1.; })) {
+            const bool measured = !new_points.empty();
+            if (!measured)
+                for (const Point3 &point : path.polyline.points)
+                    new_points.push_back({point, float(speed)});
+            const std::optional<double> share = apply_wall_zone_speeds(new_points, *m_layer->wall_zones, shares);
+            if (share)
+                speed *= *share;
+            if (share && !measured)
+                new_points.clear();
+            else
+                requires_segmented_extrusion = requires_segmented_extrusion ||
+                    std::any_of(new_points.begin(), new_points.end(), [speed](const ProcessedPoint &point) { return std::abs(double(point.speed) - speed) > 1.; });
+        }
     }
 
     double F = speed * 60;  // convert mm/sec to mm/min

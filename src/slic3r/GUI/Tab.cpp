@@ -3632,6 +3632,14 @@ void TabPrint::build()
         optgroup->append_single_option_line("hole_to_polyhole_twisted", "quality_settings_precision#polyhole-twist");
         optgroup->append_single_option_line("hole_to_polyhole_max_edges", "quality_settings_precision#maximum-polyhole-edge-count");
 
+        optgroup = page->new_optgroup(L("Painted zones"), L"param_precision");
+        optgroup->append_single_option_line("wall_zone_green_speed");
+        optgroup->append_single_option_line("wall_zone_blue_speed");
+        optgroup->append_single_option_line("wall_zone_red_speed");
+        optgroup->append_single_option_line("wall_zone_green_xy_compensation");
+        optgroup->append_single_option_line("wall_zone_blue_xy_compensation");
+        optgroup->append_single_option_line("wall_zone_red_xy_compensation");
+
         optgroup = page->new_optgroup(L("Ironing"), L"param_ironing");
         optgroup->append_single_option_line("ironing_type", "quality_settings_ironing#type");
         optgroup->append_single_option_line("ironing_pattern", "quality_settings_ironing#pattern");

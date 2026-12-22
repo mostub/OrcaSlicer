@@ -41,6 +41,7 @@
 #include "TriangleMesh.hpp"
 #include "Slicing.hpp"
 #include "SlopeCompensation.hpp"
+#include "WallZones.hpp"
 #include "Surface.hpp"
 #include "Utils.hpp"
 #include "WallLean.hpp"
@@ -1389,6 +1390,13 @@ void PrintObject::slice_volumes()
     m_print->throw_if_canceled();
 
     this->apply_conical_overhang();
+
+    // The wall zones are found on the outlines before any compensation and before color painting splits the slices.
+    if (this->is_wall_zone_painted()) {
+        std::vector<std::shared_ptr<const WallZoneMap>> zones = wall_zone_maps(*this, [print]() { print->throw_if_canceled(); });
+        for (size_t layer_id = 0; layer_id < m_layers.size(); ++layer_id)
+            m_layers[layer_id]->wall_zones = std::move(zones[layer_id]);
+    }
 
     // Painting splits its regions from the uncompensated slices, so XY size compensation is
     // dropped where painting applies.

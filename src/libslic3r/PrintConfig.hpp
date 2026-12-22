@@ -1434,6 +1434,13 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               xy_slope_compensation_250))
     ((ConfigOptionFloat,               xy_slope_compensation_inward_25))
     ((ConfigOptionFloat,               xy_slope_compensation_inward_100))
+    // 3DKG: The walls painted green, blue and red.
+    ((ConfigOptionPercent,             wall_zone_green_speed))
+    ((ConfigOptionPercent,             wall_zone_blue_speed))
+    ((ConfigOptionPercent,             wall_zone_red_speed))
+    ((ConfigOptionFloat,               wall_zone_green_xy_compensation))
+    ((ConfigOptionFloat,               wall_zone_blue_xy_compensation))
+    ((ConfigOptionFloat,               wall_zone_red_xy_compensation))
     ((ConfigOptionBool,                flush_into_objects))
     // BBS
     ((ConfigOptionBool,                flush_into_infill))

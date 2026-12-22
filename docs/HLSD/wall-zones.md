@@ -40,6 +40,34 @@ them to the selector:
 When an object is turned after painting, the paint on a face that is now flat stays stored but is not shown. It shows again
 once the face is steeper.
 
+## Settings
+
+The group "Painted zones" holds one speed and one X-Y compensation for each color. They are options of the object
+(`PrintObjectConfig`), so each object can have its own.
+
+## Which wall belongs to a zone
+
+`PrintObject::slice_volumes()` keeps a `WallZoneMap` for each layer with paint in `Layer::wall_zones`. `painted_contours()`
+projects the painted facets onto the outline of the layer before any compensation, the way multi-material painting does, and
+leaves out facets tilted less than 10 degrees to the bed. `zone_at()` gives the zone of the nearest place of the outline, so an
+inner wall belongs to the zone of the outer wall beside it. The slices are not split into regions: walls run through the border
+of a zone, and infill and surfaces do not depend on the paint.
+
+## Speed
+
+`wall_zone_green_speed`, `wall_zone_blue_speed` and `wall_zone_red_speed` are shares of 10 to 300 %, 100 % by default, of the
+speed the wall would print at without the paint, overhang and inward speeds included. They apply to outer, inner and overhang
+walls. `GCode::_extrude()` calls `apply_wall_zone_speeds()`, which adds a point to the path where it crosses the border of a zone.
+The line runs on through it with the same extrusion per mm.
+
+- A share above 100 % is left out on the first layer, on the layers slowed down after it, on scarf joints and where resonance
+  avoidance slows the wall down.
+- Within one path, speeds that differ by less than 1 mm/s are not told apart, as for the overhang speeds.
+- The minimum layer time can slow a layer down further.
+- A changed speed only needs the G-code to be exported again; a changed X-Y compensation slices again.
+
+At 100 % and 0 mm the G-code is the same as without paint.
+
 ## Project file
 
 The 3MF writes the paint per triangle in the attribute `paint_wall_zones`, encoded like `paint_color`. A program that does
@@ -53,6 +81,8 @@ other programs, but slicing does not use it, and it is not turned into a zone. L
 
 ## Tests
 
+- `tests/fff_print/test_wall_zones.cpp`: the speed of painted walls, the point at the border, and the same G-code at 100 %.
+- `tests/libslic3r/test_config.cpp`: the defaults and limits of the settings.
 - `tests/libslic3r/test_wall_zones.cpp`: the zones survive saving and loading, next to painted fuzzy skin. Each tool leaves
   faces under 10° alone, and the eraser clears with each tool.
 - `tools/mcp/test_gizmos.py`: color, eraser, undo and the horizontal face in the running program.

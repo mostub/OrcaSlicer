@@ -9,6 +9,7 @@
 #include "Flow.hpp"
 #include "SurfaceCollection.hpp"
 #include "ExtrusionEntityCollection.hpp"
+#include <memory>
 #include <vector>
 #include <cstddef>
 #include <algorithm>
@@ -31,6 +32,7 @@ class PrintRegion;
 class PrintRegionConfig;
 class PrintObject;
 class Print;
+class WallZoneMap;
 
 namespace FillAdaptive {
     struct RegionOctrees;
@@ -175,6 +177,8 @@ public:
     // 3DKG: The islands before any X-Y compensation, which the lean of the walls is measured between. Only filled with a
     // contour compensation by slope; otherwise lslices give the same lean.
     ExPolygons 				 uncompensated_lslices;
+    // 3DKG: The painted wall zones of this layer, nullptr without paint.
+    std::shared_ptr<const WallZoneMap> wall_zones;
     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
     std::vector<BoundingBox> lslices_bboxes;
     // Orca: for separated infills / per-model centering / octree infills. Aligned with lslices: for each
