@@ -35,12 +35,12 @@ the line itself is measured. Bridges are always measured against the layer below
 ### Vertical tolerance
 
 A wall counts as vertical while it leans out or in by at most 5 % of the layer height
-(`ExtrusionQualityEstimator::vertical_tolerance`, a fixed value, not a setting). Up to it the wall prints at the wall
+(`WallLean::vertical_tolerance`, a fixed value, not a setting). Up to it the wall prints at the wall
 speed. Past it the speed blends linearly from the wall speed, reaching each threshold's speed exactly at the threshold,
 so it changes without a step at the tolerance as at every threshold. The tolerance absorbs the small offsets between
 the outlines of layers that slicing a vertical face leaves, so a vertical wall is not broken into pieces of slightly
 different speeds. Outward, the tolerance is the first overlap level `GCode::_extrude()` passes, at the wall speed;
-inward, `inward_lean_speed()` starts its blend there.
+inward, `WallLean::inward_value()` starts its blend there.
 
 Bridges keep thresholds in shares of the line width (10 %, 25 %, 50 %, 75 %, blending into the bridge speed at
 100 %).

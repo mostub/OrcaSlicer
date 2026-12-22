@@ -15,6 +15,7 @@
 #include "../ClipperUtils.hpp"
 #include "../Flow.hpp"
 #include "../Config.hpp"
+#include "../WallLean.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Line.hpp"
 #include "libslic3r/ExPolygon.hpp"
@@ -551,7 +552,7 @@ class ExtrusionQualityEstimator
 public:
     // 3DKG: A wall counts as vertical while it leans out or in by at most this share of the layer height. It prints at
     // the wall speed there, and the speeds of the thresholds blend from it at this lean.
-    static constexpr float vertical_tolerance = 0.05f;
+    static constexpr float vertical_tolerance = WallLean::vertical_tolerance;
 
     void set_current_object(const PrintObject *object) { current_object = object; }
 
@@ -775,20 +776,6 @@ public:
         return processed_points;
     }
 
-    // 3DKG: The speed of a wall that leans inward by `lean`, a share of the layer height: the wall speed up to
-    // vertical_tolerance, blending linearly from there to `speed_25` at 0.25 and on to `speed_100` at 1, which holds
-    // further in.
-    static float inward_lean_speed(float lean, float wall_speed, float speed_25, float speed_100)
-    {
-        if (lean <= vertical_tolerance)
-            return wall_speed;
-        if (lean <= 0.25f)
-            return wall_speed + (speed_25 - wall_speed) * (lean - vertical_tolerance) / (0.25f - vertical_tolerance);
-        if (lean <= 1.f)
-            return speed_25 + (speed_100 - speed_25) * (lean - 0.25f) / 0.75f;
-        return speed_100;
-    }
-
     // 3DKG: Sets the speed of a wall, whose speeds estimate_extrusion_quality() computed into `points`, where it leans inward:
     // where the outline of this layer lies inside that of the layer below. The lean at a position is measured at the
     // nearest point of this layer's outline, the face the wall stands on: how far the outline below lies beyond it,
@@ -826,21 +813,12 @@ public:
             Lean lean;
             if (!std::isfinite(to_own))
                 return lean;
-            double offset = -below.distance_from_lines<true>(face);
+            const double to_face = (face - planar).norm();
+            const Vec3d  outward = to_face > EPSILON ? Vec3d((to_own < 0. ? 1. : -1.) / to_face * (face - planar)) : Vec3d(Vec3d::Zero());
+            const double offset  = WallLean::inward_offset(below, face, outward, layer_height);
             if (!std::isfinite(offset))
                 return lean;
-            const double to_face = (face - planar).norm();
             if (offset > vertical_tolerance * layer_height && to_face > EPSILON) {
-                const Vec3d outward = (to_own < 0. ? 1. : -1.) / to_face * (face - planar);
-                // The nearest edge below can belong to another face: step out until the outline below is reached. The
-                // speed does not change past a lean of 1.
-                constexpr int max_steps = 32;
-                for (int step = 0; step < max_steps && offset < layer_height; ++step) {
-                    const double further = -below.distance_from_lines<true>(face + offset * outward);
-                    if (further < 0.001)
-                        break;
-                    offset += further;
-                }
                 const Vec3d inner_edge = planar - 0.5 * path_width * outward;
                 lean.held = below.distance_from_lines<true>(planar) <= 0. &&
                             own->distance_from_lines<true>(inner_edge) < -0.1 * path_width;
@@ -857,7 +835,7 @@ public:
             bool         held       = true;
             for (int k = 0; k < samples; ++k) {
                 const Lean lean = lean_at(a + (b - a) * ((k + 0.5) / samples));
-                lean_speed      = std::min(lean_speed, inward_lean_speed(lean.share, wall_speed, speed_25, speed_100));
+                lean_speed      = std::min(lean_speed, WallLean::inward_value(lean.share, wall_speed, speed_25, speed_100));
                 held            = held && lean.held;
             }
             const bool speeds_up = lean_speed > wall_speed;
