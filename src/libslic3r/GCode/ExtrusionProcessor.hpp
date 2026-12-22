@@ -47,8 +47,14 @@ struct NoKnownDistances
     template<typename P> const double *operator()(const P &) const { return nullptr; }
 };
 
+// A DISTANCE_CORRECTION functor that leaves every distance as measured.
+struct NoDistanceCorrection
+{
+    template<typename V> double operator()(const V &) const { return 0.; }
+};
+
 template<bool SCALED_INPUT, bool ADD_INTERSECTIONS, bool PREV_LAYER_BOUNDARY_OFFSET, bool SIGNED_DISTANCE, bool CURVATURE = true,
-         typename POINTS, typename L, typename KNOWN_DISTANCES = NoKnownDistances>
+         typename POINTS, typename L, typename KNOWN_DISTANCES = NoKnownDistances, typename DISTANCE_CORRECTION = NoDistanceCorrection>
 std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&                           input_points,
                                                               const AABBTreeLines::LinesDistancer<L>& unscaled_prev_layer,
                                                               float                                   flow_width,
@@ -61,7 +67,10 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                                                               // fan switches on; negative when the fan does not depend on overlap.
                                                               float                                   fan_overlap_threshold = -1.0f,
                                                               // Returns an input point's signed distance if already known, else nullptr.
-                                                              const KNOWN_DISTANCES&                  known_distance = KNOWN_DISTANCES{})
+                                                              const KNOWN_DISTANCES&                  known_distance = KNOWN_DISTANCES{},
+                                                              // Subtracted from the distance measured at a position, so a
+                                                              // caller can measure against more than the layer below.
+                                                              const DISTANCE_CORRECTION&              distance_correction = DISTANCE_CORRECTION{})
 {
     bool   looped     = input_points.front() == input_points.back();
     std::function<size_t(size_t,size_t)> get_prev_index = [](size_t idx, size_t count) {
@@ -114,29 +123,45 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
             position.template cast<AABBScalar>());
         return distance;
     };
+    // The distance stored with a point: as measured against the layer below, offset and corrected.
+    auto point_distance = [boundary_offset, &distance_correction](Distance measured, const Vec &position) {
+        return float(measured + boundary_offset - distance_correction(position));
+    };
+    // A position measured from the queried tree directly.
+    auto distance_at = [&unscaled_prev_layer, &point_distance](const Vec &position) {
+        auto [distance, nearest_line, x] = unscaled_prev_layer.template distance_from_lines_extra<SIGNED_DISTANCE>(
+            position.template cast<AABBScalar>());
+        return point_distance(distance, position);
+    };
 
     std::vector<ExtendedPoint<L::Dim>> points;
     points.reserve(input_points.size() * (ADD_INTERSECTIONS ? 1.5 : 1));
 
+    // Whether a point lies outside the layer below, by its distance as measured, before the correction.
+    auto outside = [boundary_offset](Distance measured) { return float(measured + boundary_offset) > boundary_offset + EPSILON; };
+    bool back_outside = false;
     {
         ExtendedPoint<L::Dim> start_point{maybe_unscale(input_points.front())};
-        start_point.distance = input_distance(input_points.front(), start_point.position) + boundary_offset;
+        const Distance measured = input_distance(input_points.front(), start_point.position);
+        start_point.distance    = point_distance(measured, start_point.position);
+        back_outside            = outside(measured);
         points.push_back(start_point);
     }
     for (size_t i = 1; i < input_points.size(); i++) {
         ExtendedPoint<L::Dim> next_point{maybe_unscale(input_points[i])};
-        next_point.distance = input_distance(input_points[i], next_point.position) + boundary_offset;
+        const Distance measured = input_distance(input_points[i], next_point.position);
+        next_point.distance     = point_distance(measured, next_point.position);
+        const bool next_outside = outside(measured);
 
         // Intersection handling
-        if (ADD_INTERSECTIONS &&
-            ((points.back().distance > boundary_offset + EPSILON) != (next_point.distance > boundary_offset + EPSILON))) {
+        if (ADD_INTERSECTIONS && back_outside != next_outside) {
             const ExtendedPoint<L::Dim>& prev_point    = points.back();
             auto                         intersections = unscaled_prev_layer.template intersections_with_line<true>(
                 L{prev_point.position.template cast<AABBScalar>(), next_point.position.template cast<AABBScalar>()});
             for (const auto &intersection : intersections) {
                 ExtendedPoint<L::Dim> p{};
                 p.position = intersection.first.template cast<double>();
-                p.distance = boundary_offset;
+                p.distance = point_distance(Distance(0), p.position);
                 // ORCA: Filter out points that are introduced at intersections if their distance from the previous or next point is not meaningful
                 if ((p.position - prev_point.position).norm() > min_spacing &&
                     (next_point.position - p.position).norm() > min_spacing) {
@@ -145,6 +170,7 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
             }
         }
         points.push_back(next_point);
+        back_outside = next_outside;
     }
 
     // ORCA: How an overhang distance prints, which is what the passes below compare. A segment is printed at the lower
@@ -209,9 +235,7 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                     continue;
 
                 const double t = 0.5 * (subspan.t0 + subspan.t1);
-                auto [distance, nearest_line, x] = unscaled_prev_layer.template distance_from_lines_extra<SIGNED_DISTANCE>(
-                    (curr.position + t * step).template cast<AABBScalar>());
-                const float sampled = float(distance + boundary_offset);
+                const float sampled = distance_at(curr.position + t * step);
 
                 interior.emplace_back(t, sampled);
                 pending.push_back({subspan.t0, t, subspan.depth - 1});
@@ -304,10 +328,8 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                         if (k == 0 ? t >= 1.0 : t <= 0.0)
                             continue;
                         const Vec p                  = curr.position + t * (next.position - curr.position);
-                        auto [p_dist, p_near_l, p_x] = unscaled_prev_layer.template distance_from_lines_extra<SIGNED_DISTANCE>(
-                            p.template cast<AABBScalar>());
                         cut[k].position = p;
-                        cut[k].distance = float(p_dist + boundary_offset);
+                        cut[k].distance = distance_at(p);
                         keep[k] = (p - curr.position).norm() > min_spacing && (next.position - p).norm() > min_spacing;
                     }
                     if (distance_to_speed) {
@@ -349,11 +371,9 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                 size_t new_point_count = 1.0 / t;
                 for (size_t j = 1; j < new_point_count + 1; j++) {
                     Vec pos    = curr.position * (1.0 - j * t) + next.position * (j * t);
-                    auto [p_dist, p_near_l,
-                          p_x] = unscaled_prev_layer.template distance_from_lines_extra<SIGNED_DISTANCE>(pos.template cast<AABBScalar>());
                     ExtendedPoint<L::Dim> new_p{};
                     new_p.position = pos;
-                    new_p.distance = float(p_dist + boundary_offset);
+                    new_p.distance = distance_at(pos);
                     
                     // ORCA: Filter out points that are introduced if their distance from the previous or next point is not meaningful
                     if ((pos - curr.position).norm() > min_spacing && (next.position - pos).norm() > min_spacing) {
@@ -514,7 +534,23 @@ class ExtrusionQualityEstimator
         return tree ? *tree : empty;
     }
 
+    // The outline of the layer being generated, built on first use; nullptr without a layer below to compare it with.
+    const Boundaries *own_outline()
+    {
+        const Layer *layer = curr_layers[current_object];
+        if (layer == nullptr || layer->lower_layer == nullptr)
+            return nullptr;
+        std::shared_ptr<const Boundaries> &own = curr_layer_boundaries[current_object];
+        if (!own)
+            own = std::make_shared<const Boundaries>(to_unscaled_linesf3(layer->lslices));
+        return own.get();
+    }
+
 public:
+    // 3DKG: A wall counts as vertical while it leans out or in by at most this share of the layer height. It prints at
+    // the wall speed there, and the speeds of the thresholds blend from it at this lean.
+    static constexpr float vertical_tolerance = 0.05f;
+
     void set_current_object(const PrintObject *object) { current_object = object; }
 
     // Takes the data computed ahead for the layer about to be generated, replacing the previous layer's.
@@ -551,7 +587,9 @@ public:
                                                            bool								   slowdown_for_curled_edges,
                                                            // Overlap at or below which the overhang fan switches on; negative when the fan
                                                            // does not depend on overlap.
-                                                           float                               fan_overlap_threshold = -1.0f)
+                                                           float                               fan_overlap_threshold = -1.0f,
+                                                           // 3DKG: Whether to measure the overhang between the outlines, see below.
+                                                           bool                                between_outlines = false)
     {
         size_t                               speed_sections_count = std::min(overlaps.values.size(), speeds.values.size());
         std::vector<std::pair<float, float>> speed_sections;
@@ -579,12 +617,12 @@ public:
             }
         }
         
-        // Orca: Find the smallest overhang distance where speed adjustments begin. A section at no overhang only
-        // anchors the blend from the wall speed, so it is not where a slowdown begins.
+        // Orca: Find the smallest overhang distance where speed adjustments begin: where a section prints slower than
+        // this path. Only whether there is one is used, to turn interior sampling on.
         float smallest_distance_with_lower_speed = std::numeric_limits<float>::infinity(); // Initialize to a large value
         bool found = false;
         for (const auto& section : speed_sections) {
-            if (section.first > 0.f && section.second <= original_speed) {
+            if (section.first > 0.f && section.second < original_speed) {
                 if (section.first < smallest_distance_with_lower_speed) {
                     smallest_distance_with_lower_speed = section.first;
                     found = true;
@@ -639,10 +677,25 @@ public:
             return it == known->end() ? nullptr : &it->second;
         };
 
+        // 3DKG: Measured against the layer below alone, the overhang of a position is how far it lies beyond that layer's
+        // outline, plus half the path width. Of a vertical outer wall that reads a little more than 0 where the line
+        // reaches out past its own layer's outline, as its width is more than its spacing from the next wall. Between
+        // the outlines, that reach is taken off: the overhang is how far this layer's outline lies beyond the one below,
+        // 0 for a vertical wall whatever its line width. A wall further in, which does not reach its own outline, keeps
+        // the overhang of the line itself, which is less.
+        const Boundaries *own        = between_outlines ? own_outline() : nullptr;
+        const double      half_width = 0.5 * path.width;
+        auto reach_past_own_outline = [own, half_width](const Vec3d &position) {
+            if (own == nullptr)
+                return 0.;
+            const double to_own = own->distance_from_lines<true>(Vec3d(position.x(), position.y(), 0.));
+            return std::isfinite(to_own) ? std::max(0., to_own + half_width) : 0.;
+        };
+
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                smallest_distance_with_lower_speed, effective_speed, fan_overlap_threshold,
-                                                               known_distance);
+                                                               known_distance, reach_past_own_outline);
         const auto width_inv = 1.0f / path.width;
         std::vector<ProcessedPoint> processed_points;
         processed_points.reserve(extended_points.size());
@@ -718,14 +771,15 @@ public:
         return processed_points;
     }
 
-    // 3DKG: The speed of a wall that leans inward by `lean`, a share of the layer height: the wall speed at no lean,
-    // blending linearly to `speed_25` at 0.25 and on to `speed_100` at 1, which holds further in.
+    // 3DKG: The speed of a wall that leans inward by `lean`, a share of the layer height: the wall speed up to
+    // vertical_tolerance, blending linearly from there to `speed_25` at 0.25 and on to `speed_100` at 1, which holds
+    // further in.
     static float inward_lean_speed(float lean, float wall_speed, float speed_25, float speed_100)
     {
-        if (lean <= 0.f)
+        if (lean <= vertical_tolerance)
             return wall_speed;
         if (lean <= 0.25f)
-            return wall_speed + (speed_25 - wall_speed) * lean / 0.25f;
+            return wall_speed + (speed_25 - wall_speed) * (lean - vertical_tolerance) / (0.25f - vertical_tolerance);
         if (lean <= 1.f)
             return speed_25 + (speed_100 - speed_25) * (lean - 0.25f) / 0.75f;
         return speed_100;
@@ -744,12 +798,11 @@ public:
     void slow_down_inward_lean(std::vector<ProcessedPoint> &points, float layer_height, float wall_speed, float speed_25,
                                float speed_100, float original_speed)
     {
-        const Layer *layer = curr_layers[current_object];
-        if (points.size() < 2 || layer == nullptr || layer->lower_layer == nullptr || layer_height <= 0.f)
+        if (points.size() < 2 || layer_height <= 0.f)
             return;
-        std::shared_ptr<const Boundaries> &own = curr_layer_boundaries[current_object];
-        if (!own)
-            own = std::make_shared<const Boundaries>(to_unscaled_linesf3(layer->lslices));
+        const Boundaries *own = own_outline();
+        if (own == nullptr)
+            return;
         const Boundaries &below = or_empty(prev_layer_boundaries[current_object]);
 
         auto speed_at = [&](const Vec2d &position) {

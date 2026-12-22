@@ -9966,16 +9966,22 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             ConfigOptionPercents         overhang_overlap_levels({90, 75, 50, 25, 13, 0});
             // 3DKG: A wall's thresholds are measured against the layer height: how far it sticks out past the layer below,
             // 25%, 100%, 175% and 250% of the height of this layer, which can be more than the line width. The estimator
-            // takes them as overlaps of the path width, negative past it. The speed blends from the wall speed at no
-            // overhang, and with one level fewer the speeds below lose their last entry, so the fourth speed holds past
-            // the last threshold. Bridges keep the line width thresholds above.
+            // takes them as overlaps of the path width, negative past it. A wall that sticks out by up to the vertical
+            // tolerance counts as vertical: the speed blends from the wall speed there. With one level fewer the speeds
+            // below lose their last entry, so the fourth speed holds past the last threshold. Bridges keep the line width
+            // thresholds above.
             if (is_perimeter(path.role())) {
                 const double layer_height = m_layer->height;
                 auto overlap_at = [&path, layer_height](double share_of_layer_height) {
                     return 100. * (1. - share_of_layer_height * layer_height / path.width);
                 };
-                overhang_overlap_levels = ConfigOptionPercents({100., overlap_at(0.25), overlap_at(1.), overlap_at(1.75), overlap_at(2.5)});
+                overhang_overlap_levels = ConfigOptionPercents({overlap_at(ExtrusionQualityEstimator::vertical_tolerance), overlap_at(0.25),
+                                                                overlap_at(1.), overlap_at(1.75), overlap_at(2.5)});
             }
+
+            // 3DKG: With overhang speeds on, a wall's overhang is measured between its own outline and the one below, so a
+            // vertical wall measures 0. Without, only the overhang fan uses it, which keeps measuring the line itself.
+            const bool between_outlines = is_perimeter(path.role()) && NOZZLE_CONFIG(enable_overhang_speed);
 
             // ORCA: Lets the path be split where the overhang fan switches, not only where the speed changes.
             // Bridges and overhang perimeters are cooled regardless of overlap.
@@ -10008,7 +10014,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
                 new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,
                                                                               ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
-                                                                              fan_overlap_threshold);
+                                                                              fan_overlap_threshold, between_outlines);
         	}else{
                 ConfigOptionFloatsOrPercents dynamic_overhang_speeds(
                                                                      {FloatOrPercent{100, true},
@@ -10028,7 +10034,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
                 new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,
                                                                               ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
-                                                                              fan_overlap_threshold);
+                                                                              fan_overlap_threshold, between_outlines);
             }
             // 3DKG: walls that lean inward slow down too, at 25% and 100% of the layer height inside the layer below.
             // At their defaults, the wall speed, the speeds are left as they are, without measuring the lean.

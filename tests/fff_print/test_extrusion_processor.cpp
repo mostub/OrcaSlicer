@@ -809,9 +809,10 @@ TEST_CASE("Walls are slowed for the curled edges of the layer below them whichev
 TEST_CASE("Overhang speed thresholds relative to the layer height reach past the line width", "[ExtrusionProcessor]")
 {
     // How far the 0.4mm wide wall sticks out past the layer below, and the speed it prints at with a 0.2mm layer:
-    // 120mm/s wall speed, then 100, 70, 40 and 20mm/s at 0.05, 0.2, 0.35 and 0.5mm, blended in between.
+    // 120mm/s wall speed up to 0.01mm, the vertical tolerance, then 100, 70, 40 and 20mm/s at 0.05, 0.2, 0.35 and 0.5mm,
+    // blended in between.
     const auto [overhang, expected_speed] = GENERATE(table<double, double>({
-        {0.03, 108.}, {0.05, 100.}, {0.125, 85.}, {0.2, 70.}, {0.35, 40.}, {0.425, 30.}, {0.5, 20.}, {0.6, 20.}, {1.0, 20.},
+        {0.005, 120.}, {0.01, 120.}, {0.03, 110.}, {0.05, 100.}, {0.125, 85.}, {0.2, 70.}, {0.35, 40.}, {0.425, 30.}, {0.5, 20.}, {0.6, 20.}, {1.0, 20.},
     }));
     CAPTURE(overhang);
     Print print;
@@ -836,7 +837,8 @@ TEST_CASE("Overhang speed thresholds relative to the layer height reach past the
     auto overlap_at = [&](double share) { return 100. * (1. - share * layer_height / width); };
     // The sixth speed, 50mm/s, is what the line width thresholds blend into past 87%. It has no level here.
     const std::vector<ProcessedPoint> points = estimator.estimate_extrusion_quality(wall,
-        ConfigOptionPercents({100., overlap_at(0.25), overlap_at(1.), overlap_at(1.75), overlap_at(2.5)}),
+        ConfigOptionPercents({overlap_at(ExtrusionQualityEstimator::vertical_tolerance), overlap_at(0.25), overlap_at(1.),
+                              overlap_at(1.75), overlap_at(2.5)}),
         ConfigOptionFloatsOrPercents({FloatOrPercent{100, true}, FloatOrPercent{100, false}, FloatOrPercent{70, false},
                                       FloatOrPercent{40, false}, FloatOrPercent{20, false}, FloatOrPercent{50, false}}),
         120.f, 120.f, false);
@@ -1141,12 +1143,14 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
 
 namespace {
 
-// A wall printed 0.2mm inside the y = 0 edge of its own layer, 5 to 35mm along it, as estimate_extrusion_quality() and
-// slow_down_inward_lean() compute its speeds. The layer below reaches `offset` past this layer at y = 0, which is an
-// inward lean for a positive offset and an overhang for a negative one. Overhangs slow down to 100, 70, 40 and 20mm/s
-// at 25%, 100%, 175% and 250% of the 0.2mm layer height from the 120mm/s wall speed; inward leans to `speed_25` and
-// `speed_100` at 25% and 100%. Without inward speeds, only the overhang speeds are applied.
-std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::pair<float, float>> inward_speeds)
+// A 0.4mm wide wall printed `wall_y` inside the y = 0 edge of its own layer, 5 to 35mm along it, as GCode.cpp has
+// estimate_extrusion_quality() and slow_down_inward_lean() compute its speeds. At 0.2mm the line just reaches the edge;
+// an outer wall's line reaches a little past it. The layer below reaches `offset` past this layer at y = 0, which is an
+// inward lean for a positive offset and an overhang for a negative one. Past the vertical tolerance, 5% of the 0.2mm
+// layer height, overhangs slow down from the 120mm/s wall speed to 100, 70, 40 and 20mm/s at 25%, 100%, 175% and 250%
+// of it; inward leans to `speed_25` and `speed_100` at 25% and 100%. Without inward speeds, only the overhang speeds are
+// applied.
+std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::pair<float, float>> inward_speeds, double wall_y = 0.2)
 {
     Print print;
     Model model;
@@ -1162,17 +1166,18 @@ std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::p
     const float   width        = 0.4f;
     const double  layer_height = 0.2;
     ExtrusionPath wall(erExternalPerimeter, 0.08, width, float(layer_height));
-    wall.polyline.points = {Point3::new_scale(5, 0.2, 0), Point3::new_scale(35, 0.2, 0)};
+    wall.polyline.points = {Point3::new_scale(5, wall_y, 0), Point3::new_scale(35, wall_y, 0)};
 
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
     estimator.prepare_for_new_layer(object, layer);
     auto overlap_at = [&](double share) { return 100. * (1. - share * layer_height / width); };
     std::vector<ProcessedPoint> points = estimator.estimate_extrusion_quality(wall,
-        ConfigOptionPercents({100., overlap_at(0.25), overlap_at(1.), overlap_at(1.75), overlap_at(2.5)}),
+        ConfigOptionPercents({overlap_at(ExtrusionQualityEstimator::vertical_tolerance), overlap_at(0.25), overlap_at(1.),
+                              overlap_at(1.75), overlap_at(2.5)}),
         ConfigOptionFloatsOrPercents({FloatOrPercent{100, true}, FloatOrPercent{100, false}, FloatOrPercent{70, false},
                                       FloatOrPercent{40, false}, FloatOrPercent{20, false}, FloatOrPercent{50, false}}),
-        120.f, 120.f, false);
+        120.f, 120.f, false, -1.f, true);
     if (inward_speeds)
         estimator.slow_down_inward_lean(points, float(layer_height), 120.f, inward_speeds->first, inward_speeds->second, 120.f);
     return points;
@@ -1210,12 +1215,16 @@ std::string inward_wedge_gcode(const std::vector<std::pair<std::string, std::str
 
 TEST_CASE("Walls leaning inward blend to the inward speeds and hold the 100% speed further in", "[ExtrusionProcessor]")
 {
-    // The speeds at 25% and 100% inward are 80 and 40mm/s, from the 120mm/s wall speed of a vertical wall.
+    // The speeds at 25% and 100% inward are 80 and 40mm/s, from the 120mm/s wall speed of a vertical wall, which
+    // holds up to the 5% tolerance.
     const auto [lean, expected_speed] = GENERATE(table<double, double>({
-        {0., 120.}, {0.125, 100.}, {0.25, 80.}, {0.4375, 70.}, {0.625, 60.}, {1., 40.}, {1.5, 40.}, {2., 40.},
+        {0., 120.}, {0.03, 120.}, {0.05, 120.}, {0.1, 110.}, {0.125, 105.}, {0.25, 80.}, {0.4375, 70.}, {0.625, 60.},
+        {1., 40.}, {1.5, 40.}, {2., 40.},
     }));
-    CAPTURE(lean);
-    const std::vector<ProcessedPoint> points = lean_wall_speeds(lean * 0.2, std::make_pair(80.f, 40.f));
+    // A line that just reaches its outline, and one that reaches 0.02mm past it, as an outer wall's does.
+    const double wall_y = GENERATE(0.2, 0.18);
+    CAPTURE(lean, wall_y);
+    const std::vector<ProcessedPoint> points = lean_wall_speeds(lean * 0.2, std::make_pair(80.f, 40.f), wall_y);
     REQUIRE(points.size() >= 2);
     for (size_t i = 0; i + 1 < points.size(); ++i)
         CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
@@ -1234,6 +1243,36 @@ TEST_CASE("Vertical walls and overhangs keep their speeds when walls leaning inw
         CHECK(with[i].speed == without[i].speed);
         CHECK(with[i].overlap == without[i].overlap);
     }
+}
+
+TEST_CASE("Walls measure their overhang between the outlines, vertical within 5% of the layer height", "[ExtrusionProcessor]")
+{
+    // The overhang as a share of the 0.2mm layer height: a vertical wall, walls leaning out by 3% and 10%, and
+    // overhangs at and past the thresholds. The speed holds at 120mm/s up to the 5% tolerance and blends from there to
+    // 100, 70, 40 and 20mm/s at 25%, 100%, 175% and 250%.
+    const auto [share, expected_speed] = GENERATE(table<double, double>({
+        {0., 120.}, {0.03, 120.}, {0.05, 120.}, {0.1, 115.}, {0.25, 100.}, {0.625, 85.}, {1., 70.}, {1.75, 40.}, {2.5, 20.},
+        {3., 20.},
+    }));
+    // The line reaches 0.02mm past its own outline, as an outer wall's does where its width is more than its spacing.
+    // Measured against the layer below alone, that reach would read as a 10% overhang of every vertical wall.
+    const double wall_y = GENERATE(0.2, 0.18);
+    CAPTURE(share, wall_y);
+    const std::vector<ProcessedPoint> points = lean_wall_speeds(-share * 0.2, std::nullopt, wall_y);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
+}
+
+TEST_CASE("A wall further in than half its width keeps the overhang of its own line", "[ExtrusionProcessor]")
+{
+    // The layer below ends 0.5mm inside this layer's edge, and the wall's line 0.6mm inside it: its outer edge sticks
+    // out 0.1mm past the layer below, half the layer height, which prints at 90mm/s between 100mm/s at 25% and 70mm/s
+    // at 100%, not at the 40mm/s that the outlines' 0.5mm would print at.
+    const std::vector<ProcessedPoint> points = lean_wall_speeds(-0.5, std::nullopt, 0.6);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(90., 0.5));
 }
 
 TEST_CASE("The face of a wedge leaning inward prints at the 100% inward speed, and at the wall speed by default", "[ExtrusionProcessor]")

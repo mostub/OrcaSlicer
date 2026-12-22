@@ -1085,11 +1085,7 @@ TEST_CASE("Resonance avoidance boosts outer walls regardless of the filament's v
     const std::string limit_key = GENERATE("filament_max_external_volumetric_speed", "filament_max_volumetric_speed");
     INFO(limit_key);
     // 6 mm3/s would cap a 0.2 mm wall at about 75-80 mm/s, in the upper half of the band.
-    // Overhang speed is off: measured against the layer height, its blend starts at no overhang, and the edge of a
-    // vertical outer wall's line stands a little past the outline of the layer below, so the cube's walls would print
-    // at the wall speed the overhang speeds are taken of rather than at the avoided speed.
     const auto moves = role_speeds_and_flows(volumetric_speed_gcode(false, {{limit_key, 6.},
-                                                                            {"enable_overhang_speed", "0"},
                                                                             {"outer_wall_speed", 75.},
                                                                             {"resonance_avoidance", "1"},
                                                                             {"min_resonance_avoidance_speed", min_avoided},
