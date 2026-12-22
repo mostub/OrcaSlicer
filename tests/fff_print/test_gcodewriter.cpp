@@ -29,6 +29,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "nlohmann/json.hpp"
 
+#include "libslic3r/BeckhoffCode.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/GCode.hpp"
@@ -118,6 +119,36 @@ SCENARIO("set_speed emits values with fixed-point output.", "[GCodeWriter]") {
             }
         }
     }
+}
+
+TEST_CASE("Beckhoffcode states whether E is relative, so that its export counts extrusions up", "[GCodeWriter][BeckhoffCode][Regression]")
+{
+    const bool relative_e = GENERATE(false, true);
+    CAPTURE(relative_e);
+    PrintConfig config;
+    config.gcode_flavor.value             = gcfBeckhoffcode;
+    config.use_relative_e_distances.value = relative_e;
+    config.filament_diameter.values       = {1.75};
+    config.filament_flow_ratio.values     = {1.0};
+    config.filament_map.values            = {1};
+
+    GCodeWriter writer;
+    writer.apply_print_config(config);
+    writer.set_extruders({0});
+    writer.set_extruder(0);
+
+    std::string gcode = writer.preamble();
+    CHECK_THAT(gcode, Catch::Matchers::ContainsSubstring(relative_e ? "M83" : "M82"));
+    CHECK_THAT(gcode, !Catch::Matchers::ContainsSubstring(relative_e ? "M82" : "M83"));
+
+    // Each move extrudes less than the one before: read as absolute values, relative ones would count down.
+    for (int i = 1; i <= 4; ++i)
+        gcode += writer.extrude_to_xy(Vec2d(10. * i, 0.), 5. - i);
+    std::istringstream in(gcode);
+    std::ostringstream out;
+    beckhoff_code_convert(in, out);
+    for (const char *e : {"E0.00001", "E0.00002", "E0.00003", "E0.00004"})
+        CHECK_THAT(out.str(), Catch::Matchers::ContainsSubstring(e));
 }
 
 TEST_CASE("High precision G-code keeps the requested flow of short circular extrusion moves", "[GCodeWriter][Regression]")

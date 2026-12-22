@@ -293,7 +293,9 @@ std::string GCodeWriter::preamble()
         FLAVOR_IS(gcfTeacup) ||
         FLAVOR_IS(gcfRepetier) ||
         FLAVOR_IS(gcfSmoothie) ||
-        FLAVOR_IS(gcfKlipper))
+        FLAVOR_IS(gcfKlipper) ||
+        // 3DKG: The Beckhoffcode export reads the direction of E from M82 / M83, see BeckhoffCode.hpp.
+        FLAVOR_IS(gcfBeckhoffcode))
     {
         if (this->config.use_relative_e_distances) {
             gcode << "M83 ; use relative distances for extrusion\n";
