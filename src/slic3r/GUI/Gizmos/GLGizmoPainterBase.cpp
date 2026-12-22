@@ -1578,7 +1578,8 @@ void TriangleSelectorPatch::update_triangles_per_type()
         if (!triangle.valid() || triangle.is_split())
             continue;
 
-        int state = (int)triangle.get_state();
+        // Paint on a locked facet has no effect, so it is not shown.
+        int state = this->is_facet_locked(triangle.source_triangle) ? 0 : (int)triangle.get_state();
         auto& patch = m_triangle_patches[state];
         //patch.triangle_indices.insert(patch.triangle_indices.end(), triangle.verts_idxs.begin(), triangle.verts_idxs.end());
         for (int i = 0; i < 3; ++i) {

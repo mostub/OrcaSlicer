@@ -197,7 +197,7 @@ void KBShortcutsDialog::fill_pages()
             fixed(Section::Display, { alt, wheel }, L("Move section plane")),
         });
 
-        page(_L("Painting"), _L("Available while a painting gizmo is open: supports, seam, fuzzy skin or color painting."), ShortcutContext::Painting, {
+        page(_L("Painting"), _L("Available while a painting gizmo is open: supports, seam, wall zone or color painting."), ShortcutContext::Painting, {
             fixed(Section::Gizmos, { esc }, L("Deselect All")),
             fixed(Section::Gizmos, { shift, left_button }, L("Move: press to snap by 1mm")),
             fixed(Section::PaintingTools, { ctrl, wheel }, L("Support/Color Painting: adjust pen radius")),

@@ -9,7 +9,6 @@
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
-#include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "GLGizmoUtils.hpp"
@@ -25,22 +24,24 @@
 #include "slic3r/GUI/Gizmos/GLGizmosManager.hpp"
 #include <imgui.h>
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
-#include "libslic3r/PrintConfig.hpp"
-#include "libslic3r/Config.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include <wx/busycursor.h>
 #include "libslic3r/Color.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include <memory>
 #include "libslic3r/CutUtils.hpp"
-#include "libslic3r/Preset.hpp"
-#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmosCommon.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 
 namespace Slic3r::GUI {
+
+namespace {
+const ColorRGBA ZONE_GREEN = { 0.30f, 0.75f, 0.35f, 1.f };
+const ColorRGBA ZONE_BLUE  = { 0.25f, 0.50f, 0.95f, 1.f };
+const ColorRGBA ZONE_RED   = { 0.90f, 0.30f, 0.30f, 1.f };
+} // namespace
 
 void GLGizmoFuzzySkin::on_shutdown()
 {
@@ -50,7 +51,7 @@ void GLGizmoFuzzySkin::on_shutdown()
 
 std::string GLGizmoFuzzySkin::on_get_name() const
 {
-    return _u8L("Paint-on fuzzy skin");
+    return _u8L("Paint wall zones");
 }
 
 bool GLGizmoFuzzySkin::on_init()
@@ -62,40 +63,41 @@ bool GLGizmoFuzzySkin::on_init()
 
     m_desc["remove_all"]        = _L("Erase all");
     m_desc["circle"]            = _L("Circle");
-    m_desc["sphere"]            = _L("Sphere");
     m_desc["pointer"]           = _L("Triangles");
     m_desc["tool_type"]         = _L("Tool type");
     m_desc["tool_brush"]        = _L("Brush");
     m_desc["tool_smart_fill"]   = _L("Smart fill");
+    m_desc["color"]             = _L("Color");
+    m_desc["flat_faces"]        = _L("Faces tilted less than 10° to the bed are not painted.");
     m_desc["cursor_size"]       = _L("Brush size");
-    m_desc["add_fuzzy_skin"]    = _L("Add fuzzy skin");
-    m_desc["remove_fuzzy_skin"] = _L("Remove fuzzy skin");
+    m_desc["paint_zone"]        = _L("Paint zone");
+    m_desc["erase_zone"]        = _L("Erase zone");
     m_desc["smart_fill_angle"]  = _L("Smart fill angle");
     m_desc["planar_fill_offset"] = _L("Plane offset");
 
-    std::pair<wxString, wxString> add_fuzzy_skin_shortcut    = {_L("Left mouse button"),         m_desc["add_fuzzy_skin"]};
-    std::pair<wxString, wxString> remove_fuzzy_skin_shortcut = {shift + _L("Left mouse button"), m_desc["remove_fuzzy_skin"]};
+    std::pair<wxString, wxString> paint_zone_shortcut    = {_L("Left mouse button"),         m_desc["paint_zone"]};
+    std::pair<wxString, wxString> erase_zone_shortcut = {shift + _L("Left mouse button"), m_desc["erase_zone"]};
 
     m_shortcuts_brush = {
-        add_fuzzy_skin_shortcut,
-        remove_fuzzy_skin_shortcut,
+        paint_zone_shortcut,
+        erase_zone_shortcut,
         {ctrl + _L("Mouse wheel"), m_desc["cursor_size"]}
     };
 
     m_shortcuts_triangle = {
-        add_fuzzy_skin_shortcut, 
-        remove_fuzzy_skin_shortcut
+        paint_zone_shortcut, 
+        erase_zone_shortcut
     };
 
     m_shortcuts_smart_fill = {
-        add_fuzzy_skin_shortcut,
-        remove_fuzzy_skin_shortcut,
+        paint_zone_shortcut,
+        erase_zone_shortcut,
         {ctrl + _L("Mouse wheel"), m_desc["smart_fill_angle"]}
     };
 
     m_shortcuts_planar_fill = {
-        add_fuzzy_skin_shortcut,
-        remove_fuzzy_skin_shortcut,
+        paint_zone_shortcut,
+        erase_zone_shortcut,
         {ctrl + _L("Mouse wheel"), m_desc["planar_fill_offset"]}
     };
 
@@ -107,8 +109,110 @@ GLGizmoFuzzySkin::GLGizmoFuzzySkin(GLCanvas3D& parent, const std::string& icon_f
 {
 }
 
+bool GLGizmoFuzzySkin::on_tool_shortcut(Shortcut shortcut)
+{
+    switch (shortcut) {
+    case Shortcut::PaintToolCircle:   select_tool(ImGui::CircleButtonIcon); break;
+    case Shortcut::PaintToolTriangle: select_tool(ImGui::TriangleButtonIcon); break;
+    case Shortcut::PaintToolFill:     select_tool(ImGui::FillButtonIcon); break;
+    case Shortcut::PaintZoneGreen:    select_zone(EnforcerBlockerType::WALL_ZONE_GREEN); break;
+    case Shortcut::PaintZoneBlue:     select_zone(EnforcerBlockerType::WALL_ZONE_BLUE); break;
+    case Shortcut::PaintZoneRed:      select_zone(EnforcerBlockerType::WALL_ZONE_RED); break;
+    case Shortcut::PaintZoneErase:    select_zone(EnforcerBlockerType::NONE); break;
+    default: return false;
+    }
+    return true;
+}
+
+void GLGizmoFuzzySkin::clear_fill_preview()
+{
+    for (auto &triangle_selector : m_triangle_selectors) {
+        triangle_selector->seed_fill_unselect_all_triangles();
+        triangle_selector->request_update_render_data();
+    }
+}
+
+void GLGizmoFuzzySkin::select_tool(wchar_t tool)
+{
+    if (m_current_tool == tool)
+        return;
+    m_current_tool = tool;
+    clear_fill_preview();
+}
+
+void GLGizmoFuzzySkin::select_zone(EnforcerBlockerType zone)
+{
+    if (m_active_zone == zone)
+        return;
+    m_active_zone = zone;
+    // The eraser fills in another mode than the colors.
+    clear_fill_preview();
+}
+
+bool GLGizmoFuzzySkin::render_zone_button(EnforcerBlockerType zone, const std::string &label, const std::string &name, const ColorRGBA &color, float scale)
+{
+    const bool   active    = m_active_zone == zone;
+    const ImVec2 pos       = ImGui::GetCursorScreenPos();
+    const float  side      = 27.f * scale;
+    const ImVec2 size      = ImVec2(std::max(side, ImGui::CalcTextSize(label.c_str()).x + 14.f * scale), side);
+    const ImVec4 fill      = ImGuiWrapper::to_ImVec4(color);
+    const bool   dark_tone = 0.299f * color.r() + 0.587f * color.g() + 0.114f * color.b() < 0.6f;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.f, 0.f));
+    ImGui::PushStyleColor(ImGuiCol_Text, dark_tone ? ImVec4(1.f, 1.f, 1.f, 1.f) : ImVec4(0.f, 0.f, 0.f, 1.f));
+    ImGui::PushStyleColor(ImGuiCol_Button, fill);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fill);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, fill);
+    const bool clicked = ImGui::Button((label + "###zone_" + name).c_str(), size);
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(3);
+    m_imgui->record_named_item(name, "button", active);
+
+    // The frame of the active button stands apart from its color by a ring of the panel's background.
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    const auto  frame     = [&](float inset, float thickness, const ImVec4 &frame_color) {
+        draw_list->AddRect({pos.x + inset * scale, pos.y + inset * scale}, {pos.x + size.x - inset * scale, pos.y + size.y - inset * scale},
+                           ImGui::ColorConvertFloat4ToU32(frame_color), 4.f * scale, 0, thickness * scale);
+    };
+    if (active) {
+        frame(2.5f, 2.f, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+        frame(1.f, 2.f, ImGuiWrapper::COL_ORCA);
+    } else
+        frame(.5f, 1.f, m_is_dark_mode ? ImVec4(.35f, .35f, .35f, 1.f) : ImVec4(.7f, .7f, .7f, 1.f));
+    return clicked;
+}
+
+void GLGizmoFuzzySkin::update_locked_facets()
+{
+    const ModelObject *mo           = m_c->selection_info() ? m_c->selection_info()->model_object() : nullptr;
+    const int          instance_idx = m_parent.get_selection().get_instance_idx();
+    if (mo == nullptr || instance_idx < 0 || instance_idx >= int(mo->instances.size()))
+        return;
+
+    m_locked_trafos.resize(m_triangle_selectors.size(), Transform3d(Eigen::Scaling(0.)));
+    size_t idx = 0;
+    for (const ModelVolume *mv : mo->volumes) {
+        if (!mv->is_model_part())
+            continue;
+        if (idx >= m_triangle_selectors.size())
+            break;
+        const Transform3d trafo = mo->instances[instance_idx]->get_transformation().get_matrix_no_offset() * mv->get_matrix_no_offset();
+        if (!m_locked_trafos[idx].isApprox(trafo)) {
+            m_locked_trafos[idx] = trafo;
+            m_triangle_selectors[idx]->set_locked_facets(
+                TriangleSelector::flat_facets(mv->mesh().its, trafo, TriangleSelector::WallZoneMinTiltDeg, get_tilt_up_direction()));
+            m_triangle_selectors[idx]->request_update_render_data(true);
+        }
+        ++idx;
+    }
+}
+
 void GLGizmoFuzzySkin::render_painter_gizmo()
 {
+    update_locked_facets();
+
     const Selection &selection = m_parent.get_selection();
 
     glsafe(::glEnable(GL_BLEND));
@@ -127,6 +231,8 @@ void GLGizmoFuzzySkin::render_tooltip_button(float x, float y)
     auto get_shortcuts = [this]() -> std::vector<std::pair<wxString, wxString>> {
         switch (m_tool_type) {
         case ToolType::BRUSH: return m_cursor_type == TriangleSelector::POINTER ? m_shortcuts_triangle : m_shortcuts_brush;
+
+        case ToolType::BUCKET_FILL: return m_shortcuts_triangle;
 
         case ToolType::SMART_FILL: return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_smart_fill;
         default: return {};
@@ -147,8 +253,6 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         int dpi = get_dpi_for_window(wxGetApp().GetTopWindow());
         scale *= (float) dpi / (float) DPI_DEFAULT;
     #endif // WIN32
-
-    const DynamicPrintConfig &obj_cfg = mo->config.get();
 
     const float approx_height = m_imgui->scaled(22.f);
     y = std::min(y, bottom_limit - approx_height);
@@ -173,7 +277,6 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
     const float smart_fill_slider_left = std::max(m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x, m_imgui->calc_text_size(m_desc.at("planar_fill_offset")).x) + m_imgui->scaled(1.5f);
 
     const float cursor_type_radio_circle  = m_imgui->calc_text_size(m_desc["circle"]).x + m_imgui->scaled(2.5f);
-    const float cursor_type_radio_sphere  = m_imgui->calc_text_size(m_desc["sphere"]).x + m_imgui->scaled(2.5f);
     const float cursor_type_radio_pointer = m_imgui->calc_text_size(m_desc["pointer"]).x + m_imgui->scaled(2.5f);
 
     const float buttons_width        = m_imgui->scaled(0.5f);
@@ -185,7 +288,7 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
 
     float caption_max    = 0.f;
     float total_text_max = 0.f;
-    for (const std::string t : {"add_fuzzy_skin", "remove_fuzzy_skin"}) {
+    for (const std::string t : {"paint_zone", "erase_zone"}) {
         caption_max    = std::max(caption_max, m_imgui->calc_text_size(m_desc[t + "_caption"]).x);
         total_text_max = std::max(total_text_max, m_imgui->calc_text_size(m_desc[t]).x);
     }
@@ -198,7 +301,7 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
     const float empty_button_width = m_imgui->calc_button_size("").x;
 
     window_width                   = std::max(window_width, total_text_max);
-    window_width                   = std::max(window_width, cursor_type_radio_circle + cursor_type_radio_sphere + cursor_type_radio_pointer);
+    window_width                   = std::max(window_width, cursor_type_radio_circle + cursor_type_radio_pointer);
     window_width                   = std::max(window_width, tool_type_radio_left + tool_type_radio_brush + tool_type_radio_smart_fill);
     window_width                   = std::max(window_width, 2.f * buttons_width + m_imgui->scaled(1.f));
     
@@ -208,17 +311,39 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
     const float max_tooltip_width = ImGui::GetFontSize() * 20.0f;
 
     ImGui::AlignTextToFramePadding();
+    m_imgui->text(m_desc["color"]);
+    struct ZoneButton { EnforcerBlockerType zone; std::string label; const char *name; ColorRGBA color; Shortcut shortcut; };
+    const ShortcutRegistry &shortcuts = wxGetApp().shortcuts();
+    // The names are English for automation; the tooltips translate them.
+    const std::array<ZoneButton, 4> zone_buttons = {{
+        { EnforcerBlockerType::WALL_ZONE_GREEN, shortcuts.display(Shortcut::PaintZoneGreen), L("Green"), ZONE_GREEN, Shortcut::PaintZoneGreen },
+        { EnforcerBlockerType::WALL_ZONE_BLUE, shortcuts.display(Shortcut::PaintZoneBlue), L("Blue"), ZONE_BLUE, Shortcut::PaintZoneBlue },
+        { EnforcerBlockerType::WALL_ZONE_RED, shortcuts.display(Shortcut::PaintZoneRed), L("Red"), ZONE_RED, Shortcut::PaintZoneRed },
+        { EnforcerBlockerType::NONE, _u8L("Eraser"), L("Eraser"), ColorRGBA::WHITE(), Shortcut::PaintZoneErase },
+    }};
+    for (size_t i = 0; i < zone_buttons.size(); ++i) {
+        const ZoneButton &button = zone_buttons[i];
+        if (i != 0)
+            ImGui::SameLine(0.f, 7.f * scale);
+        if (render_zone_button(button.zone, button.label, button.name, button.color, scale))
+            select_zone(button.zone);
+        if (ImGui::IsItemHovered())
+            m_imgui->tooltip(shortcuts.with_key(_u8L(button.name), button.shortcut), max_tooltip_width);
+    }
+    const bool erasing = m_active_zone == EnforcerBlockerType::NONE;
+
+    ImGui::AlignTextToFramePadding();
     m_imgui->text(m_desc["tool_type"]);
 
-    std::array<wchar_t, 4> tool_ids;
-    tool_ids = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::TriangleButtonIcon, ImGui::FillButtonIcon };
-    std::array<wchar_t, 4> icons;
+    std::array<wchar_t, 3> tool_ids;
+    tool_ids = { ImGui::CircleButtonIcon, ImGui::TriangleButtonIcon, ImGui::FillButtonIcon };
+    std::array<wchar_t, 3> icons;
     if (m_is_dark_mode)
-        icons = { ImGui::CircleButtonDarkIcon, ImGui::SphereButtonDarkIcon, ImGui::TriangleButtonDarkIcon, ImGui::FillButtonDarkIcon };
+        icons = { ImGui::CircleButtonDarkIcon, ImGui::TriangleButtonDarkIcon, ImGui::FillButtonDarkIcon };
     else
-        icons = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::TriangleButtonIcon, ImGui::FillButtonIcon };
+        icons = { ImGui::CircleButtonIcon, ImGui::TriangleButtonIcon, ImGui::FillButtonIcon };
     // English, as the tools are named for automation; the tooltips translate them.
-    std::array<const char*, 4> tool_names = { L("Circle"), L("Sphere"), L("Triangle"), L("Fill") };
+    std::array<const char*, 3> tool_names = { L("Circle"), L("Triangle"), L("Fill") };
     for (int i = 0; i < tool_ids.size(); i++) {
         //std::string  str_label = std::string("");
         //std::wstring btn_name  = icons[i] + boost::nowide::widen(str_label);
@@ -239,13 +364,8 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         ImGui::PopStyleColor(6);
         ImGui::PopStyleVar(3);
 
-        if (btn_clicked && m_current_tool != tool_ids[i]) {
-            m_current_tool = tool_ids[i];
-            for (auto &triangle_selector : m_triangle_selectors) {
-                triangle_selector->seed_fill_unselect_all_triangles();
-                triangle_selector->request_update_render_data();
-            }
-        }
+        if (btn_clicked)
+            select_tool(tool_ids[i]);
 
         if (ImGui::IsItemHovered()) {
             m_imgui->tooltip(_(tool_names[i]), max_tooltip_width);
@@ -254,12 +374,9 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
 
     ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
 
-    if (m_current_tool == ImGui::CircleButtonIcon || m_current_tool == ImGui::SphereButtonIcon) {
-        if (m_current_tool == ImGui::CircleButtonIcon)
-            m_cursor_type = TriangleSelector::CursorType::CIRCLE;
-        else
-            m_cursor_type = TriangleSelector::CursorType::SPHERE;
-        m_tool_type = ToolType::BRUSH;
+    if (m_current_tool == ImGui::CircleButtonIcon) {
+        m_cursor_type = TriangleSelector::CursorType::CIRCLE;
+        m_tool_type   = ToolType::BRUSH;
 
         ImGui::AlignTextToFramePadding();
         m_imgui->text(m_desc.at("cursor_size"));
@@ -276,12 +393,20 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         m_tool_type   = ToolType::BRUSH;
 
         render_ortho_switch(scale);
+    } else if (erasing) {
+        // The eraser clears the whole connected area of one color, whatever the angle between its faces.
+        assert(m_current_tool == ImGui::FillButtonIcon);
+        m_cursor_type = TriangleSelector::CursorType::POINTER;
+        m_tool_type   = ToolType::BUCKET_FILL;
+        m_fill_mode   = FillMode::Connected;
     } else {
         assert(m_current_tool == ImGui::FillButtonIcon);
         m_cursor_type = TriangleSelector::CursorType::POINTER;
-        m_tool_type = ToolType::SMART_FILL;
+        m_tool_type   = ToolType::SMART_FILL;
+        m_fill_mode   = m_color_fill_mode;
 
         render_fill_mode_switch(scale);
+        m_color_fill_mode = m_fill_mode;
         if (m_fill_mode == FillMode::Smart) {
             ImGui::AlignTextToFramePadding();
             m_imgui->text(m_desc["smart_fill_angle"]);
@@ -304,12 +429,16 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         }
     }
 
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    m_imgui->text_wrapped(m_desc["flat_faces"], cursor_slider_left + sliders_width + 1.5f * slider_icon_width);
+    ImGui::PopStyleColor();
+
     ImGui::Separator();
 
     render_tooltip_button(x, y);
 
     ImGui::SameLine();
-    m_imgui->disabled_begin(mo->is_fuzzy_skin_painted() == false);
+    m_imgui->disabled_begin(mo->is_wall_zone_painted() == false);
     if (m_imgui->button(m_desc.at("remove_all"))) {
         Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Reset selection"), UndoRedo::SnapshotType::GizmoAction);
         int                  idx = -1;
@@ -331,40 +460,6 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         m_parent.reset_all_gizmos();
     }
 
-    const DynamicPrintConfig &glb_cfg                    = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-    const bool                has_object_fuzzy_override  = obj_cfg.option("fuzzy_skin");
-    const FuzzySkinType       effective_fuzzy_skin_state = has_object_fuzzy_override ? obj_cfg.opt_enum<FuzzySkinType>("fuzzy_skin")
-                                                                                     : glb_cfg.opt_enum<FuzzySkinType>("fuzzy_skin");
-    if (effective_fuzzy_skin_state == FuzzySkinType::Disabled_fuzzy) {
-        float font_size = ImGui::GetFontSize();
-        auto link_text = [&]() {
-            ImColor HyperColor = ImGuiWrapper::COL_ORCA;
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
-            float parent_width = ImGui::GetContentRegionAvail().x;
-            m_imgui->text_wrapped(_L("Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!"), parent_width);
-            ImGui::PopStyleColor();
-            ImGui::PushStyleColor(ImGuiCol_Text, HyperColor.Value);
-            ImGui::Dummy(ImVec2(font_size * 1.8f, font_size * 1.3f));
-            ImGui::SameLine();
-            m_imgui->bold_text(_u8L("Enable painted fuzzy skin for this object"));
-            ImGui::PopStyleColor();
-            m_imgui->record_named_item("Enable painted fuzzy skin", "button");
-            ImVec2 line_end = ImGui::GetItemRectMax();
-            line_end.y -= 2.0f;
-            ImVec2 line_start = line_end;
-            line_start.x = ImGui::GetItemRectMin().x;
-            ImGui::GetWindowDrawList()->AddLine(line_start, line_end, HyperColor);
-            if (ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), true)
-                && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                DynamicPrintConfig new_conf = obj_cfg;
-                new_conf.set_key_value("fuzzy_skin", new ConfigOptionEnum<FuzzySkinType>(FuzzySkinType::None));
-                mo->config.assign_config(new_conf);
-            }
-        };
-        ImGui::Separator();
-
-        link_text();
-    }
     ImGui::PopStyleVar(1); // ImGuiStyleVar_FramePadding
     GizmoImguiEnd();
 
@@ -382,7 +477,7 @@ void GLGizmoFuzzySkin::update_model_object()
             continue;
 
         ++idx;
-        updated |= mv->fuzzy_skin_facets.set(*m_triangle_selectors[idx]);
+        updated |= mv->wall_zone_facets.set(*m_triangle_selectors[idx]);
     }
 
     if (updated) {
@@ -403,8 +498,9 @@ void GLGizmoFuzzySkin::update_from_model_object(bool first_update)
     int volume_id = -1;
     std::vector<ColorRGBA> ebt_colors;
     ebt_colors.push_back(GLVolume::NEUTRAL_COLOR);
-    ebt_colors.push_back(TriangleSelectorGUI::enforcers_color);
-    ebt_colors.push_back(TriangleSelectorGUI::blockers_color);
+    ebt_colors.push_back(ZONE_GREEN);
+    ebt_colors.push_back(ZONE_BLUE);
+    ebt_colors.push_back(ZONE_RED);
     for (const ModelVolume *mv : mo->volumes) {
         if (!mv->is_model_part())
             continue;
@@ -415,10 +511,12 @@ void GLGizmoFuzzySkin::update_from_model_object(bool first_update)
         const TriangleMesh* mesh = &mv->mesh();
         m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors));
         // Reset of TriangleSelector is done inside TriangleSelectorGUI's constructor, so we don't need it to perform it again in deserialize().
-        // Fuzzy skin paints a single state (FUZZY_SKIN): a higher state in the file is reset to NONE.
-        m_triangle_selectors.back()->deserialize(mv->fuzzy_skin_facets.get_data(), false, EnforcerBlockerType::FUZZY_SKIN);
+        // A state above the three zones in the file is reset to NONE.
+        m_triangle_selectors.back()->deserialize(mv->wall_zone_facets.get_data(), false, EnforcerBlockerType::WALL_ZONE_RED);
         m_triangle_selectors.back()->request_update_render_data();
     }
+    m_locked_trafos.clear();
+    update_locked_facets();
 }
 
 PainterGizmoType GLGizmoFuzzySkin::get_painter_type() const
@@ -428,7 +526,7 @@ PainterGizmoType GLGizmoFuzzySkin::get_painter_type() const
 
 wxString GLGizmoFuzzySkin::handle_snapshot_action_name(bool shift_down, GLGizmoPainterBase::Button button_down) const
 {
-    return shift_down ? _L("Remove fuzzy skin") : _L("Add fuzzy skin");
+    return shift_down || button_down == Button::Right || m_active_zone == EnforcerBlockerType::NONE ? _L("Erase zone") : _L("Paint zone");
 }
 
 } // namespace Slic3r::GUI

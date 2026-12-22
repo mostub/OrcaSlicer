@@ -3185,8 +3185,8 @@ void register_object_tools(CommandCatalog& catalog)
     NativeCommand paint = with_target_ids(mutate_tool(
         "object_paint", L("Paint on an object"),
         std::string("Open a painting gizmo on an object's instance, the first unless instance is given: type supports opens "
-                    "Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Paint-on "
-                    "fuzzy skin. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with "
+                    "Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Wall "
+                    "Zone Painting. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with "
                     "`mouse_gesture` strokes on the model. With no target, it opens on the selection as it is.") +
             kWorkTheGizmo,
         with_targets(object_schema({{"type", enum_prop(paint_types, "The painting gizmo to open.")}}, {"type"}), kObjects | kInstances, true),

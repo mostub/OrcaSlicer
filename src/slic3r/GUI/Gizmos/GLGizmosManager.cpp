@@ -1787,7 +1787,7 @@ std::string get_name_from_gizmo_etype(GLGizmosManager::EType type)
     case GLGizmosManager::EType::MmSegmentation:
         return "Color Painting";
     case GLGizmosManager::EType::FuzzySkin:
-        return "Fuzzy Skin Painting";
+        return "Wall Zone Painting";
     case GLGizmosManager::EType::TextureDisplacement:
         return "Texture Displacement";
     case GLGizmosManager::EType::PaintedModifier:

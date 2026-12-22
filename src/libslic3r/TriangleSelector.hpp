@@ -460,6 +460,16 @@ public:
                      EnforcerBlockerType          to_delete_filament = EnforcerBlockerType::NONE,
                      EnforcerBlockerType          replace_filament = EnforcerBlockerType::NONE);
 
+    // Wall zones are not painted on faces tilted less than this to the bed, on the top and on the bottom side.
+    static constexpr float WallZoneMinTiltDeg = 10.f;
+
+    // For every facet, whether it is tilted less than min_tilt_deg to the bed. trafo places the mesh on the bed.
+    static std::vector<bool> flat_facets(const indexed_triangle_set &its, const Transform3d &trafo, float min_tilt_deg, const Vec3f &up_direction = Vec3f::UnitZ());
+
+    // Locks facets of the original mesh: no tool changes their paint, and a fill stops at them. An empty list locks none.
+    void set_locked_facets(std::vector<bool> locked);
+    bool is_facet_locked(int facet_idx) const { return !m_locked_facets.empty() && m_locked_facets[m_triangles[facet_idx].source_triangle]; }
+
     // Extract all used facet states from the given TriangleSplittingData.
     static std::vector<EnforcerBlockerType> extract_used_facet_states(const TriangleSplittingData &data);
 
@@ -586,6 +596,8 @@ protected:
     const TriangleMesh &m_mesh;
     const std::vector<Vec3i32> m_neighbors;
     const std::vector<Vec3f> m_face_normals;
+    // By the facets of the original mesh, see set_locked_facets().
+    std::vector<bool> m_locked_facets;
 
     // BBS
     float m_edge_limit = 0.6f;

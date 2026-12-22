@@ -79,7 +79,7 @@ wxString toolbar_item_name(const std::string& id)
         {"mesh_boolean", {L("Mesh Boolean")}},
         {"fdm_supports", {L("Support Painting")}},
         {"seam", {L("Seam painting")}},
-        {"fuzzy_skin", {L("Paint-on fuzzy skin")}},
+        {"fuzzy_skin", {L("Paint wall zones")}},
         {"mmu_segmentation", {L("Color Painting")}},
         {"painted_modifier", {L("Painted modifier")}},
         {"texture_displacement", {L("Texture displacement")}},

@@ -163,7 +163,7 @@ A 20 mm cube at (100, 100) with two filament slots (`filament_delete` until refu
 {enable_support: true}}`), so painted enforcers raise no warning that could cover the panel. It is selected, the
 camera at `iso` and fitted to it. Rows 1 to 16 paint it with the painting gizmos, and rows 17 to 27 give the same
 part texture layers, so that one saved project, row 28, keeps both. Part 0's `painted` is written as `supports e/b`
-(enforcers/blockers), `seam e/b`, `fuzzy n` and `mmu {slot: n}`; `>0` is a count a brush stroke gives, which the app
+(enforcers/blockers), `seam e/b`, `zones g/b/r` (green/blue/red) and `mmu {slot: n}`; `>0` is a count a brush stroke gives, which the app
 computes; `—` is an annotation `painted` does not list. A Fill click fills the face it lands on: the two triangles of
 a cube's face.
 
@@ -195,11 +195,11 @@ own first copy.
 | 6 | Seam opened, a click at `{spot: "front"}` | supports 2/>0, seam >0/0 | the default circle brush |
 | 7 | `undo` | supports 2/>0, seam — | |
 | 8 | `redo`, then Done | supports 2/>0, seam >0/0 | |
-| 9 | `settings_set {target: "object", object: 0, values: {fuzzy_skin: "disabled_fuzzy"}}`, Fuzzy Skin Painting opened | as after 8, fuzzy — | `setting(0, "fuzzy_skin")` is `disabled_fuzzy` from `object`; `panel()` shows "Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!" |
-| 10 | `widget_click {target: {imgui_name: "Enable painted fuzzy skin"}}` | as after 9 | `fuzzy_skin` is `none` (Painted only) from `object`; the warning is no longer shown |
-| 11 | Fill, then a click at `{spot: "left"}` | supports 2/>0, seam >0/0, fuzzy 2 | |
-| 12 | `undo` | as after 9 | `fuzzy_skin` still `none`: the link took no undo step of its own |
-| 13 | `redo`, then Done | as after 11 | |
+| 9 | Wall Zone Painting opened | as after 8, zones — | |
+| 10 | Fill, then a click at `{spot: "top"}` | as after 9 | a face tilted less than 10° to the bed takes no paint |
+| 11 | `Blue`, then a click at `{spot: "left"}` | supports 2/>0, seam >0/0, zones 0/2/0 | |
+| 12 | `Eraser`, then a click at `{spot: "left"}` | as after 9 | Fill stays the tool |
+| 13 | `undo`, then Done | as after 11 | |
 | 14 | Color Painting opened, `{imgui_name: "extruder_color_2"}` clicked, Fill, a click at `{spot: "front"}` | as after 11, mmu {2: 2} | |
 | 15 | `undo` | as after 11 | |
 | 16 | `redo`, then Done | as after 14 | no texture layer |
@@ -214,7 +214,7 @@ own first copy.
 | 25 | `undo` | `0 H >0` · `1 ? >0` | |
 | 26 | `redo` | as after 24 | |
 | 27 | `widget_click {target: {imgui_name: "close"}}` | as after 24 | the Close button closes the gizmo and leaves the layers; the other painting is as after 14 |
-| 28 | `project_save` to a new file, `project_new`, `project_open` of the file | `0 H >0`, the other painting as after 14 | `depth_mm` 0.4; `slots()` "0,0"; the object's `enable_support` "1" and `fuzzy_skin` `none`: the painting, the texture layers and the settings the painting needs are kept in the project file |
+| 28 | `project_save` to a new file, `project_new`, `project_open` of the file | `0 H >0`, the other painting as after 14 | `depth_mm` 0.4; `slots()` "0,0"; the object's `enable_support` "1": the painting, the texture layers and the settings the painting needs are kept in the project file |
 
 **Scenario: text**
 
@@ -411,7 +411,7 @@ every row it is as after 0.
 | 2 | the same call again | as after 1 | `gizmo()` FdmSupports: a second call does not close it |
 | 3 | `object_paint {object: 0, type: "seam"}` | `gizmo` "Seam" | `gizmo()` Seam: the open gizmo was closed and Seam opened |
 | 4 | `object_paint {object: 0, type: "color"}` | `gizmo` "Color Painting" | `gizmo()` Color Painting |
-| 5 | `object_paint {object: 0, type: "fuzzy_skin"}` | `gizmo` "Fuzzy Skin Painting" | `gizmo()` Fuzzy Skin Painting |
+| 5 | `object_paint {object: 0, type: "fuzzy_skin"}` | `gizmo` "Wall Zone Painting" | `gizmo()` Wall Zone Painting |
 | 6 | `object_select {none: true}` | | `gizmo()` none; `selected()` empty |
 | 7 | `part_boolean {object: 1}` | `gizmo` "MeshBoolean", `instances` [{object 1, instance 0, name "B"}] | `gizmo()` MeshBoolean; `selected()` objects [1] |
 | 8 | `object_simplify {object: 1, part: 1}` | `gizmo` "Simplify", `parts` [{object 1, part 1}] | `gizmo()` Simplify; `selected()` parts [[1, 1]] |
@@ -564,9 +564,8 @@ negative text and the SVG parts there stand for the text part, the negative text
   `face_name`, so after an undo `object_list`'s `text.font` gives the style's font descriptor (`style.path`, such as
   `1;9;-12;...;Times New Roman` on Windows) in place of the face name. No step reads `text.font` after an undo or a
   redo: the descriptor depends on the system's fonts.
-- The links that set a setting (Fuzzy Skin's "Enable painted fuzzy skin", Brim Ears' "Set brim type to painted")
-  change the object's setting without an undo step of their own (`GLGizmoFuzzySkin.cpp` and `GLGizmoBrimEars.cpp`
-  assign the config directly): the app's own code, on `main`, left as it is. The entry expects that, so an undo of
+- The link that sets a setting (Brim Ears' "Set brim type to painted") changes the object's setting without an undo
+  step of its own (`GLGizmoBrimEars.cpp` assigns the config directly): the app's own code, on `main`, left as it is. The entry expects that, so an undo of
   the next step keeps the setting.
 - The text's Cut takes two undo steps (text, steps 9 to 11): the app's own code, on `main`, left as it is.
   `GLGizmoEmboss::draw_model_type` takes a snapshot and sets the part's type, then starts the job that moves the
@@ -650,7 +649,7 @@ negative text and the SVG parts there stand for the text part, the negative text
   ears, not the flag a click reads). `reload_on_next_opening()` clears it with the gizmo's own
   `select_point(NoPoints)`.
 - `object_id`, `part_id` and `instance_id` in replies: the objects entry's naming by id checks them.
-- What the painting, fuzzy skin, brim ears and connectors do to a slice: the test checks what the gizmos leave on the
+- What the painting, brim ears and connectors do to a slice: the test checks what the gizmos leave on the
   model and in the project file; turning it into toolpaths is the slicer's.
 - What other tests assert: Select All with Move open, and refused with Lay on face open, in
   `test_menu_items_refusals`; Measure in the assemble view and Select All refused there in `test_person_forms`;

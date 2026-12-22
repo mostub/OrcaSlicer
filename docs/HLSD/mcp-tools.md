@@ -1036,7 +1036,7 @@ set as it is):
 | the connection dialog's Test | `printer_test_host` |
 | the Device tab's status, Pause, Resume and Stop | `printer_status`, `print_pause`, `print_resume`, `print_stop` |
 | Cut, Lay on Face, Brim Ears, Measure, Simplify, Mesh Boolean | `object_cut`, `object_lay_on_face`, `object_set_brim_ears`, `object_measure`, `object_simplify`, `part_boolean` |
-| Support Painting, Seam Painting, Color Painting, Paint-on fuzzy skin | `object_paint {type}`: supports, seam, color, fuzzy_skin |
+| Support Painting, Seam Painting, Color Painting, Paint wall zones | `object_paint {type}`: supports, seam, color, fuzzy_skin |
 | Install Plugin | `app_open_web_page {page: "plugin_hub"}`, which opens the plugin hub's page in the browser |
 | Fit Bed to View, Toggle Perspective, Reset Window Layout, Go to tab, Go to layer | `view_set {camera: "fit_bed"}`, `{projection: "toggle"}`, `{layout: "default"}`, `{tab}`, `{layer_percent}` |
 | Open Preset Bundle | `window_open {window: "preset_bundle"}` |

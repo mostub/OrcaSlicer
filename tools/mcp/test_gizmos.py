@@ -26,7 +26,6 @@ STAR = os.path.join(FIXTURES, "star.svg")
 HEIGHTMAP = os.path.join(FIXTURES, "heightmap.png")
 STANDARD = KLIPPER_STD
 FINE = "0.16mm Optimal @MyKlipper"
-FUZZY_WARNING = "Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!"
 BRIM_WARNING = 'Warning: The brim type is not set to "painted", the brim ears will not take effect!'
 
 # One line of widget_list's tree (format_snapshot in UiRefs.cpp): [ref] kind "label" = "value" (class) name=...
@@ -546,35 +545,30 @@ class GizmosTest:
         self.redo()
         self.close_by(f"{s} 8", "Done")
         self.painted(f"{s} 8", seam)
-        self.run("settings_set", target="object", object=0, values={"fuzzy_skin": "disabled_fuzzy"})
-        self.open(f"{s} 9", "Fuzzy Skin Painting")
+        self.open(f"{s} 9", "Wall Zone Painting")
         self.painted(f"{s} 9", seam)
-        self.t.equal(f"{s} 9: fuzzy skin is off for the object", self.setting(0, "fuzzy_skin"),
-                     {"value": "disabled_fuzzy", "effective": "disabled_fuzzy", "source": "object"})
-        self.t.check(f"{s} 9: the panel warns", FUZZY_WARNING in self.panel()["texts"], self.panel()["texts"])
-        self.press({"imgui_name": "Enable painted fuzzy skin"})
-        self.painted(f"{s} 10", seam)
-        self.t.equal(f"{s} 10: fuzzy skin is Painted only", self.setting(0, "fuzzy_skin"),
-                     {"value": "none", "effective": "none", "source": "object"})
-        self.t.check(f"{s} 10: the warning is gone", FUZZY_WARNING not in self.panel()["texts"], self.panel()["texts"])
         self.press({"imgui_name": "Fill"})
+        self.click({"object": 0, "spot": "top"})
+        self.painted(f"{s} 10: a horizontal face takes no paint", seam)
+        self.press({"imgui_name": "Blue"})
         self.click({"object": 0, "spot": "left"})
-        fuzzy = {**seam, "fuzzy_skin": 2}
-        self.painted(f"{s} 11", fuzzy)
-        self.undo()
+        zones = {**seam, "wall_zones": {"green": 0, "blue": 2, "red": 0}}
+        self.painted(f"{s} 11", zones)
+        self.press({"imgui_name": "Eraser"})
+        self.click({"object": 0, "spot": "left"})
         self.painted(f"{s} 12", seam)
-        self.t.equal(f"{s} 12: the link took no undo step of its own", self.setting(0, "fuzzy_skin")["value"], "none")
-        self.redo()
+        self.undo()
+        self.painted(f"{s} 13", zones)
         self.close_by(f"{s} 13", "Done")
-        self.painted(f"{s} 13", fuzzy)
+        self.painted(f"{s} 13", zones)
         self.open(f"{s} 14", "Color Painting")
         self.press({"imgui_name": "extruder_color_2"})
         self.press({"imgui_name": "Fill"})
         self.click({"object": 0, "spot": "front"})
-        color = {**fuzzy, "mmu": {"2": 2}}
+        color = {**zones, "mmu": {"2": 2}}
         self.painted(f"{s} 14", color)
         self.undo()
-        self.painted(f"{s} 15", fuzzy)
+        self.painted(f"{s} 15", zones)
         self.redo()
         self.close_by(f"{s} 16", "Done")
         self.painted(f"{s} 16", color)
@@ -620,7 +614,6 @@ class GizmosTest:
                      {k: v for k, v in (painted or {}).items() if k != "texture"}, color)
         self.t.equal(f"{s} 28: two filament slots", self.slots(), "0,0")
         self.t.equal(f"{s} 28: the project file keeps support on", self.setting(0, "enable_support")["value"], "1")
-        self.t.equal(f"{s} 28: the project file keeps Painted only", self.setting(0, "fuzzy_skin")["value"], "none")
 
     def text_part(self, label, kind, text, style, z):
         """Part 1, the text: its type, text.text, text.style and bbox z range to 0.01 mm."""
@@ -1195,7 +1188,7 @@ class GizmosTest:
         self.t.equal(f"{s} 2: FdmSupports stays open", self.gizmo(), {"name": "FdmSupports", "canvas": "3d"})
         opens(3, "object_paint", {"object": 0, "type": "seam"}, a0, "Seam", {"objects": [0], "instances": [[0, 0]]})
         opens(4, "object_paint", {"object": 0, "type": "color"}, a0, "Color Painting", {"objects": [0], "instances": [[0, 0]]})
-        opens(5, "object_paint", {"object": 0, "type": "fuzzy_skin"}, a0, "Fuzzy Skin Painting",
+        opens(5, "object_paint", {"object": 0, "type": "fuzzy_skin"}, a0, "Wall Zone Painting",
               {"objects": [0], "instances": [[0, 0]]})
         self.run("object_select", none=True)
         self.t.equal(f"{s} 6: no gizmo open", self.gizmo(), None)

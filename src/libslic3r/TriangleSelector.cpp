@@ -365,7 +365,12 @@ void TriangleSelector::select_patch(int facet_start, std::unique_ptr<Cursor> &&c
             Matrix3f     normal_matrix = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
             float        world_normal_dot = (normal_matrix * facet_normal).normalized().dot(up_direction);
             if (!visited[facet] && (highlight_by_angle_deg == 0.f || world_normal_dot < highlight_angle_limit)) {
-                if (select_triangle(facet, new_state, triangle_splitting, select_partially)) {
+                // The brush reaches past a locked facet, but leaves it as it is.
+                const Triangle &tr      = m_triangles[facet];
+                const bool      reached = !is_facet_locked(facet) ? select_triangle(facet, new_state, triangle_splitting, select_partially) :
+                                          m_cursor->vertices_inside(tr, m_vertices) > 0 || m_cursor->is_pointer_in_triangle(tr, m_vertices) ||
+                                              m_cursor->is_edge_inside_cursor(tr, m_vertices);
+                if (reached) {
                     // add neighboring facets to list to be processed later
                     for (int neighbor_idx : m_neighbors[facet])
                         if (neighbor_idx >= 0 && m_cursor->is_facet_visible(neighbor_idx, m_face_normals))
@@ -414,7 +419,7 @@ void TriangleSelector::seed_fill_select_triangles(const Vec3f &hit, int facet_st
         const Vec3f &facet_normal = m_face_normals[m_triangles[current_facet].source_triangle];
         Matrix3f     normal_matrix  = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
         float        world_normal_dot = (normal_matrix * facet_normal).normalized().dot(up_direction);
-        if (!visited[current_facet] && (highlight_by_angle_deg == 0.f || world_normal_dot < highlight_angle_limit)) {
+        if (!visited[current_facet] && !is_facet_locked(current_facet) && (highlight_by_angle_deg == 0.f || world_normal_dot < highlight_angle_limit)) {
             if (m_triangles[current_facet].is_split()) {
                 for (int split_triangle_idx = 0; split_triangle_idx <= m_triangles[current_facet].number_of_split_sides(); ++split_triangle_idx) {
                     assert(split_triangle_idx < int(m_triangles[current_facet].children.size()));
@@ -575,13 +580,13 @@ std::vector<int> TriangleSelector::coplanar_facets(int facet_start, const PlaneR
     auto is_overhang = [&](const Vec3f &normal) {
         return highlight_by_angle_deg == 0.f || (normal_matrix * normal).normalized().dot(up_direction) < highlight_limit;
     };
-    if (!is_overhang(range.normal))
+    if (!is_overhang(range.normal) || is_facet_locked(facet_start))
         return {};
 
     // What a face within the range is to the fill: parallel to the plane, or at another angle, which only the connected fill takes
     enum class Kind : char { None, Parallel, Other };
     auto kind = [&](int facet_idx) {
-        if (!range.contains(m_triangles[facet_idx], m_vertices))
+        if (is_facet_locked(facet_idx) || !range.contains(m_triangles[facet_idx], m_vertices))
             return Kind::None;
         // Parallel faces share the start face's normal, so its overhang test covers them
         const Vec3f &face_normal = m_face_normals[facet_idx];
@@ -777,6 +782,8 @@ void TriangleSelector::bucket_fill_select_triangles(const Vec3f& hit, int facet_
     assert(!m_triangles[start_facet_idx].is_split());
     EnforcerBlockerType start_facet_state = m_triangles[start_facet_idx].get_state();
     this->seed_fill_unselect_all_triangles();
+    if (is_facet_locked(start_facet_idx))
+        return;
 
     if (!propagate) {
         m_triangles[start_facet_idx].select_by_seed_fill();
@@ -817,7 +824,7 @@ void TriangleSelector::bucket_fill_select_triangles(const Vec3f& hit, int facet_
 
             std::vector<int> touching_triangles = get_all_touching_triangles(current_facet, neighbors[current_facet], neighbors_propagated[current_facet]);
             for(const int tr_idx : touching_triangles) {
-                if (tr_idx < 0 || visited[tr_idx] || m_triangles[tr_idx].get_state() != start_facet_state || is_facet_clipped(tr_idx, clp))
+                if (tr_idx < 0 || visited[tr_idx] || m_triangles[tr_idx].get_state() != start_facet_state || is_facet_locked(tr_idx) || is_facet_clipped(tr_idx, clp))
                     continue;
 
                 const Vec3f& n1 = m_face_normals[m_triangles[tr_idx].source_triangle];
@@ -1242,6 +1249,24 @@ bool TriangleSelector::select_triangle_recursive(int facet_idx, const Vec3i32 &n
     }
 
     return true;
+}
+
+std::vector<bool> TriangleSelector::flat_facets(const indexed_triangle_set &its, const Transform3d &trafo, float min_tilt_deg, const Vec3f &up_direction)
+{
+    const Matrix3f normal_matrix = static_cast<Matrix3f>(trafo.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
+    // The margin keeps a face at exactly min_tilt_deg paintable in spite of rounding.
+    const float               flat_limit = std::cos(float(Geometry::deg2rad(min_tilt_deg))) + 1e-5f;
+    const std::vector<Vec3f>  normals    = its_face_normals(its);
+    std::vector<bool>         flat(normals.size(), false);
+    for (size_t i = 0; i < normals.size(); ++i)
+        flat[i] = std::abs((normal_matrix * normals[i]).normalized().dot(up_direction)) > flat_limit;
+    return flat;
+}
+
+void TriangleSelector::set_locked_facets(std::vector<bool> locked)
+{
+    assert(locked.empty() || int(locked.size()) == m_orig_size_indices);
+    m_locked_facets = std::move(locked);
 }
 
 void TriangleSelector::set_facet(int facet_idx, EnforcerBlockerType state)

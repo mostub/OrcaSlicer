@@ -3379,7 +3379,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Open a painting gizmo on an object's instance, the first unless instance is given: type supports opens Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Paint-on fuzzy skin. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with `mouse_gesture` strokes on the model. With no target, it opens on the selection as it is. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
+   "description": "Open a painting gizmo on an object's instance, the first unless instance is given: type supports opens Support Painting, seam Seam Painting, color Color Painting (two filaments or more) and `fuzzy_skin` Wall Zone Painting. Painting is left to the gizmo: pick a tool and a brush in its panel and paint with `mouse_gesture` strokes on the model. With no target, it opens on the selection as it is. Read the gizmo's panel with `widget_list {include_imgui: true}`, set its fields with `widget_set_value`, press its buttons with `widget_click`, and click or drag on the model with `mouse_gesture`; `object_select {none: true}` closes it. The gizmo already open on the same target stays open. Reply: gizmo (its name, as `app_state.gizmo` gives it), active, and what is selected (objects, instances, parts).",
    "destructive": false,
    "examples": [
     {

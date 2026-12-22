@@ -39211,3 +39211,59 @@ msgid ""
 msgstr ""
 "Diese Datei enthält aufgemalte Fuzzy Skin. Sie bleibt in der Datei, hat aber "
 "keine Wirkung."
+
+# AI Translated
+msgid "Paint wall zones"
+msgstr "Wandbereiche malen"
+
+# AI Translated
+msgid "Entering Wall zone painting"
+msgstr "Wandbereiche malen beginnen"
+
+# AI Translated
+msgid "Leaving Wall zone painting"
+msgstr "Wandbereiche malen beenden"
+
+# AI Translated
+msgid "Wall zone painting editing"
+msgstr "Wandbereiche malen: Bearbeitung"
+
+# AI Translated
+msgid "Paint zone"
+msgstr "Bereich malen"
+
+# AI Translated
+msgid "Erase zone"
+msgstr "Bereich löschen"
+
+# AI Translated
+msgid "Eraser"
+msgstr "Radiergummi"
+
+# AI Translated
+msgid "Faces tilted less than 10° to the bed are not painted."
+msgstr "Flächen mit weniger als 10° Neigung zum Druckbett werden nicht bemalt."
+
+# AI Translated
+msgid "Gizmo wall zone painting"
+msgstr "Werkzeug Wandbereiche malen"
+
+# AI Translated
+msgid "Wall zone: green"
+msgstr "Wandbereich: Grün"
+
+# AI Translated
+msgid "Wall zone: blue"
+msgstr "Wandbereich: Blau"
+
+# AI Translated
+msgid "Wall zone: red"
+msgstr "Wandbereich: Rot"
+
+# AI Translated
+msgid "Wall zone: eraser"
+msgstr "Wandbereich: Radiergummi"
+
+# AI Translated
+msgid "Available while a painting gizmo is open: supports, seam, wall zone or color painting."
+msgstr "Verfügbar, solange ein Malwerkzeug geöffnet ist: Stützen, Naht, Wandbereiche oder Farben."
