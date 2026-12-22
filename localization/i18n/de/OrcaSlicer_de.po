@@ -21565,6 +21565,45 @@ msgstr "X-Y-Konturkompensation"
 msgid "Contours of objects will expand or contract in the XY plane by the set value. Positive values make contours bigger and negative values make contours smaller. This function is used to adjust sizes slightly when objects have assembly issues."
 msgstr "Die Kontur von Objekten wird in der XY-Ebene um den eingestellten Wert vergrößert oder verkleinert. Positive Werte vergrößern Konturen, negative Werte verkleinern Konturen. Diese Funktion wird verwendet, um die Größe geringfügig anzupassen, wenn Objekte Probleme bei der Montage haben."
 
+# AI Translated
+msgid "Contour compensation by slope"
+msgstr "Konturkompensation nach Neigung"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Contour compensation at 25% overhang"
+msgstr "Konturkompensation bei 25 % Überhang"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Contour compensation at 100% overhang"
+msgstr "Konturkompensation bei 100 % Überhang"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Contour compensation at 175% overhang"
+msgstr "Konturkompensation bei 175 % Überhang"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Contour compensation at 250% overhang"
+msgstr "Konturkompensation bei 250 % Überhang"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Contour compensation at 25% inward lean"
+msgstr "Konturkompensation bei 25 % Neigung nach innen"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Contour compensation at 100% inward lean"
+msgstr "Konturkompensation bei 100 % Neigung nach innen"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Added to the X-Y contour compensation where a wall leans out by 25%, 100%, 175% or 250%, or in by 25% or 100%, of the height of the layer being printed, blending from 0 for a vertical wall to each value in turn, where positive values move the wall outward, away from the material, and negative values move it inward."
+msgstr "Zusatz zur X-Y-Konturkompensation, wo sich eine Wand um 25 %, 100 %, 175 % oder 250 % der Höhe der gedruckten Schicht nach außen oder um 25 % oder 100 % nach innen neigt, mit linearem Übergang von 0 bei einer senkrechten Wand zu jedem Wert, wobei positive Werte die Wand nach außen, vom Material weg, verschieben und negative Werte nach innen."
+
 msgid "Convert holes to polyholes"
 msgstr "Konvertiere Löcher zu Polyholes"
 

@@ -1427,6 +1427,13 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               support_ironing_spacing))
     ((ConfigOptionFloat,               xy_hole_compensation))
     ((ConfigOptionFloat,               xy_contour_compensation))
+    // 3DKG: Added to xy_contour_compensation by the slope of the wall.
+    ((ConfigOptionFloat,               xy_slope_compensation_25))
+    ((ConfigOptionFloat,               xy_slope_compensation_100))
+    ((ConfigOptionFloat,               xy_slope_compensation_175))
+    ((ConfigOptionFloat,               xy_slope_compensation_250))
+    ((ConfigOptionFloat,               xy_slope_compensation_inward_25))
+    ((ConfigOptionFloat,               xy_slope_compensation_inward_100))
     ((ConfigOptionBool,                flush_into_objects))
     // BBS
     ((ConfigOptionBool,                flush_into_infill))

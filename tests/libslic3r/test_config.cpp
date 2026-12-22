@@ -23,6 +23,7 @@
 
 #include <boost/nowide/fstream.hpp>
 #include "libslic3r/Config.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
@@ -2227,6 +2228,35 @@ TEST_CASE("Overhang thresholds stored as relative to the line width load as rela
     CHECK(config.opt_enum<OverhangThresholdReference>("overhang_threshold_reference") == OverhangThresholdReference::LayerHeight);
     CHECK(DynamicPrintConfig::full_print_config().opt_enum<OverhangThresholdReference>("overhang_threshold_reference") ==
           OverhangThresholdReference::LayerHeight);
+}
+
+TEST_CASE("The contour compensations by slope default to 0, hold at most 1mm and load as 0 from older settings", "[Config]")
+{
+    const std::string key = GENERATE("xy_slope_compensation_25", "xy_slope_compensation_100", "xy_slope_compensation_175",
+                                     "xy_slope_compensation_250", "xy_slope_compensation_inward_25", "xy_slope_compensation_inward_100");
+    CAPTURE(key);
+    const DynamicPrintConfig defaults = DynamicPrintConfig::full_print_config();
+    CHECK(defaults.opt_float(key) == 0.);
+    const std::vector<std::string> &process_keys = Preset::print_options();
+    CHECK(std::find(process_keys.begin(), process_keys.end(), key) != process_keys.end());
+
+    // Settings saved without the compensations keep them at 0.
+    DynamicPrintConfig older;
+    older.set_key_value("xy_contour_compensation", new ConfigOptionFloat(0.2));
+    DynamicPrintConfig loaded = defaults;
+    loaded.apply(older);
+    CHECK(loaded.opt_float(key) == 0.);
+
+    auto refused = [&defaults, &key](double value) {
+        FullPrintConfig config;
+        config.apply(defaults, true);
+        config.set_deserialize_strict(key, std::to_string(value));
+        return validate(config).count(key) > 0;
+    };
+    CHECK_FALSE(refused(1.));
+    CHECK_FALSE(refused(-1.));
+    CHECK(refused(1.01));
+    CHECK(refused(-1.01));
 }
 
 TEST_CASE("A loaded preset that chose the Arachne wall generator gets the classic one", "[Config]")

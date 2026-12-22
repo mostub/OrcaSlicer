@@ -3608,6 +3608,18 @@ void TabPrint::build()
         optgroup->append_single_option_line("enable_arc_fitting", "quality_settings_precision#arc-fitting");
         optgroup->append_single_option_line("xy_hole_compensation", "quality_settings_precision#x-y-compensation");
         optgroup->append_single_option_line("xy_contour_compensation", "quality_settings_precision#x-y-compensation");
+        Line slope_line = { L("Contour compensation by slope"), optgroup->get_option("xy_slope_compensation_25").opt.tooltip };
+        slope_line.label_path = "quality_settings_precision#x-y-compensation";
+        slope_line.append_option(optgroup->get_option("xy_slope_compensation_25"));
+        slope_line.append_option(optgroup->get_option("xy_slope_compensation_100"));
+        slope_line.append_option(optgroup->get_option("xy_slope_compensation_175"));
+        slope_line.append_option(optgroup->get_option("xy_slope_compensation_250"));
+        optgroup->append_line(slope_line);
+        Line inward_line = { L("Inward lean"), optgroup->get_option("xy_slope_compensation_inward_25").opt.tooltip };
+        inward_line.label_path = "quality_settings_precision#x-y-compensation";
+        inward_line.append_option(optgroup->get_option("xy_slope_compensation_inward_25"));
+        inward_line.append_option(optgroup->get_option("xy_slope_compensation_inward_100"));
+        optgroup->append_line(inward_line);
         optgroup->append_single_option_line("elefant_foot_compensation", "quality_settings_precision#elephant-foot-compensation");
         optgroup->append_single_option_line("elefant_foot_layers_density", "quality_settings_precision#elephant-foot-compensation-density");
         optgroup->append_single_option_line("elefant_foot_compensation_layers", "quality_settings_precision#elephant-foot-compensation");

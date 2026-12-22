@@ -9086,6 +9086,86 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
 
+    // 3DKG: The contour compensation by the slope of the wall, at the thresholds of the overhang speeds.
+    // xgettext:no-c-format, no-boost-format
+    const char *slope_compensation_tooltip = L("Added to the X-Y contour compensation where a wall leans out by 25%, 100%, 175% or 250%, or in by 25% or 100%, of the "
+                                               "height of the layer being printed, blending from 0 for a vertical wall to each value in turn, where positive values move "
+                                               "the wall outward, away from the material, and negative values move it inward.");
+
+    def = this->add("xy_slope_compensation_25", coFloat);
+    def->label = "25%";
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Contour compensation at 25% overhang");
+    def->tooltip = slope_compensation_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("xy_slope_compensation_100", coFloat);
+    def->label = "100%";
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Contour compensation at 100% overhang");
+    def->tooltip = slope_compensation_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("xy_slope_compensation_175", coFloat);
+    def->label = "175%";
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Contour compensation at 175% overhang");
+    def->tooltip = slope_compensation_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("xy_slope_compensation_250", coFloat);
+    def->label = "250%";
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Contour compensation at 250% overhang");
+    def->tooltip = slope_compensation_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("xy_slope_compensation_inward_25", coFloat);
+    // xgettext:no-c-format, no-boost-format
+    def->label = L("25% inward");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Contour compensation at 25% inward lean");
+    def->tooltip = slope_compensation_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("xy_slope_compensation_inward_100", coFloat);
+    // xgettext:no-c-format, no-boost-format
+    def->label = L("100% inward");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->full_label = L("Contour compensation at 100% inward lean");
+    def->tooltip = slope_compensation_tooltip;
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1;
+    def->max = 1;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
     def = this->add("hole_to_polyhole", coBool);
     def->label = L("Convert holes to polyholes");
     def->category = L("Quality");
