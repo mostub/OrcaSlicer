@@ -46,6 +46,14 @@ TEST_CASE("ToolbarLayout merge inserts new stock ids after their stock predecess
     CHECK(merge_toolbar_group({"new", "a", "b"}, {"b", "a"}, {}).order == std::vector<std::string>{"new", "b", "a"});
 }
 
+TEST_CASE("ToolbarLayout puts the remove icon after add in a layout saved with the add plate icon", "[ToolbarLayout]")
+{
+    const ToolbarLayout l = parse_toolbar_layout(
+        R"({"version":1,"main":["orient","add","arrange","addplate","|","more","fewer","splitobjects","splitvolumes","layersediting"],"main_hidden":["addplate","more"]})");
+    CHECK(l.main.order == std::vector<std::string>{"orient", "add", "remove", "arrange", "|", "more", "fewer", "splitobjects", "splitvolumes", "layersediting"});
+    CHECK(l.main.hidden == std::set<std::string>{"more"});
+}
+
 TEST_CASE("ToolbarLayout keeps the separator token", "[ToolbarLayout]")
 {
     const ToolbarLayout l = parse_toolbar_layout(R"({"version":1,"main":["|","add"],"main_hidden":["|"]})");
@@ -341,13 +349,13 @@ TEST_CASE("Main toolbar groups: grouping, moving and leaving work on the main or
 {
     ToolbarLayout l = stock_toolbar_layout();
     REQUIRE(group_icons(l, {"more", "orient", "fewer"}, "M"));
-    CHECK(l.main.order == Order{"add", "addplate", "orient", "more", "fewer", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
+    CHECK(l.main.order == Order{"add", "remove", "orient", "more", "fewer", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
     CHECK(l.gizmos.order == stock_gizmo_bar_ids());
     CHECK(toolbar_rows(l, l.main)[2] == header(0));
     CHECK(toolbar_rows(l, l.gizmos).size() == stock_gizmo_bar_ids().size());
 
     REQUIRE(move_toolbar_row(l, header(0), -1));
-    CHECK(l.main.order == Order{"add", "orient", "more", "fewer", "addplate", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
+    CHECK(l.main.order == Order{"add", "orient", "more", "fewer", "remove", "arrange", "|", "splitobjects", "splitvolumes", "layersediting"});
     REQUIRE(remove_from_group(l, 0, {"fewer"}));
     CHECK(l.groups[0].members == Order{"orient", "more"});
     REQUIRE(add_to_group(l, 0, {"arrange"}));

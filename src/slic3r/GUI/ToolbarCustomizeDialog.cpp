@@ -63,7 +63,7 @@ wxString toolbar_item_name(const std::string& id)
     static const std::map<std::string, Name> names{
         {TOOLBAR_SEPARATOR_ID, {L("Separator")}},
         {"add", {L("Add")}},
-        {"addplate", {L("Add plate")}},
+        {"remove", {L("Remove selected object(s)")}},
         {"orient", {L("Auto orient")}},
         {"arrange", {L("Arrange")}},
         {"more", {L("Add instance")}},

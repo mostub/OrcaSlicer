@@ -578,7 +578,7 @@ class Plates(Part):
         self.plates_are(f"{s} 4", '"" 0 *')
         self.t.equal(f"{s} 4: plate 0 keeps the project's settings",
                      self.c.call("plate_list")["items"][0]["overrides"], [])
-        self.run("widget_click", target={"gltoolbar": "addplate"})
+        self.run("plate_add")
         wait(self.c, "idle")
         self.plates_are(f"{s} 5", '"" 0', '"" 0 *')
         x0, y0, x1, y1 = rect(self.c, 1)

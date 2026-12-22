@@ -121,7 +121,7 @@ part`, printable, on plate 0.
 | # | Step | Checked after |
 |---|---|---|
 | 1 | `widget_list {target: "main", query: "row"}` | `rows()` holds the object list's `Plate 1` and, one level under it, `Cube` |
-| 2 | `widget_click {target: {gltoolbar: "addplate"}}` | `plate_list` has 2 plates; `app_state.plates.current` 1 |
+| 2 | `plate_add` | `plate_list` has 2 plates; `app_state.plates.current` 1 |
 | 3 | `widget_click {target: {row: "Plate 1"}}` | reply `selected` `["Plate 1"]`; `app_state.plates.current` 0 |
 | 4 | `widget_click {target: {row: "Plate 2"}}` | reply `selected` `["Plate 2"]`; current 1 |
 | 5 | `widget_click {target: {row: "Plate 1"}}` | current 0 |
@@ -140,6 +140,21 @@ part`, printable, on plate 0.
 | 18 | `widget_click {target: {row: "Plate 1>Cube", column: "Printable"}}` | `objects()` as after 14, printable |
 | 19 | `plate_slice` | plate 0's outcome `ok`; `plate_list` gives it `sliced` true |
 | 20 | `app_state` | `dialogs` `[]`, `closed_menus` `[]` |
+
+**Scenario: the toolbar's remove icon**
+
+`names()` is the names of `objects()`; the icon is `{gltoolbar: "remove"}` in `widget_list {target: "main", query:
+"gltoolbar"}`.
+
+| # | Step | Checked after |
+|---|---|---|
+| 1 | `widget_list` | no icon named `addplate` |
+| 2 | the 20 mm cubes `A`, `B` and `C`, then `object_select {none: true}` | the icon is disabled |
+| 3 | `object_select {objects: [1]}` | the icon is enabled |
+| 4 | `widget_click` on the icon | `names()` `["A", "C"]`; the icon is disabled |
+| 5 | the Undo action | `names()` `["A", "B", "C"]` |
+| 6 | `object_select {objects: [0, 2]}`, then `widget_click` on the icon | `names()` `["B"]` |
+| 7 | the Undo action, once | `names()` `["A", "B", "C"]`; no dialog is open |
 
 **Scenario: a dialog's rows, a table and a popup**
 

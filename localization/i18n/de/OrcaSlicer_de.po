@@ -3265,6 +3265,10 @@ msgstr "Instanz hinzufügen"
 msgid "Add one more instance of the selected object"
 msgstr "Füge eine weitere Instanz des ausgewählten Objekts hinzu"
 
+# AI Translated
+msgid "Remove selected object(s)"
+msgstr "Ausgewähltes Objekt entfernen"
+
 msgid "Remove instance"
 msgstr "Instanz entfernen"
 

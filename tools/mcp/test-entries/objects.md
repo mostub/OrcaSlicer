@@ -254,7 +254,7 @@ Each step is a `widget_click` on `{plate_icon, plate}` unless it says otherwise.
 | 2 | `lock` on plate 0 | `"" 0 * L` | |
 | 3 | `lock` on plate 0 | `"" 0 *` | |
 | 4 | `settings` on plate 0, answered Cancel | `"" 0 *` | the dialog is titled Plate Settings; plate 0's settings are the project's afterwards |
-| 5 | the Add Plate button of the 3D view's toolbar (`gltoolbar: "addplate"`) | `"" 0` · `"" 0 *` | |
+| 5 | `plate_add` | `"" 0` · `"" 0 *` | |
 | 6 | two cubes at plate 1's middle | `"" 0` · `"" 2 *` | both on plate 1 at the same `x` and `y` |
 | 7 | `arrange` on plate 1 | `"" 0` · `"" 2 *` | the reply has `started` and `done`; the wait for idle is met; both cubes on plate 1 and their squares apart |
 | 8 | a right click on `plate` of plate 1 | as after 7 | the menu lists `Edit Plate Name`, `Lock` and `Delete Plate` |

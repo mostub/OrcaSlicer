@@ -395,7 +395,7 @@ class GuiToolsTest:
         paths = [r["path"] for r in self.rows("main")]
         self.t.check(f"{s} 1: the rows hold Plate 1 and Cube under it", {"Plate 1", "Plate 1>Cube"} <= set(paths), paths)
 
-        self.run("widget_click", target={"gltoolbar": "addplate"})
+        self.run("plate_add")
         self.idle()
         self.t.equal(f"{s} 2: two plates", len(plates(self.c)), 2)
         self.t.equal(f"{s} 2: the current plate", self.state()["plates"]["current"], 1)
@@ -473,6 +473,44 @@ class GuiToolsTest:
         self.t.equal(f"{s} 19: plate 0 is sliced", self.c.call("plate_list")["items"][0]["sliced"], True)
         state = self.state()
         self.t.equal(f"{s} 20: no dialog and no menu left unseen", (state["dialogs"], menus_left(state, self.began)), ([], []))
+
+    def toolbar_icon(self, name):
+        """Whether the 3D view's toolbar icon `name` is "enabled" or "disabled", or None without such an icon."""
+        for line in self.listing(target="main", query=name, include_web=False).splitlines():
+            if re.search(rf"\] gltoolbar .* name={name}\b", line):
+                return "disabled" if "[disabled]" in line else "enabled"
+        return None
+
+    def toolbar_remove(self):
+        s = "the toolbar's remove icon"
+        self.start(s)
+        self.t.equal(f"{s} 1: no add plate icon", self.toolbar_icon("addplate"), None)
+        for name in ("A", "B", "C"):
+            self.run("object_add_primitive", shape="cube", size=[20, 20, 20], name=name)
+        names = lambda: [o["object"].split(":")[0] for o in self.objects()]
+        remove = {"gltoolbar": "remove"}
+        self.run("object_select", none=True)
+        self.idle()
+        self.t.equal(f"{s} 2: disabled with nothing selected", self.toolbar_icon("remove"), "disabled")
+        self.run("object_select", objects=[1])
+        self.idle()
+        self.t.equal(f"{s} 3: enabled with an object selected", self.toolbar_icon("remove"), "enabled")
+        self.run("widget_click", target=remove)
+        self.idle()
+        self.t.equal(f"{s} 4: the selected object is gone", names(), ["A", "C"])
+        self.t.equal(f"{s} 4: disabled again", self.toolbar_icon("remove"), "disabled")
+        self.run("action_run", id=UNDO)
+        self.idle()
+        self.t.equal(f"{s} 5: undo brings it back", names(), ["A", "B", "C"])
+        self.run("object_select", objects=[0, 2])
+        self.idle()
+        self.run("widget_click", target=remove)
+        self.idle()
+        self.t.equal(f"{s} 6: both selected objects are gone", names(), ["B"])
+        self.run("action_run", id=UNDO)
+        self.idle()
+        self.t.equal(f"{s} 7: one undo brings both back", names(), ["A", "B", "C"])
+        self.dialogs_are(f"{s} 7")
 
     def compare_presets(self):
         """Opens Compare presets, sets its right-hand process preset, turns the transfer checkbox off and clicks the
@@ -862,6 +900,7 @@ class GuiToolsTest:
         self.t.equal("the start: no printer agents",
                      self.c.call("preferences_get", keys=["use_printer_agents"])["items"][0]["value"], False)
         for name, scenario in [("menus", self.menus), ("object list rows", self.object_rows),
+                               ("the toolbar's remove icon", self.toolbar_remove),
                                ("dialog rows", self.dialog_rows), ("web dialogs", self.web_dialogs),
                                ("a drop-down list", self.plate_type_list)]:
             if not only or name in only:
