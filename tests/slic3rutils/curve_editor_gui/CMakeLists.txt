@@ -34,15 +34,13 @@ else()
 endif()
 find_package(Boost CONFIG REQUIRED)
 
-# Use the same vendored Catch2 version without rebuilding the main application.
-if(CURVE_STANDALONE)
-    add_library(curve_editor_catch STATIC "${ORCA_SOURCE_DIR}/tests/catch2/extras/catch_amalgamated.cpp")
-    target_include_directories(curve_editor_catch PUBLIC "${ORCA_SOURCE_DIR}/tests/catch2/extras")
-else()
-    add_library(curve_editor_catch INTERFACE)
-    target_link_libraries(curve_editor_catch INTERFACE Catch2::Catch2WithMain)
-    target_include_directories(curve_editor_catch INTERFACE "${ORCA_SOURCE_DIR}/tests/catch2/extras")
-endif()
+# The vendored Catch2 in its amalgamated form, which needs nothing from the main build. The test includes the
+# amalgamated header, whose inline functions Catch2::Catch2WithMain defines again: linking both is an error in MSVC.
+add_library(curve_editor_catch STATIC "${ORCA_SOURCE_DIR}/tests/catch2/extras/catch_amalgamated.cpp")
+target_include_directories(curve_editor_catch PUBLIC "${ORCA_SOURCE_DIR}/tests/catch2/extras")
+# As Catch2 builds its own main: the linker looks for main, not wmain, in a library.
+target_compile_definitions(curve_editor_catch PRIVATE DO_NOT_USE_WMAIN)
+set_property(TARGET curve_editor_catch PROPERTY FOLDER "tests")
 # Compile the production interaction/geometry source directly. The fixture links
 # an empty paint implementation in place of the application's theme-dependent one.
 add_executable(curve_editor_gui_tests test_curve_editor.cpp curve_editor_panel_paint_stub.cpp
