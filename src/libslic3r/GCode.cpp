@@ -10036,7 +10036,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                                                               ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
                                                                               fan_overlap_threshold, between_outlines);
             }
-            // 3DKG: walls that lean inward slow down too, at 25% and 100% of the layer height inside the layer below.
+            // 3DKG: walls that lean inward have speeds of their own, at 25% and 100% of the layer height inside the layer below.
+            // They can be above the wall speed, which speeds up only a path that prints at its full wall speed: not the slow
+            // first layers, a wall held down by resonance avoidance or a scarf joint.
             // At their defaults, the wall speed, the speeds are left as they are, without measuring the lean.
             if (is_perimeter(path.role()) && NOZZLE_CONFIG(enable_overhang_speed)) {
                 auto inward_speed = [ref_speed](const FloatOrPercent &value) {
@@ -10046,8 +10048,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 const double inward_25  = inward_speed(NOZZLE_CONFIG(overhang_inward_25_speed));
                 const double inward_100 = inward_speed(NOZZLE_CONFIG(overhang_inward_100_speed));
                 if (inward_25 != ref_speed || inward_100 != ref_speed)
-                    m_extrusion_quality_estimator.slow_down_inward_lean(new_points, float(m_layer->height), float(ref_speed),
-                                                                        float(inward_25), float(inward_100), float(speed));
+                    m_extrusion_quality_estimator.apply_inward_lean(new_points, float(m_layer->height), float(ref_speed),
+                                                                    float(inward_25), float(inward_100), float(speed),
+                                                                    sloped == nullptr && speed >= ref_speed - EPSILON);
             }
             if (!NOZZLE_CONFIG(enable_overhang_speed))
                 for (ProcessedPoint &point : new_points)

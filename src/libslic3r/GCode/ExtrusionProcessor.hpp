@@ -785,7 +785,7 @@ public:
         return speed_100;
     }
 
-    // 3DKG: Slows down a wall, whose speeds estimate_extrusion_quality() computed into `points`, where it leans inward:
+    // 3DKG: Sets the speed of a wall, whose speeds estimate_extrusion_quality() computed into `points`, where it leans inward:
     // where the outline of this layer lies inside that of the layer below. The lean at a position is how far, as a
     // share of `layer_height`, the outline of the layer below lies beyond that of this layer, measured as the
     // position's signed distance to this layer's outline less its signed distance to the outline below. Measured
@@ -795,8 +795,11 @@ public:
     // and about every 2mm along a longer one, and prints at the lowest speed found there. Not at its ends: at a corner
     // of the wall the nearest edge of both outlines can be the other side of the corner, which would read the lean of
     // that side, and an end shared with the piece beyond the corner would carry its speed over.
-    void slow_down_inward_lean(std::vector<ProcessedPoint> &points, float layer_height, float wall_speed, float speed_25,
-                               float speed_100, float original_speed)
+    // An inward speed below the wall speed only lowers a piece further. One above it speeds a piece up past
+    // `original_speed`, the speed the path prints at, only with `may_speed_up` and where no overhang or curled edge slows
+    // the piece down.
+    void apply_inward_lean(std::vector<ProcessedPoint> &points, float layer_height, float wall_speed, float speed_25,
+                           float speed_100, float original_speed, bool may_speed_up)
     {
         if (points.size() < 2 || layer_height <= 0.f)
             return;
@@ -810,17 +813,23 @@ public:
             const double to_own   = own->distance_from_lines<true>(planar);
             const double to_below = below.distance_from_lines<true>(planar);
             const float  lean     = std::isfinite(to_own) && std::isfinite(to_below) ? float((to_own - to_below) / layer_height) : 0.f;
-            return std::min(float(std::round(inward_lean_speed(lean, wall_speed, speed_25, speed_100))), original_speed);
+            return inward_lean_speed(lean, wall_speed, speed_25, speed_100);
         };
         constexpr double sample_spacing = 2.; // mm
         for (size_t i = 0; i + 1 < points.size(); ++i) {
             const Vec2d  a       = unscaled(points[i].p).head<2>();
             const Vec2d  b       = unscaled(points[i + 1].p).head<2>();
             const int    samples = std::max(1, int(std::ceil((b - a).norm() / sample_spacing)));
-            float        speed   = points[i].speed;
+            float        lean_speed = std::numeric_limits<float>::max();
             for (int k = 0; k < samples; ++k)
-                speed = std::min(speed, speed_at(a + (b - a) * ((k + 0.5) / samples)));
-            points[i].speed = speed;
+                lean_speed = std::min(lean_speed, speed_at(a + (b - a) * ((k + 0.5) / samples)));
+            const bool speeds_up = lean_speed > wall_speed;
+            lean_speed           = std::round(lean_speed);
+            // The speeds in `points` are rounded, so one within 0.5 of original_speed is not slowed down.
+            if (speeds_up && may_speed_up && lean_speed > original_speed && points[i].speed >= original_speed - 0.5f)
+                points[i].speed = lean_speed;
+            else
+                points[i].speed = std::min(points[i].speed, lean_speed);
         }
     }
 };

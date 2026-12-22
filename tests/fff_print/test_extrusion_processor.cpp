@@ -1144,13 +1144,14 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
 namespace {
 
 // A 0.4mm wide wall printed `wall_y` inside the y = 0 edge of its own layer, 5 to 35mm along it, as GCode.cpp has
-// estimate_extrusion_quality() and slow_down_inward_lean() compute its speeds. At 0.2mm the line just reaches the edge;
+// estimate_extrusion_quality() and apply_inward_lean() compute its speeds. At 0.2mm the line just reaches the edge;
 // an outer wall's line reaches a little past it. The layer below reaches `offset` past this layer at y = 0, which is an
 // inward lean for a positive offset and an overhang for a negative one. Past the vertical tolerance, 5% of the 0.2mm
 // layer height, overhangs slow down from the 120mm/s wall speed to 100, 70, 40 and 20mm/s at 25%, 100%, 175% and 250%
 // of it; inward leans to `speed_25` and `speed_100` at 25% and 100%. Without inward speeds, only the overhang speeds are
 // applied.
-std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::pair<float, float>> inward_speeds, double wall_y = 0.2)
+std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::pair<float, float>> inward_speeds, double wall_y = 0.2,
+                                             float path_speed = 120.f, bool may_speed_up = true)
 {
     Print print;
     Model model;
@@ -1177,9 +1178,10 @@ std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::p
                               overlap_at(1.75), overlap_at(2.5)}),
         ConfigOptionFloatsOrPercents({FloatOrPercent{100, true}, FloatOrPercent{100, false}, FloatOrPercent{70, false},
                                       FloatOrPercent{40, false}, FloatOrPercent{20, false}, FloatOrPercent{50, false}}),
-        120.f, 120.f, false, -1.f, true);
+        120.f, path_speed, false, -1.f, true);
     if (inward_speeds)
-        estimator.slow_down_inward_lean(points, float(layer_height), 120.f, inward_speeds->first, inward_speeds->second, 120.f);
+        estimator.apply_inward_lean(points, float(layer_height), 120.f, inward_speeds->first, inward_speeds->second, path_speed,
+                                    may_speed_up);
     return points;
 }
 
@@ -1230,13 +1232,35 @@ TEST_CASE("Walls leaning inward blend to the inward speeds and hold the 100% spe
         CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
 }
 
-TEST_CASE("Vertical walls and overhangs keep their speeds when walls leaning inward slow down", "[ExtrusionProcessor]")
+TEST_CASE("Walls leaning inward speed up to inward speeds above the wall speed", "[ExtrusionProcessor]")
+{
+    // The speeds at 25% and 100% inward are 160 and 200mm/s, above the 120mm/s wall speed of a vertical wall.
+    const auto [lean, expected_speed] = GENERATE(table<double, double>({
+        {0., 120.}, {0.05, 120.}, {0.15, 140.}, {0.25, 160.}, {0.625, 180.}, {1., 200.}, {2., 200.},
+    }));
+    CAPTURE(lean);
+    const std::vector<ProcessedPoint> points = lean_wall_speeds(lean * 0.2, std::make_pair(160.f, 200.f));
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
+}
+
+TEST_CASE("Walls leaning inward do not speed up where the path is held below the wall speed", "[ExtrusionProcessor]")
+{
+    const std::vector<ProcessedPoint> points = lean_wall_speeds(0.2, std::make_pair(160.f, 200.f), 0.2, 50.f, false);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(50., 0.5));
+}
+
+TEST_CASE("Vertical walls and overhangs keep their speeds when walls leaning inward change speed", "[ExtrusionProcessor]")
 {
     // A vertical wall, and walls sticking out 25%, 50% and 300% of the layer height.
-    const double offset = GENERATE(0., -0.05, -0.1, -0.6);
-    CAPTURE(offset);
+    const double offset        = GENERATE(0., -0.05, -0.1, -0.6);
+    const auto   inward_speeds = GENERATE(std::make_pair(80.f, 40.f), std::make_pair(160.f, 200.f));
+    CAPTURE(offset, inward_speeds.first, inward_speeds.second);
     const std::vector<ProcessedPoint> without = lean_wall_speeds(offset, std::nullopt);
-    const std::vector<ProcessedPoint> with    = lean_wall_speeds(offset, std::make_pair(80.f, 40.f));
+    const std::vector<ProcessedPoint> with    = lean_wall_speeds(offset, inward_speeds);
     REQUIRE(without.size() == with.size());
     for (size_t i = 0; i < with.size(); ++i) {
         CHECK(with[i].p == without[i].p);
@@ -1277,11 +1301,13 @@ TEST_CASE("A wall further in than half its width keeps the overhang of its own l
 
 TEST_CASE("The face of a wedge leaning inward prints at the 100% inward speed, and at the wall speed by default", "[ExtrusionProcessor]")
 {
-    const bool set = GENERATE(false, true);
-    INFO((set ? "inward speeds 60 and 30mm/s" : "default inward speeds"));
-    const std::string gcode = set ? inward_wedge_gcode({{"overhang_inward_25_speed", "60"}, {"overhang_inward_100_speed", "30"}}) :
-                                    inward_wedge_gcode({});
-    const double expected = set ? 30. : caged_outer_wall_speed;
+    // The default, inward speeds below the wall speed and inward speeds above it.
+    const int inward_100 = GENERATE(0, 30, int(2 * caged_outer_wall_speed));
+    CAPTURE(inward_100);
+    const std::string gcode = inward_100 == 0 ?
+        inward_wedge_gcode({}) :
+        inward_wedge_gcode({{"overhang_inward_25_speed", std::to_string(inward_100)}, {"overhang_inward_100_speed", std::to_string(inward_100)}});
+    const double expected = inward_100 == 0 ? caged_outer_wall_speed : inward_100;
     // Only the speeds change: the walls are still written as straight G1 moves.
     CHECK(gcode.find("\nG2 ") == std::string::npos);
     CHECK(gcode.find("\nG3 ") == std::string::npos);
