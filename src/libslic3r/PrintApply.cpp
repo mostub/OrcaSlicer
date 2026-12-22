@@ -10,6 +10,7 @@
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
 #include "Slicing.hpp"
+#include "SlopeCompensation.hpp"
 #include "libslic3r.h"
 #include "PrintConfig.hpp"
 #include "PrintBase.hpp"
@@ -2171,7 +2172,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 m_default_region_config,
                 model_object_status.print_instances.front().trafo,
                 num_extruders ,
-                print_object.is_mm_painted() ? 0.f : float(print_object.config().xy_contour_compensation.value),
+                print_object.is_mm_painted() ? 0.f : float(print_object.config().xy_contour_compensation.value +
+                                                            SlopeCompensation(print_object.config()).max_growth()),
                 painting_extruders,
                 print_variant_index,
                 print_object.is_fuzzy_skin_painted(),

@@ -172,6 +172,9 @@ public:
     // These lslices are also used to detect overhangs and overlaps between successive layers, therefore it is important
     // that the 1st lslice is not compensated by the Elephant foot compensation algorithm.
     ExPolygons 				 lslices;
+    // 3DKG: The islands before any X-Y compensation, which the lean of the walls is measured between. Only filled with a
+    // contour compensation by slope; otherwise lslices give the same lean.
+    ExPolygons 				 uncompensated_lslices;
     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
     std::vector<BoundingBox> lslices_bboxes;
     // Orca: for separated infills / per-model centering / octree infills. Aligned with lslices: for each

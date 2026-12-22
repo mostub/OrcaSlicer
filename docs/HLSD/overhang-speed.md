@@ -81,6 +81,9 @@ and the piece on that side would pass its speed on. Within the tolerance on eith
 are the wall speed, so the speed runs on without a step from inward to outward. The overlap that switches the overhang
 fan is not changed by the inward lean.
 
+With a contour compensation by slope, both leans are measured between the outlines before the compensation
+([slope-compensation.md](slope-compensation.md)).
+
 At their defaults, 100 % of the wall speed (0 also keeps the wall speed), the lean is not measured. Only speeds
 change: the points of the path, their height (including a height shift) and the moves written for them stay the
 same, so exports that allow only G1 moves are not affected.

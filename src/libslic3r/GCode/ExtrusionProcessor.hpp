@@ -521,6 +521,14 @@ class ExtrusionQualityEstimator
     // The layer being generated and the tree of its own outline, built when a wall first asks for its inward lean.
     std::unordered_map<const PrintObject*, const Layer*>                      curr_layers;
     std::unordered_map<const PrintObject*, std::shared_ptr<const Boundaries>> curr_layer_boundaries;
+    // 3DKG: With a contour compensation by slope, the outlines of the layer and of the one below before any compensation,
+    // built when a wall first asks for its lean.
+    struct UncompensatedOutlines
+    {
+        Boundaries own;
+        Boundaries below;
+    };
+    std::unordered_map<const PrintObject*, std::shared_ptr<const UncompensatedOutlines>> uncompensated_outlines;
     std::vector<PrecomputedOverhangLayer>                                     precomputed_layers;
     const PrintObject                                                        *current_object;
 
@@ -549,6 +557,21 @@ class ExtrusionQualityEstimator
         return own.get();
     }
 
+    // nullptr where the walls did not move by their slope, so the outlines as printed give the lean.
+    const UncompensatedOutlines *uncompensated()
+    {
+        const Layer *layer = curr_layers[current_object];
+        if (layer == nullptr || layer->lower_layer == nullptr || layer->uncompensated_lslices.empty() ||
+            layer->lower_layer->uncompensated_lslices.empty())
+            return nullptr;
+        std::shared_ptr<const UncompensatedOutlines> &outlines = uncompensated_outlines[current_object];
+        if (!outlines)
+            outlines = std::make_shared<const UncompensatedOutlines>(
+                UncompensatedOutlines{Boundaries(to_unscaled_linesf3(layer->uncompensated_lslices)),
+                                      Boundaries(to_unscaled_linesf3(layer->lower_layer->uncompensated_lslices))});
+        return outlines.get();
+    }
+
 public:
     // 3DKG: A wall counts as vertical while it leans out or in by at most this share of the layer height. It prints at
     // the wall speed there, and the speeds of the thresholds blend from it at this lean.
@@ -569,6 +592,7 @@ public:
         prev_layer_sources[object] = prev;
         curr_layers[object]           = layer;
         curr_layer_boundaries[object] = nullptr;
+        uncompensated_outlines[object] = nullptr;
         const PrecomputedOverhangLayer *precomputed = precomputed_for(object);
         if (prev == nullptr) {
             prev_layer_boundaries[object]  = nullptr;
@@ -667,11 +691,13 @@ public:
         };
 
         // Precomputed distances hold only if they were measured against the layer prev_layer_boundaries is built from.
+        // With a contour compensation by slope, the overhang between the outlines is that of the uncompensated ones.
+        const UncompensatedOutlines *const                    raw   = between_outlines ? uncompensated() : nullptr;
         const std::unordered_map<Point3, double, Point3Hash> *known = nullptr;
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
-            precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
+            raw == nullptr && precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
             known = &precomputed->distances;
-        const Boundaries  &prev_boundaries = or_empty(prev_layer_boundaries[current_object]);
+        const Boundaries  &prev_boundaries = raw != nullptr ? raw->below : or_empty(prev_layer_boundaries[current_object]);
         const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
         auto known_distance = [known](const Point3 &point) -> const double * {
             if (known == nullptr)
@@ -688,11 +714,17 @@ public:
         // the overhang of the line itself, which is less.
         const Boundaries *own        = between_outlines ? own_outline() : nullptr;
         const double      half_width = 0.5 * path.width;
-        auto reach_past_own_outline = [own, half_width](const Vec3d &position) {
+        // The line lies in the compensated outline as it would in the uncompensated one without the compensation, so what
+        // the wall moved is taken off too.
+        auto reach_past_own_outline = [own, raw, half_width](const Vec3d &position) {
             if (own == nullptr)
                 return 0.;
-            const double to_own = own->distance_from_lines<true>(Vec3d(position.x(), position.y(), 0.));
-            return std::isfinite(to_own) ? std::max(0., to_own + half_width) : 0.;
+            const Vec3d  planar(position.x(), position.y(), 0.);
+            const double to_own = own->distance_from_lines<true>(planar);
+            if (!std::isfinite(to_own))
+                return 0.;
+            const double moved = raw != nullptr ? raw->own.distance_from_lines<true>(planar) - to_own : 0.;
+            return std::max(0., to_own + half_width) + moved;
         };
 
         std::vector<ExtendedPoint<3>> extended_points =
@@ -796,10 +828,12 @@ public:
     {
         if (points.size() < 2 || layer_height <= 0.f)
             return;
-        const Boundaries *own = own_outline();
-        if (own == nullptr)
+        const Boundaries *printed = own_outline();
+        if (printed == nullptr)
             return;
-        const Boundaries &below = or_empty(prev_layer_boundaries[current_object]);
+        const UncompensatedOutlines *const raw   = uncompensated();
+        const Boundaries *const            own   = raw != nullptr ? &raw->own : printed;
+        const Boundaries                  &below = raw != nullptr ? raw->below : or_empty(prev_layer_boundaries[current_object]);
 
         struct Lean
         {
@@ -808,13 +842,17 @@ public:
             bool held = false;
         };
         auto lean_at = [&](const Vec2d &position) {
-            const Vec3d planar(position.x(), position.y(), 0.);
+            Vec3d planar(position.x(), position.y(), 0.);
             const auto [to_own, line_idx, face] = own->distance_from_lines_extra<true>(planar);
             Lean lean;
             if (!std::isfinite(to_own))
                 return lean;
             const double to_face = (face - planar).norm();
             const Vec3d  outward = to_face > EPSILON ? Vec3d((to_own < 0. ? 1. : -1.) / to_face * (face - planar)) : Vec3d(Vec3d::Zero());
+            // Where the line lies in the outline it is measured in: back by what the compensation by slope moved the wall.
+            if (raw != nullptr)
+                if (const double to_printed = printed->distance_from_lines<true>(planar); std::isfinite(to_printed))
+                    planar += (to_printed - to_own) * outward;
             const double offset  = WallLean::inward_offset(below, face, outward, layer_height);
             if (!std::isfinite(offset))
                 return lean;

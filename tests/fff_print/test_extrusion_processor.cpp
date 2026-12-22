@@ -15,6 +15,7 @@
 #include "test_helpers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -1401,4 +1402,104 @@ TEST_CASE("Benchmark caged overhang interior sampling", "[ExtrusionProcessor][!b
     {
         return caged_overhang_gcode(wall_generator);
     };
+}
+
+namespace {
+
+// The lowest and highest y of the outer and of the inner walls of each layer of a wedge, in mm.
+struct WallExtents
+{
+    std::array<double, 2> outer{std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()};
+    std::array<double, 2> inner{std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()};
+};
+
+std::vector<WallExtents> wedge_wall_extents(const TriangleMesh &mesh, const char *wall_generator, const char *compensation)
+{
+    DynamicPrintConfig config = caged_overhang_config(wall_generator);
+    for (const char *key : {"xy_slope_compensation_100", "xy_slope_compensation_inward_100"})
+        config.set_deserialize_strict(key, compensation);
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{mesh}, print, model, config, nullptr, false);
+    print.process();
+    std::vector<WallExtents> out;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        WallExtents extents;
+        for_each_extrusion_path(layer->regions().front()->perimeters, [&extents](const ExtrusionPath &path) {
+            std::array<double, 2> &range = path.role() == erPerimeter ? extents.inner : extents.outer;
+            for (const Point3 &point : path.polyline.points) {
+                range[0] = std::min(range[0], unscaled(point.y()));
+                range[1] = std::max(range[1], unscaled(point.y()));
+            }
+        });
+        out.emplace_back(extents);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Inner and outer walls move together by the contour compensation of their slope", "[ExtrusionProcessor][SlopeCompensation]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const bool  inward         = GENERATE(false, true);
+    const auto [setting, move] = GENERATE(table<const char *, double>({{"0.1", 0.1}, {"-0.1", -0.1}}));
+    CAPTURE(wall_generator, inward, move);
+    // The front face leans by one layer height per layer, the back face is vertical.
+    const TriangleMesh             mesh  = inward ? inward_wedge_mesh() : wedge_mesh();
+    const std::vector<WallExtents> base  = wedge_wall_extents(mesh, wall_generator, "0");
+    const std::vector<WallExtents> moved = wedge_wall_extents(mesh, wall_generator, setting);
+    REQUIRE(base.size() == moved.size());
+    REQUIRE(base.size() > 5);
+    for (size_t i = 0; i < base.size(); ++i) {
+        CAPTURE(i);
+        // The first layer has no layer below to lean over.
+        const double front = i == 0 ? 0. : -move;
+        CHECK_THAT(moved[i].outer[0] - base[i].outer[0], Catch::Matchers::WithinAbs(front, 0.01));
+        CHECK_THAT(moved[i].inner[0] - base[i].inner[0], Catch::Matchers::WithinAbs(front, 0.01));
+        CHECK_THAT(moved[i].outer[1] - base[i].outer[1], Catch::Matchers::WithinAbs(0., 0.01));
+        CHECK_THAT(moved[i].inner[1] - base[i].inner[1], Catch::Matchers::WithinAbs(0., 0.01));
+    }
+}
+
+TEST_CASE("Walls keep the speed of their slope with a contour compensation by slope", "[ExtrusionProcessor][SlopeCompensation]")
+{
+    const bool  inward  = GENERATE(false, true);
+    const char *setting = GENERATE("0.15", "-0.15", "0.4", "-0.4");
+    CAPTURE(inward, setting);
+    auto wedge = [inward](const char *compensation) {
+        DynamicPrintConfig config = caged_overhang_config("classic");
+        config.set_deserialize_strict({
+            {"overhang_inward_25_speed", "80"},
+            {"overhang_inward_100_speed", "40"},
+            {"xy_slope_compensation_25", compensation},
+            {"xy_slope_compensation_100", compensation},
+            {"xy_slope_compensation_inward_25", compensation},
+            {"xy_slope_compensation_inward_100", compensation},
+        });
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{inward ? inward_wedge_mesh() : wedge_mesh()}, print, model, config, nullptr, false);
+        return gcode(print);
+    };
+    const std::string base  = wedge("0");
+    const std::string moved = wedge(setting);
+    CHECK(base != moved);
+    CHECK(moved.find("\nG2 ") == std::string::npos);
+    CHECK(moved.find("\nG3 ") == std::string::npos);
+    const int layer_count = int(std::lround(wedge_height / caged_layer_height));
+    // The second layer stands out over the first, which does not move, and prints as an overhang wall with a large value.
+    for (int layer = 3; layer <= layer_count; ++layer)
+        for (const bool front : {true, false}) {
+            const double print_z = layer * caged_layer_height;
+            CAPTURE(print_z, front);
+            const std::vector<double> expected = wedge_wall_feed_rates(base, print_z, front);
+            const std::vector<double> actual   = wedge_wall_feed_rates(moved, print_z, front);
+            REQUIRE_FALSE(expected.empty());
+            REQUIRE_FALSE(actual.empty());
+            CHECK_THAT(*std::min_element(actual.begin(), actual.end()),
+                       Catch::Matchers::WithinAbs(*std::min_element(expected.begin(), expected.end()), 61.));
+            CHECK_THAT(*std::max_element(actual.begin(), actual.end()),
+                       Catch::Matchers::WithinAbs(*std::max_element(expected.begin(), expected.end()), 61.));
+        }
 }

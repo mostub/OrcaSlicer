@@ -40,8 +40,10 @@
 #include "TriangleMeshSlicer.hpp"
 #include "TriangleMesh.hpp"
 #include "Slicing.hpp"
+#include "SlopeCompensation.hpp"
 #include "Surface.hpp"
 #include "Utils.hpp"
+#include "WallLean.hpp"
 #include "libslic3r/Feature/Interlocking/InterlockingGenerator.hpp"
 #include "Config.hpp"
 #include "SurfaceCollection.hpp"
@@ -1383,6 +1385,52 @@ bool apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel thro
 }
 
 
+// 3DKG: Moves the walls of every layer by the compensation of their slope, ahead of the X-Y and elephant foot compensation.
+// The lean is measured between the slices as they are, so the move of one layer does not change the lean of the next.
+static void compensate_layer_slopes(LayerPtrs &layers, const SlopeCompensation &compensation, const std::function<void()> &throw_if_canceled)
+{
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_id = range.begin(); layer_id < range.end(); ++layer_id) {
+            throw_if_canceled();
+            layers[layer_id]->make_slices();
+            layers[layer_id]->uncompensated_lslices = layers[layer_id]->lslices;
+        }
+    });
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_id = range.begin(); layer_id < range.end(); ++layer_id) {
+            throw_if_canceled();
+            Layer *layer = layers[layer_id];
+            if (layer->lower_layer == nullptr)
+                continue;
+            const ExPolygons       &outline = layer->uncompensated_lslices;
+            const WallLean::Outline below(to_unscaled_linesf3(layer->lower_layer->uncompensated_lslices));
+            ExPolygons              moved = compensate_slopes(outline, below, layer->height, compensation);
+            if (moved == outline)
+                continue;
+            if (layer->region_count() == 1) {
+                layer->get_region(0)->slices.set(std::move(moved), stInternal);
+                continue;
+            }
+            // Only the outer walls move, not the borders between regions: each region loses what the outline lost and
+            // gains what the outline gained next to it, the first region first.
+            const ExPolygons gained = diff_ex(moved, outline);
+            const float      reach  = scaled<float>(2. * compensation.max_growth()) + float(SCALED_EPSILON);
+            Polygons         taken;
+            for (size_t region_id = 0; region_id < layer->region_count(); ++region_id) {
+                LayerRegion *region = layer->get_region(int(region_id));
+                if (region->slices.empty())
+                    continue;
+                const ExPolygons slices = to_expolygons(region->slices.surfaces);
+                const ExPolygons growth = diff_ex(intersection_ex(gained, offset_ex(slices, reach)), taken);
+                polygons_append(taken, to_polygons(growth));
+                ExPolygons result = intersection_ex(slices, moved);
+                append(result, growth);
+                region->slices.set(union_safety_offset_ex(to_polygons(result)), stInternal);
+            }
+        }
+    });
+}
+
 // 1) Decides Z positions of the layers,
 // 2) Initializes layers and their regions
 // 3) Slices the object meshes
@@ -1461,7 +1509,9 @@ void PrintObject::slice_volumes()
     // Painting splits its regions from the uncompensated slices, so XY size compensation is
     // dropped where painting applies.
     const bool mm_painting_applies    = print->config().filament_diameter.size() > 1 && this->is_mm_painted();
-    const bool has_xy_compensation    = m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f;
+    const SlopeCompensation slope_compensation(m_config);
+    const bool has_xy_compensation    = m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f ||
+                                        slope_compensation.enabled();
     bool       fuzzy_painting_applies = false;
 
     if (mm_painting_applies) {
@@ -1498,6 +1548,8 @@ void PrintObject::slice_volumes()
         const bool drop_xy_compensation = mm_painting_applies || fuzzy_painting_applies;
         const auto xy_hole_scaled       = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
         const auto xy_contour_scaled    = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
+        if (!drop_xy_compensation && slope_compensation.enabled())
+            compensate_layer_slopes(m_layers, slope_compensation, [print]() { print->throw_if_canceled(); });
         const float  elephant_foot_compensation_scaled = (m_config.raft_layers == 0) ?
         	// Only enable Elephant foot compensation if printing directly on the print bed.
             float(scale_(m_config.elefant_foot_compensation.value)) :
