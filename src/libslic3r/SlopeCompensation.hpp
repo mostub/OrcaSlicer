@@ -3,6 +3,7 @@
 
 #include "ExPolygon.hpp"
 #include "WallLean.hpp"
+#include "WallZones.hpp"
 
 #include <array>
 
@@ -32,8 +33,10 @@ struct SlopeCompensation
 };
 
 // Moves the walls of `outline`, the merged slices of a layer `layer_height` high, each by the compensation of its lean
-// over the outline `below`. Returns `outline` itself where no wall moves.
-ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline &below, double layer_height, const SlopeCompensation &compensation);
+// over the outline `below`, and by the shift of the wall zone it is painted with. Without an outline below or without zones that
+// part is left out. Returns `outline` itself where no wall moves.
+ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline &below, double layer_height, const SlopeCompensation &compensation,
+                             const WallZoneMap *zones = nullptr, const WallZoneValues &shifts = {});
 
 } // namespace Slic3r
 

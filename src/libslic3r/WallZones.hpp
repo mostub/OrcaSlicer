@@ -26,6 +26,26 @@ using WallZoneValues             = std::array<double, wall_zone_count>;
 // The share of its speed each zone prints at, 1 for the unpainted wall. Within the limits of the options, whatever a project stores.
 WallZoneValues wall_zone_speeds(const PrintObjectConfig &config);
 
+// How far each zone moves its walls, in mm, positive away from the material, 0 for the unpainted wall. Within the limits of the
+// options, whatever a project stores.
+WallZoneValues wall_zone_shifts(const PrintObjectConfig &config);
+
+// The ramp at the border of a zone is this many times as long as the difference between the shifts on its two sides.
+constexpr double wall_zone_ramp_ratio = 10.;
+
+// A piece of a wall that runs without a corner: the zone it is painted with, its length in mm, and the shift it gets.
+struct WallZonePiece
+{
+    size_t zone;
+    double length;
+    double shift{0.};
+};
+
+// Gives each piece the shift of its zone, with a ramp at each border between two zones. The ramp to the unpainted wall lies
+// inside the paint, the one between two painted zones is centered on their border. In a closed wall the last piece borders on
+// the first.
+void ramp_wall_zone_shifts(std::vector<WallZonePiece> &wall, bool closed, const WallZoneValues &shifts);
+
 // Which zone the walls of a layer belong to, by the outline of the layer before any X-Y compensation.
 class WallZoneMap
 {

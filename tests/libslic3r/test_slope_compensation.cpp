@@ -11,6 +11,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SlopeCompensation.hpp"
 #include "libslic3r/WallLean.hpp"
+#include "libslic3r/WallZones.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include <algorithm>
@@ -203,4 +204,78 @@ TEST_CASE("A cone moves evenly by the compensation of its slope", "[SlopeCompens
         const double radius = (unscaled(point) - Vec2d(50., 50.)).norm();
         CHECK_THAT(radius, WithinAbs(hole ? 19.8 : 20.2, 0.01));
     }
+}
+
+namespace {
+
+// The zones of consecutive stretches of a wall, with their lengths in mm, in pieces of 0.1 mm.
+std::vector<WallZonePiece> zone_wall(const std::vector<std::pair<size_t, double>> &stretches)
+{
+    std::vector<WallZonePiece> wall;
+    for (const auto &[zone, length] : stretches)
+        for (int i = 0; i < int(std::lround(length / 0.1)); ++i)
+            wall.push_back({zone, 0.1});
+    return wall;
+}
+
+// The shift in the middle of the piece that starts at `position`.
+double shift_at(const std::vector<WallZonePiece> &wall, double position) { return wall[size_t(std::lround(position / 0.1))].shift; }
+
+} // namespace
+
+TEST_CASE("A wall zone ramps up over ten times its shift, inside the paint", "[WallZones]")
+{
+    CHECK(wall_zone_ramp_ratio == 10.);
+    const auto [shift, ramp] = GENERATE(table<double, double>({{0.1, 1.}, {0.5, 5.}, {1., 10.}, {-0.1, 1.}, {-1., 10.}}));
+    CAPTURE(shift);
+    std::vector<WallZonePiece> wall = zone_wall({{0, 20.}, {1, 40.}, {0, 20.}});
+    ramp_wall_zone_shifts(wall, false, {0., shift, 0., 0.});
+    const double sign = shift > 0. ? 1. : -1.;
+    for (size_t i = 0; i < wall.size(); ++i) {
+        const double inside   = std::min(0.1 * i + 0.05 - 20., 60. - 0.1 * i - 0.05); // From the nearest border.
+        const double expected = inside <= 0. ? 0. : inside >= ramp ? shift : sign * inside / 10.;
+        CAPTURE(i);
+        CHECK_THAT(wall[i].shift, WithinAbs(expected, 1e-9));
+    }
+}
+
+TEST_CASE("Between two painted zones the ramp follows the difference of their shifts", "[WallZones]")
+{
+    // 0.2 to -0.1: 3 mm, centered on the border at 20 mm.
+    std::vector<WallZonePiece> wall = zone_wall({{1, 20.}, {2, 20.}});
+    ramp_wall_zone_shifts(wall, false, {0., 0.2, -0.1, 0.});
+    CHECK_THAT(shift_at(wall, 18.4), WithinAbs(0.2, 1e-9));
+    CHECK_THAT(shift_at(wall, 19.), WithinAbs(0.145, 1e-9));
+    CHECK_THAT(shift_at(wall, 20.), WithinAbs(0.045, 1e-9));
+    CHECK_THAT(shift_at(wall, 21.5), WithinAbs(-0.1, 1e-9));
+    // Zones with the same shift have no ramp.
+    ramp_wall_zone_shifts(wall, false, {0., 0.2, 0.2, 0.});
+    for (const WallZonePiece &piece : wall)
+        CHECK_THAT(piece.shift, WithinAbs(0.2, 1e-9));
+}
+
+TEST_CASE("Wall zones ramp on closed walls and on short patches", "[WallZones]")
+{
+    // A closed wall in one color has no border, one painted across its first point has its ramps at the borders only.
+    std::vector<WallZonePiece> wall = zone_wall({{3, 30.}});
+    ramp_wall_zone_shifts(wall, true, {0., 0., 0., 0.5});
+    CHECK(std::all_of(wall.begin(), wall.end(), [](const WallZonePiece &piece) { return piece.shift == 0.5; }));
+    wall = zone_wall({{3, 10.}, {0, 10.}, {3, 10.}});
+    ramp_wall_zone_shifts(wall, true, {0., 0., 0., 0.5});
+    CHECK(shift_at(wall, 0.) == 0.5);
+    CHECK(shift_at(wall, 29.9) == 0.5);
+    CHECK(shift_at(wall, 15.) == 0.);
+    CHECK_THAT(shift_at(wall, 9.9), WithinAbs(0.005, 1e-9));
+    CHECK_THAT(shift_at(wall, 20.), WithinAbs(0.005, 1e-9));
+
+    // A patch of 4 mm gets to 0.2 mm in its middle.
+    wall = zone_wall({{0, 10.}, {1, 4.}, {0, 10.}});
+    ramp_wall_zone_shifts(wall, false, {0., 1., 0., 0.});
+    CHECK_THAT(shift_at(wall, 12.), WithinAbs(0.195, 1e-9));
+    CHECK_THAT(shift_at(wall, 10.), WithinAbs(0.005, 1e-9));
+    CHECK(shift_at(wall, 9.9) == 0.);
+    // Up to the corner a wall keeps its full shift.
+    wall = zone_wall({{1, 20.}});
+    ramp_wall_zone_shifts(wall, false, {0., 1., 0., 0.});
+    CHECK(std::all_of(wall.begin(), wall.end(), [](const WallZonePiece &piece) { return piece.shift == 1.; }));
 }

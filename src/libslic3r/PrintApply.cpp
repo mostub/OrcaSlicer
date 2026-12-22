@@ -11,6 +11,7 @@
 #include "FilamentMixer.hpp"
 #include "Slicing.hpp"
 #include "SlopeCompensation.hpp"
+#include "WallZones.hpp"
 #include "libslic3r.h"
 #include "PrintConfig.hpp"
 #include "PrintBase.hpp"
@@ -2112,6 +2113,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             // and create the regions from scratch.
             // A belt printer slices in the rotated frame, which the ranges do not follow (see slices_to_regions()),
             // so they stay as they are there.
+            const WallZoneValues zone_shifts = wall_zone_shifts(print_object.config());
             print_object_regions = generate_print_object_regions(
                 print_object_regions,
                 print_object.model_object()->volumes,
@@ -2120,7 +2122,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 model_object_status.print_instances.front().trafo,
                 num_extruders ,
                 print_object.is_mm_painted() ? 0.f : float(print_object.config().xy_contour_compensation.value +
-                                                            SlopeCompensation(print_object.config()).max_growth()),
+                                                            SlopeCompensation(print_object.config()).max_growth() +
+                                                            *std::max_element(zone_shifts.begin(), zone_shifts.end())),
                 painting_extruders,
                 print_variant_index,
                 slot_per_part_enabled);

@@ -6,6 +6,8 @@
 #include "TriangleSelector.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <utility>
 
 namespace Slic3r {
@@ -14,6 +16,58 @@ WallZoneValues wall_zone_speeds(const PrintObjectConfig &config)
 {
     auto share = [](const ConfigOptionPercent &percent) { return std::clamp(percent.value, 10., 300.) / 100.; };
     return {1., share(config.wall_zone_green_speed), share(config.wall_zone_blue_speed), share(config.wall_zone_red_speed)};
+}
+
+WallZoneValues wall_zone_shifts(const PrintObjectConfig &config)
+{
+    auto limited = [](const ConfigOptionFloat &value) { return std::clamp(value.value, -1., 1.); };
+    return {0., limited(config.wall_zone_green_xy_compensation), limited(config.wall_zone_blue_xy_compensation),
+            limited(config.wall_zone_red_xy_compensation)};
+}
+
+void ramp_wall_zone_shifts(std::vector<WallZonePiece> &wall, bool closed, const WallZoneValues &shifts)
+{
+    const size_t count = wall.size();
+    // A closed wall is walked from a border on, so no run of one zone is split.
+    size_t start      = 0;
+    bool   has_border = !closed;
+    for (size_t i = 0; closed && i < count && !has_border; ++i)
+        if (wall[i].zone != wall[(i + count - 1) % count].zone) {
+            start      = i;
+            has_border = true;
+        }
+    auto at = [&](size_t i) -> WallZonePiece & { return wall[(start + i) % count]; };
+    // The shift right at the border of two zones.
+    auto at_border = [&shifts](size_t a, size_t b) { return a == 0 || b == 0 ? 0. : 0.5 * (shifts[a] + shifts[b]); };
+
+    for (size_t begin = 0, end = 0; begin < count; begin = end) {
+        double length = 0.;
+        for (end = begin; end < count && at(end).zone == at(begin).zone; ++end)
+            length += at(end).length;
+        const size_t          zone   = at(begin).zone;
+        const double          target = shifts[zone];
+        std::optional<double> from, to; // The shifts at the two ends of the run, where a border is.
+        if (has_border && (begin > 0 || closed))
+            from = at_border(at(begin + count - 1).zone, zone);
+        if (has_border && (end < count || closed))
+            to = at_border(zone, at(end).zone);
+        double position = 0.;
+        for (size_t i = begin; i < end; ++i) {
+            WallZonePiece &piece  = at(i);
+            const double   before = position + 0.5 * piece.length, after = length - before;
+            position += piece.length;
+            if (from && to && std::abs(*to - *from) * wall_zone_ramp_ratio > length) {
+                // Too short for a ramp of that ratio between its two neighbours.
+                piece.shift = *from + (*to - *from) * before / length;
+                continue;
+            }
+            piece.shift = target;
+            if (from)
+                piece.shift = std::clamp(piece.shift, *from - before / wall_zone_ramp_ratio, *from + before / wall_zone_ramp_ratio);
+            if (to)
+                piece.shift = std::clamp(piece.shift, *to - after / wall_zone_ramp_ratio, *to + after / wall_zone_ramp_ratio);
+        }
+    }
 }
 
 WallZoneMap::WallZoneMap(const std::vector<ColoredLines> &contours)

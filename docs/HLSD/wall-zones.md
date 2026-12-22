@@ -68,6 +68,38 @@ The line runs on through it with the same extrusion per mm.
 
 At 100 % and 0 mm the G-code is the same as without paint.
 
+## X-Y compensation
+
+`wall_zone_green_xy_compensation`, `wall_zone_blue_xy_compensation` and `wall_zone_red_xy_compensation` move the walls of a
+zone, from -1 to 1 mm, 0 by default. **A positive value moves the wall away from the material: an outer contour grows and a
+hole gets smaller. A negative value moves it into the material: an outer contour shrinks and a hole gets bigger.** This is the
+sign of the X-Y contour compensation and the compensation by slope; the X-Y hole compensation has the opposite one. Each wall
+moves by the value, so the diameter of a hole painted all around changes by twice the value: at +0.1 mm it is 0.2 mm smaller.
+
+The shift is added to the compensation by slope in the same step, `compensate_slopes()`, before the X-Y contour, X-Y hole and
+elephant foot compensation (see [slope-compensation.md](slope-compensation.md)). Zone and lean are both taken from the outline
+as sliced. The first layer moves too, as a zone needs no layer below. Everything generated from the outline follows. The speeds
+are measured as if the wall had not moved.
+
+### Ramp at the border of a zone
+
+`ramp_wall_zone_shifts()` ramps the shift up along the wall, 1 mm of shift over 10 mm of wall. The ratio is the constant
+`wall_zone_ramp_ratio`. The ramp is thus 10 times as long as the difference of the shifts at the border:
+
+| Border | Difference | Ramp | Where it lies |
+| --- | --- | --- | --- |
+| Unpainted to 0.1 mm | 0.1 mm | 1 mm | inside the paint, the unpainted wall does not move |
+| Unpainted to 1 mm | 1 mm | 10 mm | inside the paint, the unpainted wall does not move |
+| 0.2 mm to -0.1 mm | 0.3 mm | 3 mm | half on each side of the border |
+
+- At a corner of 30 degrees or more there is no ramp: each wall has its full shift right from the corner.
+- A painted patch with unpainted wall on both sides reaches its full shift only if it is longer than two ramps, 2 mm at 0.1 mm.
+- A patch too short to get from one neighbour to the other at this ratio takes a steeper ramp over its whole length.
+- The ramp runs along the wall only. From layer to layer, at the upper and lower edge of the paint, the shift is a step.
+
+An object that is also painted with colors for several filaments gets no X-Y compensation at all, with a warning. The speeds
+of the zones still apply.
+
 ## Project file
 
 The 3MF writes the paint per triangle in the attribute `paint_wall_zones`, encoded like `paint_color`. A program that does
@@ -81,6 +113,9 @@ other programs, but slicing does not use it, and it is not turned into a zone. L
 
 ## Tests
 
+- `tests/libslic3r/test_slope_compensation.cpp`: the length and place of the ramps, corners, closed walls and short patches.
+- `tests/fff_print/test_wall_zones.cpp`: a painted hole gets smaller at +0.1 mm and bigger at -0.1 mm; the unpainted walls stay;
+  the speeds do not change by the shift.
 - `tests/fff_print/test_wall_zones.cpp`: the speed of painted walls, the point at the border, and the same G-code at 100 %.
 - `tests/libslic3r/test_config.cpp`: the defaults and limits of the settings.
 - `tests/libslic3r/test_wall_zones.cpp`: the zones survive saving and loading, next to painted fuzzy skin. Each tool leaves

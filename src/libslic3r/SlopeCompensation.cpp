@@ -56,6 +56,8 @@ namespace {
 
 // The lean is measured about this often along a wall.
 constexpr double sample_spacing = 0.5; // mm
+// With painted wall zones, whose borders and ramps lie anywhere along it.
+constexpr double zone_sample_spacing = 0.1; // mm
 // Edges that turn by less are facets of one curved wall, which moves as a whole.
 const double facet_cos = std::cos(30. * PI / 180.);
 
@@ -152,8 +154,11 @@ void add_corner(std::vector<Vec2d> &out, const Vec2d &corner, const MovedEdge &b
 }
 
 // Moves the walls of `polygon`, a contour or a hole of an ExPolygon, so its material lies to the left. Returns whether any moves.
-bool move_walls(Polygon &polygon, const WallLean::Outline &below, double layer_height, const SlopeCompensation &compensation)
+// `below` is nullptr to leave the lean out, `zones` to leave the paint out.
+bool move_walls(Polygon &polygon, const WallLean::Outline *below, double layer_height, const SlopeCompensation &compensation,
+                const WallZoneMap *zones, const WallZoneValues &shifts)
 {
+    const double           spacing = zones == nullptr ? sample_spacing : zone_sample_spacing;
     std::vector<MovedEdge> edges;
     bool                   moved  = false;
     const Points          &points = polygon.points;
@@ -163,34 +168,45 @@ bool move_walls(Polygon &polygon, const WallLean::Outline &below, double layer_h
         if (length < EPSILON)
             continue;
         const Vec2d along = (b - a) / length;
-        edges.push_back({a, b, Vec2d(along.y(), -along.x()), std::vector<double>(std::max(1, int(std::ceil(length / sample_spacing))))});
+        edges.push_back({a, b, Vec2d(along.y(), -along.x()), std::vector<double>(std::max(1, int(std::ceil(length / spacing))))});
     }
     if (edges.size() < 3)
         return false;
 
     // Start at a corner, so no wall is split.
+    bool closed = true;
     for (size_t i = 0; i < edges.size(); ++i)
         if (edges[i == 0 ? edges.size() - 1 : i - 1].outward.dot(edges[i].outward) <= facet_cos) {
             std::rotate(edges.begin(), edges.begin() + i, edges.end());
+            closed = false;
             break;
         }
-    std::vector<WallPiece> wall;
+    std::vector<WallPiece>     wall;
+    std::vector<WallZonePiece> painted;
     for (size_t first = 0, last = 0; first < edges.size(); first = last) {
         wall.clear();
+        painted.clear();
         do {
             const MovedEdge &edge   = edges[last];
             const size_t     pieces = edge.moves.size();
-            for (size_t k = 0; k < pieces; ++k)
-                wall.emplace_back(measure_piece(below, edge.a + (edge.b - edge.a) * ((k + 0.5) / pieces), edge.outward,
-                                                (edge.b - edge.a).norm() / pieces, layer_height));
+            const double     length = (edge.b - edge.a).norm() / pieces;
+            for (size_t k = 0; k < pieces; ++k) {
+                const Vec2d face = edge.a + (edge.b - edge.a) * ((k + 0.5) / pieces);
+                if (below != nullptr)
+                    wall.emplace_back(measure_piece(*below, face, edge.outward, length, layer_height));
+                if (zones != nullptr)
+                    painted.push_back({zones->zone_at(face), length});
+            }
             ++last;
         } while (last < edges.size() && edges[last - 1].outward.dot(edges[last].outward) > facet_cos);
         fill_leans(wall, layer_height);
+        ramp_wall_zone_shifts(painted, closed, shifts);
         size_t piece = 0;
         for (size_t i = first; i < last; ++i)
             for (double &move : edges[i].moves) {
-                move = compensation.at(*wall[piece++].lean);
+                move = (below == nullptr ? 0. : compensation.at(*wall[piece].lean)) + (zones == nullptr ? 0. : painted[piece].shift);
                 moved |= move != 0.;
+                ++piece;
             }
     }
     if (!moved)
@@ -214,9 +230,13 @@ bool move_walls(Polygon &polygon, const WallLean::Outline &below, double layer_h
 
 } // namespace
 
-ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline &below, double layer_height, const SlopeCompensation &compensation)
+ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline &below, double layer_height, const SlopeCompensation &compensation,
+                             const WallZoneMap *zones, const WallZoneValues &shifts)
 {
-    if (!compensation.enabled() || layer_height <= 0. || below.get_lines().empty())
+    const WallLean::Outline *leaned_over = compensation.enabled() && layer_height > 0. && !below.get_lines().empty() ? &below : nullptr;
+    if (std::all_of(shifts.begin(), shifts.end(), [](double shift) { return shift == 0.; }))
+        zones = nullptr;
+    if (leaned_over == nullptr && zones == nullptr)
         return outline;
     ExPolygons out;
     out.reserve(outline.size());
@@ -224,9 +244,9 @@ ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline 
     for (const ExPolygon &island : outline) {
         Polygon  contour       = island.contour;
         Polygons holes         = island.holes;
-        bool     island_moved  = move_walls(contour, below, layer_height, compensation);
+        bool     island_moved  = move_walls(contour, leaned_over, layer_height, compensation, zones, shifts);
         for (Polygon &hole : holes)
-            island_moved |= move_walls(hole, below, layer_height, compensation);
+            island_moved |= move_walls(hole, leaned_over, layer_height, compensation, zones, shifts);
         if (!island_moved) {
             out.emplace_back(island);
             continue;

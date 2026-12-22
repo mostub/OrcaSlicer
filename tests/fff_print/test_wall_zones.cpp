@@ -266,3 +266,102 @@ TEST_CASE("Painted walls change their speed in a spiral vase", "[WallZones]")
     CHECK(slow > 0);
     CHECK(fast > 0);
 }
+
+namespace {
+
+// The extents in mm of the contour and of the hole of each layer of a sliced cube with a hole.
+std::vector<std::pair<Vec2d, Vec2d>> contour_and_hole_sizes(const Painter &paint, const DynamicPrintConfig &config)
+{
+    Print print;
+    Model model;
+    slice_painted(print, model, mesh(TestMesh::cube_with_hole), paint, config);
+    print.process();
+    std::vector<std::pair<Vec2d, Vec2d>> sizes;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->lslices.size() == 1);
+        REQUIRE(layer->lslices.front().holes.size() == 1);
+        sizes.emplace_back(unscaled(layer->lslices.front().contour.bounding_box().size()), unscaled(layer->lslices.front().holes.front().bounding_box().size()));
+    }
+    return sizes;
+}
+
+// The walls of the hole face the middle of the part.
+EnforcerBlockerType hole_red(const Vec3f &center, const Vec3f &normal)
+{
+    return std::abs(normal.z()) < 0.1f && center.head<2>().dot(normal.head<2>()) < 0.f ? EnforcerBlockerType::WALL_ZONE_RED : EnforcerBlockerType::NONE;
+}
+
+} // namespace
+
+TEST_CASE("A painted hole gets smaller by a positive X-Y compensation and bigger by a negative one", "[WallZones]")
+{
+    const double shift = GENERATE(0.1, -0.1, 1., -1.);
+    CAPTURE(shift);
+    const auto base  = contour_and_hole_sizes(hole_red, zone_config());
+    const auto moved = contour_and_hole_sizes(hole_red, zone_config({{"wall_zone_red_xy_compensation", shift}}));
+    REQUIRE(base.size() == moved.size());
+    REQUIRE_FALSE(base.empty());
+    for (size_t i = 0; i < base.size(); ++i) {
+        CAPTURE(i);
+        for (int axis : {0, 1}) {
+            // Both walls of the hole move, on the first layer too. The unpainted contour stays.
+            CHECK_THAT(moved[i].second[axis] - base[i].second[axis], WithinAbs(-2. * shift, 0.005));
+            CHECK_THAT(moved[i].first[axis] - base[i].first[axis], WithinAbs(0., 0.001));
+        }
+    }
+}
+
+TEST_CASE("Only the painted half of a wall moves, with a ramp of ten times the shift inside the paint", "[WallZones]")
+{
+    const double shift = GENERATE(0.1, 1., -0.5);
+    CAPTURE(shift);
+    const DynamicPrintConfig config = zone_config({{"wall_zone_green_xy_compensation", shift}});
+    Print print;
+    Model model;
+    slice_painted(print, model, divided_box(), front_right(EnforcerBlockerType::WALL_ZONE_GREEN), config);
+    print.process();
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->lslices.size() == 1);
+        const Polygon &contour = layer->lslices.front().contour;
+        auto front_y = [&contour](double x) {
+            double y = 1e3;
+            for (const Line &line : contour.lines()) {
+                const Vec2d a = unscaled(line.a), b = unscaled(line.b);
+                if (std::min(a.x(), b.x()) <= x && std::max(a.x(), b.x()) >= x && a.x() != b.x())
+                    y = std::min(y, a.y() + (b.y() - a.y()) * (x - a.x()) / (b.x() - a.x()));
+            }
+            return y;
+        };
+        const double ramp = 10. * std::abs(shift);
+        // The object is centered, so the border of the paint lies at x = 0. Plus moves the front to smaller y.
+        CHECK_THAT(front_y(-20.), WithinAbs(-10., 0.002));
+        CHECK_THAT(front_y(-0.1), WithinAbs(-10., 0.008));
+        CHECK_THAT(front_y(0.5 * ramp), WithinAbs(-10. - 0.5 * shift, 0.015));
+        CHECK_THAT(front_y(ramp + 0.2), WithinAbs(-10. - shift, 0.008));
+        // The full shift right up to the corner.
+        CHECK_THAT(front_y(29.9), WithinAbs(-10. - shift, 0.003));
+    }
+}
+
+TEST_CASE("Painted walls keep their speed when they move", "[WallZones]")
+{
+    const double shift = GENERATE(0.15, -0.15);
+    const char *with_speed = GENERATE("50", "100");
+    CAPTURE(shift, with_speed);
+    auto speeds = [with_speed](double shift) {
+        const DynamicPrintConfig config = zone_config({{"enable_overhang_speed", "1"}, {"overhang_1_4_speed", "20"}, {"overhang_2_4_speed", "20"},
+                                                       {"overhang_inward_25_speed", "20"}, {"overhang_inward_100_speed", "20"},
+                                                       {"wall_zone_blue_speed", with_speed}, {"wall_zone_blue_xy_compensation", shift}});
+        std::vector<double> out;
+        for (const WallMove &move : wall_moves(painted_gcode(divided_box(), front_right(EnforcerBlockerType::WALL_ZONE_BLUE), config), config))
+            if (move.layer > 1 && move.length() > 5.)
+                out.emplace_back(move.speed);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const std::vector<double> base = speeds(0.), moved = speeds(shift);
+    REQUIRE_FALSE(base.empty());
+    REQUIRE_FALSE(moved.empty());
+    CHECK_THAT(moved.front(), WithinAbs(base.front(), 1.));
+    CHECK_THAT(moved.back(), WithinAbs(base.back(), 1.));
+}

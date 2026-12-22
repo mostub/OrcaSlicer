@@ -39,6 +39,9 @@ between those, so the move of one layer does not change the lean of the next.
    share the move of their corner. Corners too sharp to extend are cut off.
 4. Walls that crossed each other are cleaned up by a union, which also joins islands that grew into each other.
 
+The shift of painted wall zones ([wall-zones.md](wall-zones.md)) is added to the move of each piece, with pieces of at most
+0.1 mm.
+
 In a layer of several regions only the outer walls move. What the outline loses is cut from every region, what it gains
 goes to the region next to it; the borders between regions stay.
 
