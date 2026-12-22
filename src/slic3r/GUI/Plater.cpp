@@ -10509,6 +10509,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
+            if (std::any_of(model.objects.begin(), model.objects.end(), [](const ModelObject *mo) { return mo->is_fuzzy_skin_painted(); }))
+                notification_manager->push_notification(NotificationType::CustomNotification,
+                                                        NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                        _u8L("This file contains painted fuzzy skin. It stays in the file but has no effect."));
             auto loaded_idxs = load_model_objects(model.objects, is_project_file, false, true,
                 stage_geometry ? &import_display_options : nullptr);
             obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
@@ -12457,6 +12461,7 @@ Plater::ReplaceResult Plater::priv::replace_volume_with_stl(int object_idx, int 
         new_volume->seam_facets.assign(old_volume->seam_facets);
         new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
         new_volume->fuzzy_skin_facets.assign(old_volume->fuzzy_skin_facets);
+        new_volume->wall_zone_facets.assign(old_volume->wall_zone_facets);
     }
     std::swap(old_model_object->volumes[volume_idx], old_model_object->volumes.back());
     old_model_object->delete_volume(old_model_object->volumes.size() - 1);
@@ -23305,11 +23310,12 @@ void Plater::clear_before_change_mesh(int obj_idx)
     // may be different and they would make no sense.
     bool paint_removed = false;
     for (ModelVolume* mv : mo->volumes) {
-        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty();
+        paint_removed |= ! mv->supported_facets.empty() || ! mv->seam_facets.empty() || ! mv->mmu_segmentation_facets.empty() || !mv->fuzzy_skin_facets.empty() || !mv->wall_zone_facets.empty();
         mv->supported_facets.reset();
         mv->seam_facets.reset();
         mv->mmu_segmentation_facets.reset();
         mv->fuzzy_skin_facets.reset();
+        mv->wall_zone_facets.reset();
     }
     if (paint_removed)
         notify_painting_removed();

@@ -1269,122 +1269,6 @@ static inline void apply_mm_segmentation(PrintObject &print_object, ThrowOnCance
         });
 }
 
-// Returns whether any geometry moved to a fuzzy skin region, which is what makes an object print
-// painted fuzzy skin.
-template<typename ThrowOnCancel>
-bool apply_fuzzy_skin_segmentation(PrintObject &print_object, ThrowOnCancel throw_on_cancel)
-{
-    // Returns fuzzy skin segmentation based on painting in the fuzzy skin painting gizmo.
-    std::vector<std::vector<ExPolygons>> segmentation = fuzzy_skin_segmentation_by_painting(print_object, throw_on_cancel);
-    assert(segmentation.size() == print_object.layer_count());
-
-    struct ByRegion
-    {
-        ExPolygons expolygons;
-        bool       needs_merge { false };
-    };
-
-    std::atomic<bool> any_geometry_moved { false };
-
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, segmentation.size(), std::max(segmentation.size() / 128, size_t(1))), [&print_object, &segmentation, &any_geometry_moved, throw_on_cancel](const tbb::blocked_range<size_t> &range) {
-        const auto &layer_ranges   = print_object.shared_regions()->layer_ranges;
-        auto        it_layer_range = layer_range_first(layer_ranges, print_object.get_layer(int(range.begin()))->slice_z);
-
-        for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
-            throw_on_cancel();
-
-            Layer &layer = *print_object.get_layer(int(layer_idx));
-            it_layer_range = layer_range_next(layer_ranges, it_layer_range, layer.slice_z);
-            const PrintObjectRegions::LayerRangeRegions &layer_range = *it_layer_range;
-
-            assert(segmentation[layer_idx].size() == 1);
-            const ExPolygons &fuzzy_skin_segmentation      = segmentation[layer_idx][0];
-            const BoundingBox fuzzy_skin_segmentation_bbox = get_extents(fuzzy_skin_segmentation);
-            if (fuzzy_skin_segmentation.empty())
-                continue;
-
-            // Split LayerRegions by painted fuzzy skin regions.
-            // layer_range.fuzzy_skin_painted_regions are sorted by parent PrintObject region ID.
-            std::vector<ByRegion> by_region(layer.region_count());
-            auto                  it_fuzzy_skin_region_begin = layer_range.fuzzy_skin_painted_regions.cbegin();
-            for (int parent_layer_region_idx = 0; parent_layer_region_idx < layer.region_count(); ++parent_layer_region_idx) {
-                if (it_fuzzy_skin_region_begin == layer_range.fuzzy_skin_painted_regions.cend())
-                    continue;
-
-                const LayerRegion &parent_layer_region = *layer.get_region(parent_layer_region_idx);
-                const PrintRegion &parent_print_region = parent_layer_region.region();
-                assert(parent_print_region.print_object_region_id() == parent_layer_region_idx);
-                if (parent_layer_region.slices.empty())
-                    continue;
-
-                // Find the first FuzzySkinPaintedRegion, which overrides the parent PrintRegion.
-                auto it_fuzzy_skin_region = std::find_if(it_fuzzy_skin_region_begin, layer_range.fuzzy_skin_painted_regions.cend(), [&layer_range, &parent_print_region](const auto &fuzzy_skin_region) {
-                    return fuzzy_skin_region.parent_print_object_region_id(layer_range) == parent_print_region.print_object_region_id();
-                });
-
-                if (it_fuzzy_skin_region == layer_range.fuzzy_skin_painted_regions.cend())
-                    continue; // This LayerRegion isn't overrides by any FuzzySkinPaintedRegion.
-
-                assert(it_fuzzy_skin_region->parent_print_object_region(layer_range) == &parent_print_region);
-
-                // Update the beginning FuzzySkinPaintedRegion iterator for the next iteration.
-                it_fuzzy_skin_region_begin = std::next(it_fuzzy_skin_region);
-
-                const BoundingBox parent_layer_region_bbox        = get_extents(parent_layer_region.slices.surfaces);
-                Polygons          layer_region_remaining_polygons = to_polygons(parent_layer_region.slices.surfaces);
-                // Don't trim by self, it is not reliable.
-                if (parent_layer_region_bbox.overlap(fuzzy_skin_segmentation_bbox) && it_fuzzy_skin_region->region != &parent_print_region) {
-                    // Steal from this region.
-                    const int  target_region_id = it_fuzzy_skin_region->region->print_object_region_id();
-                    ExPolygons stolen           = intersection_ex(parent_layer_region.slices.surfaces, fuzzy_skin_segmentation);
-                    if (!stolen.empty()) {
-                        any_geometry_moved.store(true, std::memory_order_relaxed);
-                        ByRegion &dst = by_region[target_region_id];
-                        if (dst.expolygons.empty()) {
-                            dst.expolygons = std::move(stolen);
-                        } else {
-                            append(dst.expolygons, std::move(stolen));
-                            dst.needs_merge = true;
-                        }
-                    }
-
-                    // Trim slices of this LayerRegion by the fuzzy skin region.
-                    layer_region_remaining_polygons = diff(layer_region_remaining_polygons, fuzzy_skin_segmentation);
-
-                    // Filter out unprintable polygons. Detailed explanation is inside apply_mm_segmentation.
-                    if (!layer_region_remaining_polygons.empty()) {
-                        layer_region_remaining_polygons = opening(union_ex(layer_region_remaining_polygons), scaled<float>(5. * EPSILON), scaled<float>(5. * EPSILON));
-                    }
-                }
-
-                if (!layer_region_remaining_polygons.empty()) {
-                    ByRegion &dst = by_region[parent_print_region.print_object_region_id()];
-                    if (dst.expolygons.empty()) {
-                        dst.expolygons = union_ex(layer_region_remaining_polygons);
-                    } else {
-                        append(dst.expolygons, union_ex(layer_region_remaining_polygons));
-                        dst.needs_merge = true;
-                    }
-                }
-            }
-
-            // Re-create Surfaces of LayerRegions.
-            for (int region_id = 0; region_id < layer.region_count(); ++region_id) {
-                ByRegion &src = by_region[region_id];
-                if (src.needs_merge) {
-                    // Multiple regions were merged into one.
-                    src.expolygons = closing_ex(src.expolygons, scaled<float>(10. * EPSILON));
-                }
-
-                layer.get_region(region_id)->slices.set(std::move(src.expolygons), stInternal);
-            }
-        }
-    }); // end of parallel_for
-
-    return any_geometry_moved.load(std::memory_order_relaxed);
-}
-
-
 // 3DKG: Moves the walls of every layer by the compensation of their slope, ahead of the X-Y and elephant foot compensation.
 // The lean is measured between the slices as they are, so the move of one layer does not change the lean of the next.
 static void compensate_layer_slopes(LayerPtrs &layers, const SlopeCompensation &compensation, const std::function<void()> &throw_if_canceled)
@@ -1512,7 +1396,6 @@ void PrintObject::slice_volumes()
     const SlopeCompensation slope_compensation(m_config);
     const bool has_xy_compensation    = m_config.xy_hole_compensation.value != 0.f || m_config.xy_contour_compensation.value != 0.f ||
                                         slope_compensation.enabled();
-    bool       fuzzy_painting_applies = false;
 
     if (mm_painting_applies) {
         if (has_xy_compensation) {
@@ -1527,28 +1410,14 @@ void PrintObject::slice_volumes()
         apply_mm_segmentation(*this, [print]() { print->throw_if_canceled(); });
     }
 
-    if (this->is_fuzzy_skin_painted()) {
-        BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - Fuzzy skin segmentation";
-        fuzzy_painting_applies = apply_fuzzy_skin_segmentation(*this, [print]() { print->throw_if_canceled(); });
-
-        if (fuzzy_painting_applies && has_xy_compensation) {
-            this->active_step_add_warning(
-                PrintStateBase::WarningLevel::CRITICAL,
-                _u8L("An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size "
-                     "compensation cannot be combined with fuzzy skin painting.") +
-                    "\n" + (_u8L("Object name")) + ": " + this->model_object()->name);
-        }
-    }
-
     InterlockingGenerator::generate_interlocking_structure(this, [print]() { print->throw_if_canceled(); });
     m_print->throw_if_canceled();
 
     BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - make_slices in parallel - begin";
     {
-        const bool drop_xy_compensation = mm_painting_applies || fuzzy_painting_applies;
-        const auto xy_hole_scaled       = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
-        const auto xy_contour_scaled    = drop_xy_compensation ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
-        if (!drop_xy_compensation && slope_compensation.enabled())
+        const auto xy_hole_scaled    = mm_painting_applies ? scaled<float>(0.f) : scaled<float>(m_config.xy_hole_compensation.value);
+        const auto xy_contour_scaled = mm_painting_applies ? scaled<float>(0.f) : scaled<float>(m_config.xy_contour_compensation.value);
+        if (!mm_painting_applies && slope_compensation.enabled())
             compensate_layer_slopes(m_layers, slope_compensation, [print]() { print->throw_if_canceled(); });
         const float  elephant_foot_compensation_scaled = (m_config.raft_layers == 0) ?
         	// Only enable Elephant foot compensation if printing directly on the print bed.

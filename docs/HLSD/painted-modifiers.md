@@ -12,8 +12,9 @@ volumes and share their priority rule: where several modifiers overlap and set
 the same option, the one lower in the list wins. This holds between painted
 modifiers, between painted and mesh modifiers, and in any mix of the two.
 
-Color painting and fuzzy-skin painting are not part of this order. They are
-applied after all modifiers, as before.
+Color painting is not part of this order. It is applied after all modifiers.
+Wall zone painting overrides no settings of a region, see
+[wall-zones.md](wall-zones.md).
 
 ## Data model
 

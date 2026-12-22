@@ -60,9 +60,6 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
 // Returns multi-material segmentation based on painting in multi-material segmentation gizmo
 std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
 
-// Returns fuzzy skin segmentation based on painting in fuzzy skin segmentation gizmo
-std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback);
-
 // Returns the part of each layer of a painted modifier's slices that its paint covers.
 std::vector<ExPolygons> painted_modifier_segmentation(const PrintObject             &print_object,
                                                       const ModelVolume             &painted_modifier,

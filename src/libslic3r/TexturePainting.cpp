@@ -594,6 +594,7 @@ bool apply_painted_mesh_to_volume(
     // leak indices from the old mesh into the new one.
     volume.supported_facets.reset();
     volume.fuzzy_skin_facets.reset();
+    volume.wall_zone_facets.reset();
     volume.seam_facets.reset();
 
     if (ModelObject* obj = volume.get_object())

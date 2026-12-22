@@ -121,6 +121,16 @@ const std::vector<std::pair<EnforcerBlockerType, std::string>> &fuzzy_states()
     return s;
 }
 
+const std::vector<std::pair<EnforcerBlockerType, std::string>> &wall_zone_states()
+{
+    static const std::vector<std::pair<EnforcerBlockerType, std::string>> s = {
+        { EnforcerBlockerType::WALL_ZONE_GREEN, "GREEN" },
+        { EnforcerBlockerType::WALL_ZONE_BLUE,  "BLUE"  },
+        { EnforcerBlockerType::WALL_ZONE_RED,   "RED"   },
+    };
+    return s;
+}
+
 const std::vector<std::pair<EnforcerBlockerType, std::string>> &mmu_states()
 {
     static std::vector<std::pair<EnforcerBlockerType, std::string>> s = []{
@@ -179,6 +189,8 @@ void inspect_to_json(const Model &model, const std::vector<std::string> &source_
                                                       mmu_states(),       vol_painted);
             paints["fuzzy_skin"]       = inspect_layer(*mv, mv->fuzzy_skin_facets,
                                                       fuzzy_states(),     vol_painted);
+            paints["wall_zones"]       = inspect_layer(*mv, mv->wall_zone_facets,
+                                                      wall_zone_states(), vol_painted);
             vol["paints"] = std::move(paints);
             vol["painted_facets_total"] = vol_painted;
 

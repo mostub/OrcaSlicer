@@ -849,6 +849,10 @@ json volume_info(const ModelVolume& v, std::size_t index)
         painted["seam"] = {{"enforcers", painted_in(c, EnforcerBlockerType::ENFORCER)}, {"blockers", painted_in(c, EnforcerBlockerType::BLOCKER)}};
     if (const auto c = painted_facets(v.fuzzy_skin_facets, v); !c.empty())
         painted["fuzzy_skin"] = painted_in(c, EnforcerBlockerType::FUZZY_SKIN);
+    if (const auto c = painted_facets(v.wall_zone_facets, v); !c.empty())
+        painted["wall_zones"] = {{"green", painted_in(c, EnforcerBlockerType::WALL_ZONE_GREEN)},
+                                 {"blue", painted_in(c, EnforcerBlockerType::WALL_ZONE_BLUE)},
+                                 {"red", painted_in(c, EnforcerBlockerType::WALL_ZONE_RED)}};
     if (const auto c = painted_facets(v.mmu_segmentation_facets, v); !c.empty()) {
         json mmu = json::object();
         for (std::size_t state = 1; state < c.size(); ++state)

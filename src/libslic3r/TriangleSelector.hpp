@@ -34,7 +34,11 @@ enum class EnforcerBlockerType : int8_t {
     Extruder1 = ENFORCER,
     Extruder2 = BLOCKER,
     Extruder3,
-    Extruder4,
+    // Wall zones, three colors that each have a speed and an XY compensation of their own.
+    WALL_ZONE_GREEN = Extruder1,
+    WALL_ZONE_BLUE  = Extruder2,
+    WALL_ZONE_RED   = Extruder3,
+    Extruder4 = Extruder3 + 1,
     Extruder5,
     Extruder6,
     Extruder7,
@@ -476,6 +480,7 @@ public:
         TriangleSplittingData seam;
         TriangleSplittingData mmu;
         TriangleSplittingData fuzzy;
+        TriangleSplittingData wall_zones;
         TriangleSplittingData painted_modifier;
         // The mesh was mirrored without reordering the vertices the paint is recorded against, so it faces inward.
         bool                  inside_out { false };

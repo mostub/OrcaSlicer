@@ -39203,3 +39203,11 @@ msgstr ""
 # AI Translated
 msgid "Height-shifted line"
 msgstr "Höhenversetzte Linie"
+
+# AI Translated
+msgid ""
+"This file contains painted fuzzy skin. It stays in the file but has no "
+"effect."
+msgstr ""
+"Diese Datei enthält aufgemalte Fuzzy Skin. Sie bleibt in der Datei, hat aber "
+"keine Wirkung."

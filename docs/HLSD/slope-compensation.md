@@ -55,7 +55,7 @@ overhang speeds, where only the overhang fan depends on the overhang, the line i
   one layer moves and can show as a line.
 - The two faces of a thin web move on their own, so the web gets wider or narrower, and the number of lines in it can
   change. A web narrower than the values move it disappears.
-- Color painting and fuzzy skin painting drop every X-Y compensation of the object, with a warning.
+- Color painting drops every X-Y compensation of the object, with a warning.
 - A Precise Seam modifier restores the surface by the fixed X-Y compensation only, so on a sloped wall it can be off by
   the compensation of the slope.
 

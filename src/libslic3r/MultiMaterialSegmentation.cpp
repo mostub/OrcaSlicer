@@ -2521,25 +2521,6 @@ std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(con
     return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, max_width, interlocking_depth, interlocking_beam, IncludeTopAndBottomLayers::Yes, throw_on_cancel_callback);
 }
 
-// Returns fuzzy skin segmentation based on painting in fuzzy skin segmentation gizmo
-std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback) {
-    const size_t num_facets_states = 2; // Unpainted facets and facets painted with fuzzy skin.
-
-    const auto extract_facets_info = [](const ModelVolume &mv) -> ModelVolumeFacetsInfo {
-        return {mv.fuzzy_skin_facets, mv.is_fuzzy_skin_painted(), false};
-    };
-
-    // Because we apply fuzzy skin just on external perimeters, we limit the depth of fuzzy skin
-    // by the maximal extrusion width of external perimeters.
-    float max_external_perimeter_width = 0.;
-    for (size_t region_idx = 0; region_idx < print_object.num_printing_regions(); ++region_idx) {
-        const PrintRegion &region = print_object.printing_region(region_idx);
-        max_external_perimeter_width = std::max<float>(max_external_perimeter_width, region.flow(print_object, frExternalPerimeter, print_object.config().layer_height).width());
-    }
-
-    return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, max_external_perimeter_width, 0.f, false, IncludeTopAndBottomLayers::No, throw_on_cancel_callback);
-}
-
 // Projects the painted top / bottom surfaces of a painted modifier down / up through its slices.
 // A depth of 0 reaches as deep as the top / bottom shells. The color penetration layers apply to color painting only.
 static std::vector<ExPolygons> painted_modifier_top_and_bottom(const PrintObject             &print_object,

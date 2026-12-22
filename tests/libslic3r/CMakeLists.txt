@@ -79,6 +79,7 @@ add_executable(${_TEST_NAME}_tests
     test_nozzle_volume_type.cpp
     test_obj.cpp
     test_painted_modifier.cpp
+    test_wall_zones.cpp
     test_step.cpp
     test_stl.cpp
     test_triangle_mesh_deal.cpp
