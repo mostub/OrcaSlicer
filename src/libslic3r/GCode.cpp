@@ -10048,7 +10048,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 const double inward_25  = inward_speed(NOZZLE_CONFIG(overhang_inward_25_speed));
                 const double inward_100 = inward_speed(NOZZLE_CONFIG(overhang_inward_100_speed));
                 if (inward_25 != ref_speed || inward_100 != ref_speed)
-                    m_extrusion_quality_estimator.apply_inward_lean(new_points, float(m_layer->height), float(ref_speed),
+                    m_extrusion_quality_estimator.apply_inward_lean(new_points, path.width, float(m_layer->height), float(ref_speed),
                                                                     float(inward_25), float(inward_100), float(speed),
                                                                     sloped == nullptr && speed >= ref_speed - EPSILON);
             }

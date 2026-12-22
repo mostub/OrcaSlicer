@@ -1180,8 +1180,46 @@ std::vector<ProcessedPoint> lean_wall_speeds(double offset, std::optional<std::p
                                       FloatOrPercent{40, false}, FloatOrPercent{20, false}, FloatOrPercent{50, false}}),
         120.f, path_speed, false, -1.f, true);
     if (inward_speeds)
-        estimator.apply_inward_lean(points, float(layer_height), 120.f, inward_speeds->first, inward_speeds->second, path_speed,
-                                    may_speed_up);
+        estimator.apply_inward_lean(points, width, float(layer_height), 120.f, inward_speeds->first, inward_speeds->second,
+                                    path_speed, may_speed_up);
+    return points;
+}
+
+// A 3mm wide line along the y = 0 face of a 60mm long web, `web_width` across, printed in 2mm layers. Both faces lean the
+// same way: the layer below lies `offset` further out at y = 0, and as much further in at the opposite face, which
+// overhangs. The line runs `line_y` inside the y = 0 face, from 1.5mm off one end of the web to 1.5mm off the other. The
+// wall speed is 100mm/s, the inward speeds are 160 and 200mm/s at 25% and 100%, the overhang speeds 90, 80, 70 and 60mm/s.
+std::vector<ProcessedPoint> leaning_web_speeds(double web_width, double offset, double line_y = 1.5)
+{
+    Print print;
+    Model model;
+    init_print({cube(20.)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *below = object->add_layer(0, 2., 2., 1.);
+    Layer *layer = object->add_layer(1, 2., 4., 3.);
+    layer->lower_layer = below;
+    auto web = [web_width](double y) {
+        return ExPolygon(Polygon{Point::new_scale(0, y), Point::new_scale(60, y), Point::new_scale(60, y + web_width),
+                                 Point::new_scale(0, y + web_width)});
+    };
+    below->lslices = {web(-offset)};
+    layer->lslices = {web(0.)};
+    const float   width        = 3.f;
+    const double  layer_height = 2.;
+    ExtrusionPath wall(erExternalPerimeter, 6., width, float(layer_height));
+    wall.polyline.points = {Point3::new_scale(1.5, line_y, 0), Point3::new_scale(58.5, line_y, 0)};
+
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, layer);
+    auto overlap_at = [&](double share) { return 100. * (1. - share * layer_height / width); };
+    std::vector<ProcessedPoint> points = estimator.estimate_extrusion_quality(wall,
+        ConfigOptionPercents({overlap_at(ExtrusionQualityEstimator::vertical_tolerance), overlap_at(0.25), overlap_at(1.),
+                              overlap_at(1.75), overlap_at(2.5)}),
+        ConfigOptionFloatsOrPercents({FloatOrPercent{100, true}, FloatOrPercent{90, false}, FloatOrPercent{80, false},
+                                      FloatOrPercent{70, false}, FloatOrPercent{60, false}, FloatOrPercent{50, false}}),
+        100.f, 100.f, false, -1.f, true);
+    estimator.apply_inward_lean(points, width, float(layer_height), 100.f, 160.f, 200.f, 100.f, true);
     return points;
 }
 
@@ -1251,6 +1289,30 @@ TEST_CASE("Walls leaning inward do not speed up where the path is held below the
     REQUIRE(points.size() >= 2);
     for (size_t i = 0; i + 1 < points.size(); ++i)
         CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(50., 0.5));
+}
+
+TEST_CASE("The inward face of a thin web in thick layers prints at the inward speed up to its ends", "[ExtrusionProcessor][Regression]")
+{
+    // The opposite face of the 4mm web, and the ends of a wide one, are nearer to the line than the outline below. The
+    // inner edge of the line sticks out past the 4mm web below it, which is the overhang of the opposite face.
+    const double web_width = GENERATE(4., 40.);
+    const auto [offset, expected_speed] = GENERATE(table<double, double>({{0., 100.}, {0.5, 160.}, {1.25, 180.}, {2., 200.}}));
+    CAPTURE(web_width, offset);
+    const std::vector<ProcessedPoint> points = leaning_web_speeds(web_width, offset);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
+}
+
+TEST_CASE("Lines of a leaning web that carry its overhang stay slow", "[ExtrusionProcessor]")
+{
+    // The line along the overhanging face of a 4mm web, and the only line of a web as wide as the line.
+    const auto [web_width, line_y] = GENERATE(table<double, double>({{4., 2.5}, {3., 1.499}}));
+    CAPTURE(web_width, line_y);
+    const std::vector<ProcessedPoint> points = leaning_web_speeds(web_width, 1.25, line_y);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK(points[i].speed < 90.);
 }
 
 TEST_CASE("Vertical walls and overhangs keep their speeds when walls leaning inward change speed", "[ExtrusionProcessor]")

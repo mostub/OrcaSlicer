@@ -505,6 +505,8 @@ struct ProcessedPoint
     Point3 p;
     float speed = 1.0f;
     float overlap = 1.0f;
+    // Whether curled lines of the layer below slow the piece starting here down.
+    bool slowed_for_curled_edges = false;
 };
 
 class ExtrusionQualityEstimator
@@ -759,14 +761,16 @@ public:
             // Fixes bug where resulting overhang speed is higher than the current speed due to (for example) volumetric flow limits.
             extrusion_speed = std::min(extrusion_speed, original_speed);
             
+            bool slowed_for_curled = false;
             if(slowdown_for_curled_edges) {
                 float curled_speed = calculate_speed(artificial_distance_to_curled_lines);
+                slowed_for_curled  = curled_speed < original_speed - 0.5f; // the speeds are rounded
             	extrusion_speed       = std::min(curled_speed, extrusion_speed); // adjust extrusion speed based on what is smallest - the calculated overhang speed or the artificial curled speed
             }
             
             float overlap = std::min(1 - (curr.distance+artificial_distance_to_curled_lines) * width_inv, 1 - (next.distance+artificial_distance_to_curled_lines) * width_inv);
 
-            processed_points.push_back({Point3(scaled(curr.position)), extrusion_speed, overlap});
+            processed_points.push_back({Point3(scaled(curr.position)), extrusion_speed, overlap, slowed_for_curled});
         }
         return processed_points;
     }
@@ -786,20 +790,22 @@ public:
     }
 
     // 3DKG: Sets the speed of a wall, whose speeds estimate_extrusion_quality() computed into `points`, where it leans inward:
-    // where the outline of this layer lies inside that of the layer below. The lean at a position is how far, as a
-    // share of `layer_height`, the outline of the layer below lies beyond that of this layer, measured as the
-    // position's signed distance to this layer's outline less its signed distance to the outline below. Measured
-    // between the two outlines, a vertical wall leans by 0 whatever its place in the wall and its line width, and a wall
-    // that sticks out leans by less than 0, which leaves it to the overhang speeds.
+    // where the outline of this layer lies inside that of the layer below. The lean at a position is measured at the
+    // nearest point of this layer's outline, the face the wall stands on: how far the outline below lies beyond it,
+    // straight out from the face, as a share of `layer_height`. Neither the opposite face of a thin wall nor the face
+    // around a corner, which can be nearer to the line than the outline below, changes it. A vertical wall leans by 0
+    // whatever its place in the wall and its line width, and a wall that sticks out leans by less than 0, which leaves it
+    // to the overhang speeds.
     // Each piece of the path, which prints at the speed of the point it starts at, is measured inside it, at its middle
     // and about every 2mm along a longer one, and prints at the lowest speed found there. Not at its ends: at a corner
-    // of the wall the nearest edge of both outlines can be the other side of the corner, which would read the lean of
-    // that side, and an end shared with the piece beyond the corner would carry its speed over.
+    // of the wall the nearest face can be the one beyond the corner, and an end shared with the piece on that face would
+    // carry its speed over.
     // An inward speed below the wall speed only lowers a piece further. One above it speeds a piece up past
-    // `original_speed`, the speed the path prints at, only with `may_speed_up` and where no overhang or curled edge slows
-    // the piece down.
-    void apply_inward_lean(std::vector<ProcessedPoint> &points, float layer_height, float wall_speed, float speed_25,
-                           float speed_100, float original_speed, bool may_speed_up)
+    // `original_speed`, the speed the path prints at, only with `may_speed_up` and where no curled edge slows the piece
+    // down. An overhang that slows the piece down keeps it slow unless it is the overhang of the opposite face of a thin
+    // wall: the line lies on the layer below up to its middle at least, and does not reach that face itself.
+    void apply_inward_lean(std::vector<ProcessedPoint> &points, float path_width, float layer_height, float wall_speed,
+                           float speed_25, float speed_100, float original_speed, bool may_speed_up)
     {
         if (points.size() < 2 || layer_height <= 0.f)
             return;
@@ -808,25 +814,57 @@ public:
             return;
         const Boundaries &below = or_empty(prev_layer_boundaries[current_object]);
 
-        auto speed_at = [&](const Vec2d &position) {
-            const Vec3d  planar(position.x(), position.y(), 0.);
-            const double to_own   = own->distance_from_lines<true>(planar);
-            const double to_below = below.distance_from_lines<true>(planar);
-            const float  lean     = std::isfinite(to_own) && std::isfinite(to_below) ? float((to_own - to_below) / layer_height) : 0.f;
-            return inward_lean_speed(lean, wall_speed, speed_25, speed_100);
+        struct Lean
+        {
+            float share = 0.f; // of the layer height
+            // Whether the line is held by the layer below and is not the wall of the opposite face too.
+            bool held = false;
+        };
+        auto lean_at = [&](const Vec2d &position) {
+            const Vec3d planar(position.x(), position.y(), 0.);
+            const auto [to_own, line_idx, face] = own->distance_from_lines_extra<true>(planar);
+            Lean lean;
+            if (!std::isfinite(to_own))
+                return lean;
+            double offset = -below.distance_from_lines<true>(face);
+            if (!std::isfinite(offset))
+                return lean;
+            const double to_face = (face - planar).norm();
+            if (offset > vertical_tolerance * layer_height && to_face > EPSILON) {
+                const Vec3d outward = (to_own < 0. ? 1. : -1.) / to_face * (face - planar);
+                // The nearest edge below can belong to another face: step out until the outline below is reached. The
+                // speed does not change past a lean of 1.
+                constexpr int max_steps = 32;
+                for (int step = 0; step < max_steps && offset < layer_height; ++step) {
+                    const double further = -below.distance_from_lines<true>(face + offset * outward);
+                    if (further < 0.001)
+                        break;
+                    offset += further;
+                }
+                const Vec3d inner_edge = planar - 0.5 * path_width * outward;
+                lean.held = below.distance_from_lines<true>(planar) <= 0. &&
+                            own->distance_from_lines<true>(inner_edge) < -0.1 * path_width;
+            }
+            lean.share = float(offset / layer_height);
+            return lean;
         };
         constexpr double sample_spacing = 2.; // mm
         for (size_t i = 0; i + 1 < points.size(); ++i) {
-            const Vec2d  a       = unscaled(points[i].p).head<2>();
-            const Vec2d  b       = unscaled(points[i + 1].p).head<2>();
-            const int    samples = std::max(1, int(std::ceil((b - a).norm() / sample_spacing)));
+            const Vec2d  a          = unscaled(points[i].p).head<2>();
+            const Vec2d  b          = unscaled(points[i + 1].p).head<2>();
+            const int    samples    = std::max(1, int(std::ceil((b - a).norm() / sample_spacing)));
             float        lean_speed = std::numeric_limits<float>::max();
-            for (int k = 0; k < samples; ++k)
-                lean_speed = std::min(lean_speed, speed_at(a + (b - a) * ((k + 0.5) / samples)));
+            bool         held       = true;
+            for (int k = 0; k < samples; ++k) {
+                const Lean lean = lean_at(a + (b - a) * ((k + 0.5) / samples));
+                lean_speed      = std::min(lean_speed, inward_lean_speed(lean.share, wall_speed, speed_25, speed_100));
+                held            = held && lean.held;
+            }
             const bool speeds_up = lean_speed > wall_speed;
             lean_speed           = std::round(lean_speed);
             // The speeds in `points` are rounded, so one within 0.5 of original_speed is not slowed down.
-            if (speeds_up && may_speed_up && lean_speed > original_speed && points[i].speed >= original_speed - 0.5f)
+            const bool full_speed = points[i].speed >= original_speed - 0.5f || (held && !points[i].slowed_for_curled_edges);
+            if (speeds_up && may_speed_up && lean_speed > original_speed && full_speed)
                 points[i].speed = lean_speed;
             else
                 points[i].speed = std::min(points[i].speed, lean_speed);

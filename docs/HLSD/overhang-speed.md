@@ -61,19 +61,25 @@ on; bridges are not affected.
 
 The lean is measured by `ExtrusionQualityEstimator::apply_inward_lean()` in `GCode/ExtrusionProcessor.hpp`, which
 `GCode::_extrude()` calls right after `estimate_extrusion_quality()` for each wall path. At a position it takes the
-signed distance to the outline of the layer being printed less the signed distance to the outline of the layer below:
-0 for a vertical wall wherever the line lies in it, the inward offset where the layer lies inside the layer below, and
-less than 0 where the wall sticks out, which is left to the overhang speeds. The tree of the current layer's outline is
-built the first time a wall of the layer asks for it, and is shared with the outward measure.
+nearest point of the outline of the layer being printed, the face the wall stands on, and measures from there how far
+out the outline of the layer below lies, straight out from the face: 0 for a vertical wall wherever the line lies in it,
+the inward offset where the layer lies inside the layer below, and less than 0 where the wall sticks out, which is left
+to the overhang speeds. Measured from the line itself, the outline below would be missed in thick layers, whose offset
+per layer is large: the opposite face of a thin wall, or the face around a corner, is then nearer to the line. The tree
+of the current layer's outline is built the first time a wall of the layer asks for it, and is shared with the outward
+measure.
 
 Each piece of the path between two of its points is measured inside it, at its middle and about every 2 mm along a
 longer one, and takes the lowest inward speed found there. An inward speed below the wall speed only lowers the piece
-further. One above the wall speed speeds the piece up, unless an overhang or a curled edge slows the piece down or the
-path is held below its wall speed: on the slow first layers, by resonance avoidance or in a scarf joint. The ends of a
-piece are not measured: at a corner of the wall the nearest edge of both outlines can be the other side of the corner,
-so a corner reads the lean of the side beyond it, and the piece on that side would pass its speed on. Within the
-tolerance on either side both are the wall speed, so the speed runs on without a step from inward to outward. The
-overlap that switches the overhang fan is not changed by the inward lean.
+further. One above the wall speed speeds the piece up, unless a curled edge slows the piece down, the path is held
+below its wall speed (on the slow first layers, by resonance avoidance or in a scarf joint) or an overhang slows it
+down. The overhang of the opposite face does not count: in a thin wall leaning to one side, the inner edge of the line
+on the inward face can stick out past the layer below, but that overhang belongs to the line on the opposite face. It is
+passed over where the line lies on the layer below up to its middle at least and does not reach the opposite face
+itself. The ends of a piece are not measured: at a corner of the wall the nearest face can be the one beyond the corner,
+and the piece on that side would pass its speed on. Within the tolerance on either side both
+are the wall speed, so the speed runs on without a step from inward to outward. The overlap that switches the overhang
+fan is not changed by the inward lean.
 
 At their defaults, 100 % of the wall speed (0 also keeps the wall speed), the lean is not measured. Only speeds
 change: the points of the path, their height (including a height shift) and the moves written for them stay the
@@ -91,6 +97,7 @@ piece slowed down for curled lines.
 `tests/fff_print/test_extrusion_processor.cpp` checks the speeds at and between the thresholds, a vertical wall and
 walls leaning out by 3 % and 10 % whose line reaches past its own outline, a wall further in that keeps the overhang of
 its line, the inward speeds, below and above the wall speed, within the tolerance, at and between 25 % and 100 % and
-beyond, that a path held below its wall speed is not sped up, that vertical walls and overhangs keep their speeds when
-the inward speeds are set, and a wedge whose face leans in at 45 degrees;
+beyond, on the inward face of a thin web in 2 mm layers and up to its ends, that a path held below its wall speed is not
+sped up, that lines carrying the overhang of a leaning web stay slow, that vertical walls and overhangs keep their speeds
+when the inward speeds are set, and a wedge whose face leans in at 45 degrees;
 `tests/libslic3r/test_config.cpp` checks that a stored `line_width` loads as `layer_height`.
