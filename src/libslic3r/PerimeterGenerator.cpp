@@ -12,6 +12,7 @@
 #include "Polyline.hpp"
 #include "Point.hpp"
 #include "Flow.hpp"
+#include "GapFillByThreshold.hpp"
 #include "PrintConfig.hpp"
 #include "ShortestPath.hpp"
 #include "Surface.hpp"
@@ -1662,6 +1663,18 @@ void PerimeterGenerator::process_classic()
     // ORCA: Use the smaller width as the lower bound to avoid overestimating safe overlap
     const double gap_fill_min_width = 0.2 * std::min(perimeter_width, ext_perimeter_width) * (1 - INSET_OVERLAP_TOLERANCE);
 
+    // 3DKG: the gap fill between the walls by two thresholds. It takes the place of the gap fill below, which then finds
+    // no gaps, see docs/HLSD/gap-fill-thresholds.md.
+    const bool        gap_fill_thresholds = this->config->gap_fill_by_threshold && has_gap_fill && ! m_spiral_vase;
+    GapFillThresholds thresholds;
+    thresholds.line_width = this->sparse_infill_flow.scaled_width();
+    thresholds.from       = 0.01 * this->config->gap_fill_from.value * thresholds.line_width;
+    thresholds.to         = 0.01 * this->config->gap_fill_to.value * thresholds.line_width;
+    thresholds.min_length = scale_(this->config->filter_out_gap_fill.value);
+    const auto &infill_overlap = this->layer_id == 0 || this->upper_slices == nullptr ?
+        this->config->top_bottom_infill_wall_overlap : this->config->infill_wall_overlap;
+    thresholds.overlap    = scale_(infill_overlap.get_abs_value(unscale<double>((ext_perimeter_spacing + solid_infill_spacing) / 2)));
+
     // BBS: this flow is for smaller external perimeter for small area
     this->smaller_ext_perimeter_flow = this->ext_perimeter_flow;
     // BBS: to be checked
@@ -1719,6 +1732,9 @@ void PerimeterGenerator::process_classic()
         ExPolygons one_wall_top_region;
         ExPolygons one_wall_bottom_region;
         ExPolygons one_wall_reclaimed;
+        GapFillByThreshold threshold_gaps;
+        ExPolygons         left_by_walls; // inside the walls where the next wall found no room
+        ExPolygons         innermost;     // inside the last walls
         Polygons   one_wall_kept_bands;
         bool       apply_one_wall_top = false;
         if (loop_number >= 0) {
@@ -1796,8 +1812,16 @@ void PerimeterGenerator::process_classic()
                         if (! middle_lines[i].empty())
                             middle_band = offset(middle_lines[i], float(0.5 * distance + 10));
                     }
+                    if (gap_fill_thresholds && i <= loop_number) {
+                        const Polygons walls_inside = union_(offset(offsets, float(distance + 10)),
+                                                             offset(middle_lines[i], float(distance + 10)));
+                        thresholds.wall_width = i == 1 ? ext_perimeter_width : perimeter_width;
+                        gap_fill_by_threshold(last, walls_inside, thresholds, threshold_gaps);
+                        append(left_by_walls, opening_ex(diff_ex(last, walls_inside), float(min_spacing / 2.)));
+                    } else if (gap_fill_thresholds)
+                        innermost = last;
                     // look for gaps
-                    if (has_gap_fill)
+                    if (has_gap_fill && ! gap_fill_thresholds)
                         // not using safety offset here would "detect" very narrow gaps
                         // (but still long enough to escape the area threshold) that gap fill
                         // won't be able to fill but we'd still remove from infill area
@@ -1900,6 +1924,15 @@ void PerimeterGenerator::process_classic()
                 }
             }
 
+            if (gap_fill_thresholds) {
+                // Unlike the gap fill below, the room inside the last walls may still take infill where no wall fits.
+                if (last.empty())
+                    last = std::move(innermost);
+                thresholds.wall_width = loop_number == 0 ? ext_perimeter_width : perimeter_width;
+                gap_fill_by_threshold(last, {}, thresholds, threshold_gaps);
+            }
+            append(last, std::move(left_by_walls));
+
             // ORCA: only_one_wall_top / only_one_wall_bottom reduction - drop the inner walls (depth > 0) running over
             // the top or bottom surface and take that space back from the gaps, leaving the surface with the outer wall
             // and its fill. Classic perimeters are closed loops, so a wall can only be kept or dropped whole; one that
@@ -1942,6 +1975,10 @@ void PerimeterGenerator::process_classic()
                 }
                 if (! gaps.empty())
                     gaps = diff_ex(gaps, one_wall_region);
+                if (! threshold_gaps.covered.empty()) {
+                    threshold_gaps.lines   = diff_pl(threshold_gaps.lines, to_polygons(one_wall_region));
+                    threshold_gaps.covered = diff(threshold_gaps.covered, one_wall_region);
+                }
                 if (! dropped_wall_bands.empty())
                     one_wall_reclaimed = diff_ex(dropped_wall_bands, one_wall_region);
             }
@@ -2219,6 +2256,17 @@ void PerimeterGenerator::process_classic()
 			}
         }
 
+        for (Polyline &line : threshold_gaps.lines) {
+            const bool    around = line.points.size() > 3 && line.first_point() == line.last_point();
+            ExtrusionPath path(erGapFill, this->sparse_infill_flow.mm3_per_mm(), this->sparse_infill_flow.width(),
+                               this->sparse_infill_flow.height());
+            path.polyline = Polyline3(std::move(line));
+            if (around)
+                this->gap_fill->append(ExtrusionLoop(std::move(path)));
+            else
+                this->gap_fill->append(std::move(path));
+        }
+
         // create one more offset to be used as boundary for fill
         // we offset by half the perimeter spacing (to get to the actual infill boundary)
         // and then we offset back and forth by half the infill spacing to only consider the
@@ -2255,6 +2303,13 @@ void PerimeterGenerator::process_classic()
             not_filled_exp,
             float(-inset - min_perimeter_infill_spacing / 2.),
             float(min_perimeter_infill_spacing / 2.));
+        // 3DKG: no infill in the gaps the thresholds fill or leave empty, nor in what is too narrow for it beside them.
+        const Polygons gaps_covered = union_(threshold_gaps.covered);
+        auto clear_of_gaps = [&gaps_covered, min_perimeter_infill_spacing](ExPolygons &fill) {
+            if (! gaps_covered.empty())
+                fill = opening_ex(diff_ex(fill, gaps_covered), float(min_perimeter_infill_spacing / 2.));
+        };
+        clear_of_gaps(infill_exp);
         // append infill areas to fill_surfaces
         //if any top_fills, grow them by ext_perimeter_spacing/2 to have the real un-anchored fill
         ExPolygons top_infill_exp = top_fill_area(top_fills, fill_clip, ext_perimeter_spacing);
@@ -2289,6 +2344,7 @@ void PerimeterGenerator::process_classic()
                 polyWithoutOverlap = offset_ex(
                     not_filled_exp,
                     double(-inset - infill_peri_overlap));
+            clear_of_gaps(polyWithoutOverlap);
             if (!top_fills.empty())
                 polyWithoutOverlap = union_ex(polyWithoutOverlap, top_infill_exp);
             if (!bottom_infill_exp.empty())

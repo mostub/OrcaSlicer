@@ -155,6 +155,9 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     g.ext_perimeter_flow    = this->flow(frExternalPerimeter);
     g.overhang_flow         = this->bridging_flow(frPerimeter, object_config.thick_bridges);
     g.solid_infill_flow     = this->flow(frSolidInfill);
+    if (region_config.gap_fill_by_threshold)
+        // The thresholds are shares of the sparse infill width on every layer, also where the first layer has its own.
+        g.sparse_infill_flow = m_region->flow(*this->layer()->object(), frInfill, this->layer()->height, false);
 
     // Cumulative sum of polygons over all the regions, less what the lower layer could not print.
     ExPolygons lower_slices;

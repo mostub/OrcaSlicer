@@ -212,6 +212,8 @@ set(lisbslic3r_sources
     TextureToColor/TextureToColor.cpp
     TextureToColor/ColorUtils.hpp
     TextureToColor/ColorUtils.cpp
+    GapFillByThreshold.cpp
+    GapFillByThreshold.hpp
     Flow.cpp
     Flow.hpp
     FlushVolCalc.cpp
