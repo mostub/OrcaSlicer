@@ -869,6 +869,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     m_uni_path_lines.init(m_path_lines_shader_id);
     m_uni_path_lines_line_width_id      = glGetUniformLocation(m_path_lines_shader_id, "line_width");
     m_uni_path_lines_viewport_height_id = glGetUniformLocation(m_path_lines_shader_id, "viewport_height");
+    m_uni_path_lines_top_layer_id       = glGetUniformLocation(m_path_lines_shader_id, "top_layer");
     m_uni_path_lines_layer_colors.init(m_path_lines_shader_id);
     glcheck();
 
@@ -2427,6 +2428,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         glsafe(glGetIntegerv(GL_VIEWPORT, viewport.data()));
         glsafe(glUniform1f(m_uni_path_lines_line_width_id, std::max(m_path_line_width, 1.0f)));
         glsafe(glUniform1f(m_uni_path_lines_viewport_height_id, static_cast<float>(std::max(viewport[3], 1))));
+        glsafe(glUniform1i(m_uni_path_lines_top_layer_id, static_cast<int>(m_layers.get_view_range()[1])));
         set_layer_colors(m_uni_path_lines_layer_colors);
     }
     else if (!m_rendering_shadow_casters && !depth_only) {

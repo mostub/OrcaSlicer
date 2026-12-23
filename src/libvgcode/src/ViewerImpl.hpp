@@ -424,6 +424,7 @@ private:
     SegmentsUniforms m_uni_path_lines;
     int m_uni_path_lines_line_width_id{ -1 };
     int m_uni_path_lines_viewport_height_id{ -1 };
+    int m_uni_path_lines_top_layer_id{ -1 };
     int m_uni_segments_shadow_map_id{ -1 };
     int m_uni_segments_shadow_light_vp_id{ -1 };
     int m_uni_segments_shadow_intensity_id{ -1 };

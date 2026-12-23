@@ -28,6 +28,13 @@ millimetres would fit one zoom only. When the real line gets thinner than twice 
 the real width, so that neighbours stay apart, but never less than one pixel, below which it would break up. It is not
 a `GL_LINES`, whose width a core profile may limit to one pixel.
 
+Arrows on the lines show the direction of travel. The fragment shader cuts them out of the ribbon, which is widened on
+the segments that carry one, so they cost no memory and no vertices. Their size is fixed on screen. They appear once an
+extrusion's real width takes as many pixels as an arrow, so that they do not cover the neighbours: zooming in brings
+them up. Below the top visible layer the layer height has to be as large on screen too, or the arrows of the layers
+would cover each other on the side of the print. A long segment repeats them; of the short segments of a curve one in 2, 4, 8... carries one, so there
+the spacing is only roughly even.
+
 The lines are unlit, cast no shadow and are left out of the ambient occlusion pass, so their colors are the legend's.
 The reduced set below is not used in this view: a solid or a shell would hide the path being looked at.
 

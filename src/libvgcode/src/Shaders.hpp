@@ -495,6 +495,12 @@ static const char* Segments_Fragment_Shader =
 // on screen whatever the zoom. Not a GL_LINES, which a core profile may draw one pixel wide only.
 static const char* Path_Lines_Vertex_Shader =
 "#version 150\n"
+// the arrows that show the direction of travel, in units of line_width
+"const float ARROW_LENGTH = 6.0;\n"
+"const float ARROW_HALF_WIDTH = 2.5;\n"
+"const float ARROW_SPACING = 40.0;\n"
+// mm, the room a travel takes for its arrows: it is thinner than what it runs along
+"const float MIN_ARROW_ROOM = 0.4;\n"
 "const int CORNERS[6] = int[](0, 1, 2, 0, 2, 3);\n"
 "uniform mat4 view_matrix;\n"
 "uniform mat4 projection_matrix;\n"
@@ -509,6 +515,7 @@ static const char* Path_Lines_Vertex_Shader =
 // the widest a line gets and the height of the viewport, in pixels
 "uniform float line_width;\n"
 "uniform float viewport_height;\n"
+"uniform int top_layer;\n"
 // the layers greyed or dimmed around the one the sliders show, see ViewerImpl::set_layer_colors()
 "uniform ivec2 lit_layers;\n"
 "uniform int grey_below_layer;\n"
@@ -516,6 +523,11 @@ static const char* Path_Lines_Vertex_Shader =
 "uniform int kept_vertex;\n"
 "out vec3 color;\n"
 "out float clipping_plane_dot;\n"
+// along the line and across it, in mm, and mm per pixel; the length of the line and how much the view shortens it
+"out vec3 along;\n"
+"flat out vec2 extent;\n"
+"out float line_half_width;\n"
+"flat out int arrows;\n"
 "vec3 decode_color(vec3 color, int id, int layer) {\n"
 "  vec3 rgb = round(255.0 * color);\n"
 "  if (id != kept_vertex && layer != lit_layers.x && layer != lit_layers.y) {\n"
@@ -547,9 +559,36 @@ static const char* Path_Lines_Vertex_Shader =
 "  vec4 hwa = texelFetch(height_width_angle_tex, id);\n"
 // line_width pixels, but at most half the real width of the line so that neighbours stay apart from afar, and at
 // least the one pixel below which a line breaks up
+"  vec4 hwa_a = texelFetch(height_width_angle_tex, id_a);\n"
 "  float half_width = 0.5 * mm_per_px * clamp(0.5 * hwa.y / mm_per_px, 1.0, line_width);\n"
-"  eye += (corner < 2 ? -half_width : half_width) * line_dir;\n"
-"  eye += (corner == 0 || corner == 3 ? -half_width : half_width) * side_dir;\n"
+// the arrows, spaced and shown by the scale at the middle of the segment, so that both its ends agree
+"  vec3 middle = 0.5 * (eye_a + eye_b);\n"
+"  float middle_mm_per_px = 2.0 * (ortho ? 1.0 : max(-middle.z, 1e-3)) / (projection_matrix[1][1] * viewport_height);\n"
+// how much the view shortens the line
+"  float shortening = length(cross(ortho ? vec3(0.0, 0.0, 1.0) : normalize(middle), line_dir));\n"
+"  float length_px = line_len * shortening / middle_mm_per_px;\n"
+"  arrows = 0;\n"
+// below the top layer, whose lines lie side by side, the arrows also have to fit between the layers
+"  float room = max(hwa_a.y, MIN_ARROW_ROOM);\n"
+"  if (int(texelFetch(position_tex, id_a).w) != top_layer)\n"
+"    room = min(room, hwa_a.x);\n"
+"  if (room >= 2.0 * ARROW_HALF_WIDTH * line_width * middle_mm_per_px && length_px >= 2.0) {\n"
+"    if (length_px >= ARROW_SPACING * line_width)\n"
+"      arrows = int(length_px / (ARROW_SPACING * line_width));\n"
+"    else {\n"
+// on a curve of short segments, one in 2, 4, 8... of them, always the same ones at each zoom
+"      int every = 1 << int(ceil(log2(ARROW_SPACING * line_width / length_px)));\n"
+"      arrows = id_a % every == 0 ? 1 : 0;\n"
+"    }\n"
+"  }\n"
+"  float half_extent = arrows > 0 ? max(half_width, ARROW_HALF_WIDTH * line_width * mm_per_px) : half_width;\n"
+"  float cap = arrows > 0 ? max(half_width, 0.5 * ARROW_LENGTH * line_width * mm_per_px) : half_width;\n"
+"  float side = corner == 0 || corner == 3 ? -half_extent : half_extent;\n"
+"  eye += (corner < 2 ? -cap : cap) * line_dir;\n"
+"  eye += side * side_dir;\n"
+"  along = vec3((corner < 2 ? -cap : line_len + cap) * shortening, side, mm_per_px);\n"
+"  extent = vec2(line_len * shortening, shortening);\n"
+"  line_half_width = half_width;\n"
 "  eye.z += hwa.w;\n"
 "  color = decode_color(texelFetch(color_tex, id).rgb, id, int(texelFetch(position_tex, id).w));\n"
 "  clipping_plane_dot = dot(vec4(corner < 2 ? pos_a : pos_b, 1.0), clipping_plane);\n"
@@ -558,12 +597,32 @@ static const char* Path_Lines_Vertex_Shader =
 
 static const char* Path_Lines_Fragment_Shader =
 "#version 150\n"
+// the arrows that show the direction of travel, in units of line_width
+"const float ARROW_LENGTH = 6.0;\n"
+"const float ARROW_HALF_WIDTH = 2.5;\n"
+"uniform float line_width;\n"
 "in vec3 color;\n"
 "in float clipping_plane_dot;\n"
+// along the line and across it, in mm, and mm per pixel; the length of the line and how much the view shortens it
+"in vec3 along;\n"
+"flat in vec2 extent;\n"
+"in float line_half_width;\n"
+"flat in int arrows;\n"
 "out vec4 fragment_color;\n"
 "void main() {\n"
 "  if (clipping_plane_dot < 0.0)\n"
 "    discard;\n"
+"  if (arrows > 0) {\n"
+"    float pitch = extent.x / float(arrows);\n"
+"    float centre = (clamp(floor(along.x / pitch), 0.0, float(arrows - 1)) + 0.5) * pitch;\n"
+// ahead of the middle of the nearest arrow and across the line, in units of line_width
+"    vec2 pos = vec2(along.x - centre, abs(along.y)) / (along.z * line_width);\n"
+"    bool in_arrow = abs(pos.x) <= 0.5 * ARROW_LENGTH && pos.y <= ARROW_HALF_WIDTH * (0.5 - pos.x / ARROW_LENGTH);\n"
+"    float cap = line_half_width * extent.y;\n"
+"    bool in_line = abs(along.y) <= line_half_width && along.x >= -cap && along.x <= extent.x + cap;\n"
+"    if (!in_arrow && !in_line)\n"
+"      discard;\n"
+"  }\n"
 "  fragment_color = vec4(color, 1.0);\n"
 "}\n";
 
