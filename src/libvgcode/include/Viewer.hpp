@@ -104,6 +104,11 @@ public:
     void set_gloss(bool gloss);
 
     //
+    // 3DKG: the width of the lines of EViewType::FeatureTypePath, in pixels. From afar they get narrower, down to one pixel.
+    //
+    void set_path_line_width(float width);
+
+    //
     // ************************************************************************
     // Settings
     // The following methods can be used to query/customize the parameters

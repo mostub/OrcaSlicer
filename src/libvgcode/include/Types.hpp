@@ -101,6 +101,7 @@ enum class EViewType : uint8_t
 {
     Summary, // ORCA
     FeatureType,
+    FeatureTypePath, // 3DKG: the colors of FeatureType on thin centre lines
     ColorPrint,
     Speed,
     ActualSpeed,
@@ -123,6 +124,9 @@ enum class EViewType : uint8_t
 };
 
 static constexpr std::size_t VIEW_TYPES_COUNT = static_cast<std::size_t>(EViewType::COUNT);
+
+// 3DKG: whether the view type colors the toolpaths by their feature type
+constexpr bool is_feature_type_view(EViewType type) { return type == EViewType::FeatureType || type == EViewType::FeatureTypePath; }
 
 //
 // Move types

@@ -101,6 +101,7 @@ public:
     void set_clipping_plane(const std::array<float, 4>& plane) { m_clipping_plane = plane; }
     void set_light_top_dir(const Vec3& direction) { m_light_top_dir = direction; }
     void set_gloss(bool gloss) { m_gloss = gloss; }
+    void set_path_line_width(float width) { m_path_line_width = width; }
 
     EViewType get_view_type() const { return m_settings.view_type; }
     void set_view_type(EViewType type);
@@ -391,6 +392,8 @@ private:
     // ORCA: realistic view. Depth-only ribbons for the shadow caster pass, and the empty vertex array they draw with.
     unsigned int m_segments_caster_shader_id{ 0 };
     unsigned int m_segments_caster_vao_id{ 0 };
+    // 3DKG: the centre lines of EViewType::FeatureTypePath, drawn with the empty vertex array of the casters.
+    unsigned int m_path_lines_shader_id{ 0 };
     unsigned int m_options_shader_id{ 0 };
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     unsigned int m_cog_marker_shader_id{ 0 };
@@ -418,6 +421,9 @@ private:
     };
     SegmentsUniforms m_uni_segments;
     SegmentsUniforms m_uni_segments_caster;
+    SegmentsUniforms m_uni_path_lines;
+    int m_uni_path_lines_line_width_id{ -1 };
+    int m_uni_path_lines_viewport_height_id{ -1 };
     int m_uni_segments_shadow_map_id{ -1 };
     int m_uni_segments_shadow_light_vp_id{ -1 };
     int m_uni_segments_shadow_intensity_id{ -1 };
@@ -437,6 +443,7 @@ private:
         void init(unsigned int shader_id);
     };
     LayerColorsUniforms m_uni_segments_layer_colors;
+    LayerColorsUniforms m_uni_path_lines_layer_colors;
     //
     // Caches for OpenGL uniforms id for options shader
     //
@@ -637,6 +644,8 @@ private:
     Vec3 m_light_top_dir{ -0.4574957f, 0.4574957f, 0.7624929f };
     // ORCA: the untinted highlight of the filaments, see set_gloss()
     bool m_gloss{ true };
+    // 3DKG: in pixels, see set_path_line_width()
+    float m_path_line_width{ 2.0f };
 
     // ORCA: section view
     std::array<float, 4> m_clipping_plane{ 0.0f, 0.0f, 0.0f, 1.0f };

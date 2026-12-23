@@ -491,6 +491,82 @@ static const char* Segments_Fragment_Shader =
 "#endif\n"
 "}\n";
 
+// 3DKG: EViewType::FeatureTypePath - one flat ribbon per segment along its centre line, facing the camera and as wide
+// on screen whatever the zoom. Not a GL_LINES, which a core profile may draw one pixel wide only.
+static const char* Path_Lines_Vertex_Shader =
+"#version 150\n"
+"const int CORNERS[6] = int[](0, 1, 2, 0, 2, 3);\n"
+"uniform mat4 view_matrix;\n"
+"uniform mat4 projection_matrix;\n"
+"uniform samplerBuffer position_tex;\n"
+"uniform samplerBuffer height_width_angle_tex;\n"
+"uniform samplerBuffer color_tex;\n"
+"uniform usamplerBuffer segment_index_tex;\n"
+"uniform bool reverse_order;\n"
+"uniform int instances_count;\n"
+"uniform int first_instance;\n"
+"uniform vec4 clipping_plane;\n"
+// the widest a line gets and the height of the viewport, in pixels
+"uniform float line_width;\n"
+"uniform float viewport_height;\n"
+// the layers greyed or dimmed around the one the sliders show, see ViewerImpl::set_layer_colors()
+"uniform ivec2 lit_layers;\n"
+"uniform int grey_below_layer;\n"
+"uniform float dim_brightness;\n"
+"uniform int kept_vertex;\n"
+"out vec3 color;\n"
+"out float clipping_plane_dot;\n"
+"vec3 decode_color(vec3 color, int id, int layer) {\n"
+"  vec3 rgb = round(255.0 * color);\n"
+"  if (id != kept_vertex && layer != lit_layers.x && layer != lit_layers.y) {\n"
+"    if (dim_brightness >= 0.0)\n"
+"      rgb = floor(rgb * dim_brightness);\n"
+"    else if (layer < grey_below_layer)\n"
+"      rgb = vec3(64.0);\n"
+"  }\n"
+"  return rgb / 255.0;\n"
+"}\n"
+"void main() {\n"
+"  int segment = gl_VertexID / 6;\n"
+"  int corner = CORNERS[gl_VertexID - 6 * segment];\n"
+"  int id_a = int(texelFetch(segment_index_tex, first_instance + (reverse_order ? instances_count - 1 - segment : segment)).r);\n"
+"  int id = corner < 2 ? id_a : id_a + 1;\n"
+"  vec3 pos_a = texelFetch(position_tex, id_a).xyz;\n"
+"  vec3 pos_b = texelFetch(position_tex, id_a + 1).xyz;\n"
+"  vec3 eye_a = (view_matrix * vec4(pos_a, 1.0)).xyz;\n"
+"  vec3 eye_b = (view_matrix * vec4(pos_b, 1.0)).xyz;\n"
+"  vec3 line = eye_b - eye_a;\n"
+"  float line_len = length(line);\n"
+"  vec3 line_dir = line_len < 1e-4 ? vec3(1.0, 0.0, 0.0) : line / line_len;\n"
+"  bool ortho = projection_matrix[3][3] == 1.0;\n"
+// across the line and the view ray, the same for both ends
+"  vec3 side_dir = cross(ortho ? vec3(0.0, 0.0, 1.0) : -eye_a, line_dir);\n"
+"  side_dir = dot(side_dir, side_dir) < 1e-8 ? vec3(1.0, 0.0, 0.0) : normalize(side_dir);\n"
+"  vec3 eye = corner < 2 ? eye_a : eye_b;\n"
+"  float mm_per_px = 2.0 * (ortho ? 1.0 : max(-eye.z, 1e-3)) / (projection_matrix[1][1] * viewport_height);\n"
+"  vec4 hwa = texelFetch(height_width_angle_tex, id);\n"
+// line_width pixels, but at most half the real width of the line so that neighbours stay apart from afar, and at
+// least the one pixel below which a line breaks up
+"  float half_width = 0.5 * mm_per_px * clamp(0.5 * hwa.y / mm_per_px, 1.0, line_width);\n"
+"  eye += (corner < 2 ? -half_width : half_width) * line_dir;\n"
+"  eye += (corner == 0 || corner == 3 ? -half_width : half_width) * side_dir;\n"
+"  eye.z += hwa.w;\n"
+"  color = decode_color(texelFetch(color_tex, id).rgb, id, int(texelFetch(position_tex, id).w));\n"
+"  clipping_plane_dot = dot(vec4(corner < 2 ? pos_a : pos_b, 1.0), clipping_plane);\n"
+"  gl_Position = projection_matrix * vec4(eye, 1.0);\n"
+"}\n";
+
+static const char* Path_Lines_Fragment_Shader =
+"#version 150\n"
+"in vec3 color;\n"
+"in float clipping_plane_dot;\n"
+"out vec4 fragment_color;\n"
+"void main() {\n"
+"  if (clipping_plane_dot < 0.0)\n"
+"    discard;\n"
+"  fragment_color = vec4(color, 1.0);\n"
+"}\n";
+
 // ORCA: weighted blended order independent transparency, see ViewerImpl::render_translucent()
 static const char* Translucent_Composite_Vertex_Shader =
 "#version 150\n"

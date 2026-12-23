@@ -79,6 +79,11 @@ void Viewer::set_gloss(bool gloss)
     m_impl->set_gloss(gloss);
 }
 
+void Viewer::set_path_line_width(float width)
+{
+    m_impl->set_path_line_width(width);
+}
+
 void Viewer::set_tone(float exposure, float saturation)
 {
     m_impl->set_tone(exposure, saturation);

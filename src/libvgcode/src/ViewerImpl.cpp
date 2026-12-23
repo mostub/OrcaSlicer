@@ -860,6 +860,18 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     glsafe(glGenVertexArrays(1, &m_segments_caster_vao_id));
     glcheck();
 
+    // 3DKG: the centre lines
+#ifdef ENABLE_OPENGL_ES
+    m_path_lines_shader_id = init_shader("path_lines", Path_Lines_Vertex_Shader_ES, Path_Lines_Fragment_Shader_ES);
+#else
+    m_path_lines_shader_id = init_shader("path_lines", Path_Lines_Vertex_Shader, Path_Lines_Fragment_Shader);
+#endif // ENABLE_OPENGL_ES
+    m_uni_path_lines.init(m_path_lines_shader_id);
+    m_uni_path_lines_line_width_id      = glGetUniformLocation(m_path_lines_shader_id, "line_width");
+    m_uni_path_lines_viewport_height_id = glGetUniformLocation(m_path_lines_shader_id, "viewport_height");
+    m_uni_path_lines_layer_colors.init(m_path_lines_shader_id);
+    glcheck();
+
     m_segment_template.init();
 
     // options shader
@@ -954,6 +966,10 @@ void ViewerImpl::shutdown()
     if (m_segments_caster_shader_id != 0) {
         glsafe(glDeleteProgram(m_segments_caster_shader_id));
         m_segments_caster_shader_id = 0;
+    }
+    if (m_path_lines_shader_id != 0) {
+        glsafe(glDeleteProgram(m_path_lines_shader_id));
+        m_path_lines_shader_id = 0;
     }
     if (m_segments_caster_vao_id != 0) {
         glsafe(glDeleteVertexArrays(1, &m_segments_caster_vao_id));
@@ -1593,6 +1609,10 @@ void ViewerImpl::render_shadow_casters(const Mat4x4& view_matrix, const Mat4x4& 
 {
     apply_pending_updates();
 
+    // 3DKG: the centre lines stand for the path, not for the material
+    if (m_settings.view_type == EViewType::FeatureTypePath)
+        return;
+
     // Only the extrusions and travels cast: the option markers are indicators, not material.
     m_rendering_shadow_casters = true;
     render_segments(view_matrix, projection_matrix, light_position);
@@ -1876,6 +1896,7 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     switch (m_settings.view_type)
     {
     case EViewType::FeatureType:
+    case EViewType::FeatureTypePath:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) : get_extrusion_role_color(v.role);
     }
@@ -2353,15 +2374,17 @@ void ViewerImpl::update_heights_widths()
 
 void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projection_matrix, const Vec3& camera_position, bool translucent)
 {
+    // 3DKG: this view draws no shadow casters, and its colors are opaque, see render_shadow_casters() and get_vertex_alpha()
+    const bool path_lines = m_settings.view_type == EViewType::FeatureTypePath;
     // ORCA: realistic view. The shadow caster pass draws depth only, as does the first order independent pass.
 #ifndef ENABLE_OPENGL_ES
     const bool depth_only = m_translucent_pass == 1;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : m_uni_segments;
+    const unsigned int shader_id = path_lines ? m_path_lines_shader_id : m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : m_segments_shader_id;
+    const SegmentsUniforms& uni = path_lines ? m_uni_path_lines : m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : m_uni_segments;
 #else
     const bool depth_only = false;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : m_uni_segments;
+    const unsigned int shader_id = path_lines ? m_path_lines_shader_id : m_rendering_shadow_casters ? m_segments_caster_shader_id : m_segments_shader_id;
+    const SegmentsUniforms& uni = path_lines ? m_uni_path_lines : m_rendering_shadow_casters ? m_uni_segments_caster : m_uni_segments;
 #endif // ENABLE_OPENGL_ES
     if (shader_id == 0)
         return;
@@ -2399,7 +2422,14 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     if (depth_only)
         glsafe(glUniform1i(m_uni_segments_depth_opaque_depth_id, TRANSLUCENT_TEXTURE_UNIT));
 #endif // ENABLE_OPENGL_ES
-    if (!m_rendering_shadow_casters && !depth_only) {
+    if (path_lines) {
+        std::array<int, 4> viewport = { 0, 0, 0, 0 };
+        glsafe(glGetIntegerv(GL_VIEWPORT, viewport.data()));
+        glsafe(glUniform1f(m_uni_path_lines_line_width_id, std::max(m_path_line_width, 1.0f)));
+        glsafe(glUniform1f(m_uni_path_lines_viewport_height_id, static_cast<float>(std::max(viewport[3], 1))));
+        set_layer_colors(m_uni_path_lines_layer_colors);
+    }
+    else if (!m_rendering_shadow_casters && !depth_only) {
         // ORCA: realistic view
         glsafe(glUniform1i(m_uni_segments_shadow_map_id, m_shadow_map_texture_unit));
         glsafe(glUniformMatrix4fv(m_uni_segments_shadow_light_vp_id, 1, GL_FALSE, m_shadow_light_vp.data()));
@@ -2445,7 +2475,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     glsafe(glDisable(GL_CULL_FACE));
 
     // ORCA: of the count enabled segments, the last translucent_count are the translucent ones
-    auto draw = [this, &uni, translucent](size_t count, size_t translucent_count) {
+    auto draw = [this, &uni, translucent, path_lines](size_t count, size_t translucent_count) {
         const size_t first = translucent ? count - translucent_count : 0;
         if (!m_rendering_shadow_casters)
             count = translucent ? translucent_count : count - translucent_count;
@@ -2453,11 +2483,11 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
             return;
         glsafe(glUniform1i(uni.instances_count, static_cast<int>(count)));
         glsafe(glUniform1i(uni.first_instance, static_cast<int>(first)));
-        if (!m_rendering_shadow_casters) {
+        if (!m_rendering_shadow_casters && !path_lines) {
             m_segment_template.render(count);
             return;
         }
-        // ORCA: realistic view. 6 vertices per caster ribbon.
+        // ORCA: realistic view. 6 vertices per caster ribbon, and per centre line.
         int curr_vertex_array = 0;
         glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
         glsafe(glBindVertexArray(m_segments_caster_vao_id));
