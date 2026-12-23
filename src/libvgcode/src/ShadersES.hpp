@@ -625,6 +625,9 @@ static const char* Options_Vertex_Shader_ES =
 "uniform usampler2D segment_index_tex;\n"
 // ORCA: section view
 "uniform vec4 clipping_plane;\n"
+// 3DKG: the width of the lines of the Line Type Path view and the height of the viewport, in pixels; 0 in the other views
+"uniform float path_line_width;\n"
+"uniform float viewport_height;\n"
 "in vec3 in_position;\n"
 "in vec3 in_normal;\n"
 "out vec3 color;\n"
@@ -664,6 +667,13 @@ static const char* Options_Vertex_Shader_ES =
 "  vec2 height_width = texelFetch(height_width_angle_tex, tex_coord(height_width_angle_tex, id), 0).xy;\n"
 "  vec3 offset = texelFetch(position_tex, tex_coord(position_tex, id), 0).xyz - vec3(0.0, 0.0, 0.5 * height_width.x);\n"
 "  height_width *= scaling_factor;\n"
+"  if (path_line_width > 0.0) {\n"
+// a third of the size, but on screen not under two line widths unless it is smaller in full, and never under one
+"    float eye_z = (view_matrix * vec4(offset, 1.0)).z;\n"
+"    float mm_per_px = 2.0 * (projection_matrix[3][3] == 1.0 ? 1.0 : max(-eye_z, 1e-3)) / (projection_matrix[1][1] * viewport_height);\n"
+"    float line = path_line_width * mm_per_px;\n"
+"    height_width = max(max(height_width / 3.0, min(height_width, vec2(2.0 * line))), vec2(line));\n"
+"  }\n"
 "  mat3 scale_matrix = mat3(\n"
 "    height_width.y, 0.0, 0.0,\n"
 "    0.0, height_width.y, 0.0,\n"

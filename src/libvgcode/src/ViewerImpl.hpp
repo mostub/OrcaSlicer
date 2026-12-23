@@ -455,6 +455,8 @@ private:
     int m_uni_options_colors_tex_id{ -1 };
     int m_uni_options_segment_index_tex_id{ -1 };
     int m_uni_options_clipping_plane_id{ -1 };
+    int m_uni_options_path_line_width_id{ -1 };
+    int m_uni_options_viewport_height_id{ -1 };
     LayerColorsUniforms m_uni_options_layer_colors;
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     //

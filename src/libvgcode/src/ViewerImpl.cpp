@@ -890,6 +890,8 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     m_uni_options_segment_index_tex_id      = glGetUniformLocation(m_options_shader_id, "segment_index_tex");
     // ORCA: section view
     m_uni_options_clipping_plane_id         = glGetUniformLocation(m_options_shader_id, "clipping_plane");
+    m_uni_options_path_line_width_id        = glGetUniformLocation(m_options_shader_id, "path_line_width");
+    m_uni_options_viewport_height_id        = glGetUniformLocation(m_options_shader_id, "viewport_height");
     m_uni_options_layer_colors.init(m_options_shader_id);
     glcheck();
     assert(m_uni_options_view_matrix_id != -1 &&
@@ -2595,6 +2597,12 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
     glsafe(glUniformMatrix4fv(m_uni_options_projection_matrix_id, 1, GL_FALSE, projection_matrix.data()));
     glsafe(glUniform4fv(m_uni_options_clipping_plane_id, 1, m_clipping_plane.data()));
     set_layer_colors(m_uni_options_layer_colors);
+    // 3DKG: the thin lines of the path view take smaller markers
+    const bool path_lines = m_settings.view_type == EViewType::FeatureTypePath;
+    std::array<int, 4> viewport = { 0, 0, 0, 0 };
+    glsafe(glGetIntegerv(GL_VIEWPORT, viewport.data()));
+    glsafe(glUniform1f(m_uni_options_path_line_width_id, path_lines ? std::max(m_path_line_width, 1.0f) : 0.0f));
+    glsafe(glUniform1f(m_uni_options_viewport_height_id, static_cast<float>(std::max(viewport[3], 1))));
 
     glsafe(glEnable(GL_CULL_FACE));
 

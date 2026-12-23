@@ -35,6 +35,11 @@ them up. Below the top visible layer the layer height has to be as large on scre
 would cover each other on the side of the print. A long segment repeats them; of the short segments of a curve one in 2, 4, 8... carries one, so there
 the spacing is only roughly even.
 
+The markers of retractions, unretractions and seams have a third of the size they have in the other views (0.5 instead
+of 1.5 times the line's width and layer height; on macOS 0.25 instead of 0.75), so that they do not cover the thin lines.
+Zoomed out they stop shrinking at two line widths, 4 pixels, until the full size gets smaller than that, and never get
+smaller than one line width, 2 pixels.
+
 The lines are unlit, cast no shadow and are left out of the ambient occlusion pass, so their colors are the legend's.
 The reduced set below is not used in this view: a solid or a shell would hide the path being looked at.
 
