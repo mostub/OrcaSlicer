@@ -556,7 +556,8 @@ public:
     }
     // ORCA: select a view type in the preview combo box and apply it
     void select_view_type(libvgcode::EViewType type);
-    // What picking a view type in the legend's combo box does: it also shows every feature type again and
+    // What picking a view type in the legend's combo box does: it also shows every feature type again, unless it
+    // switches between the two line type views, and
     // is remembered for the "Last used" preview default. Only for the combo's types, and only once
     // toolpaths were loaded, since it refits the moves slider to them.
     void pick_view_type(libvgcode::EViewType type);
@@ -579,7 +580,7 @@ public:
     // ORCA: (config value, English label marked for translation) pairs for the "preview_default_view_type" preference
     static std::vector<std::pair<std::string, std::string>> default_view_type_choices();
     void reset_visible(libvgcode::EViewType type) {
-        if (type == libvgcode::EViewType::FeatureType) {
+        if (libvgcode::is_feature_type_view(type)) {
             auto roles = m_viewer.get_extrusion_roles();
             for (size_t i = 0; i < roles.size(); ++i) {
                 auto role = roles[i];

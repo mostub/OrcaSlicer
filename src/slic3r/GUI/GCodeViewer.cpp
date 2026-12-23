@@ -155,6 +155,8 @@ static const char* view_type_msgid(libvgcode::EViewType view_type)
         return L("Summary");
     else if (view_type == libvgcode::EViewType::FeatureType)
         return L("Line Type");
+    else if (view_type == libvgcode::EViewType::FeatureTypePath)
+        return L("Line Type Path");
     else if (view_type == libvgcode::EViewType::Height)
         return L("Layer Height");
     else if (view_type == libvgcode::EViewType::Width)
@@ -202,6 +204,7 @@ static const std::vector<std::pair<std::string, libvgcode::EViewType>>& view_typ
     static const std::vector<std::pair<std::string, libvgcode::EViewType>> map = {
         { "summary",                      libvgcode::EViewType::Summary },
         { "feature_type",                 libvgcode::EViewType::FeatureType },
+        { "feature_type_path",            libvgcode::EViewType::FeatureTypePath },
         { "color_print",                  libvgcode::EViewType::ColorPrint },
         { "speed",                        libvgcode::EViewType::Speed },
         { "actual_speed",                 libvgcode::EViewType::ActualSpeed },
@@ -483,7 +486,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         size_t vertex_id = viewer->get_current_vertex_id();
         // Seam moves may contain non-deterministic vertex data, so use the
         // last visible non-seam vertex instead (except in FeatureType view)
-        if (view_type != libvgcode::EViewType::FeatureType && vertex.type == libvgcode::EMoveType::Seam) {
+        if (!libvgcode::is_feature_type_view(view_type) && vertex.type == libvgcode::EMoveType::Seam) {
             const libvgcode::Interval& visible_range = viewer->get_view_visible_range();
             if (visible_range[1] > 0) {
                 vertex_id = static_cast<size_t>(visible_range[1]) - 1;
@@ -497,6 +500,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         char detail_buf[1024];
         switch (view_type) {
             case libvgcode::EViewType::FeatureType:
+            case libvgcode::EViewType::FeatureTypePath:
                 if (is_extrusion)
                     strcpy(detail_buf, to_string(vertex.role).c_str());
                 else if (vertex.type != libvgcode::EMoveType::Noop)
@@ -1365,8 +1369,12 @@ void GCodeViewer::select_view_type(libvgcode::EViewType type)
 void GCodeViewer::pick_view_type(libvgcode::EViewType type)
 {
     m_fold = false;
+    // 3DKG: what the legend hides stays hidden between the two line type views
+    const libvgcode::EViewType previous = m_viewer.get_view_type();
+    const bool keep_visibility = previous != type && libvgcode::is_feature_type_view(previous) && libvgcode::is_feature_type_view(type);
     select_view_type(type);
-    reset_visible(type);
+    if (!keep_visibility)
+        reset_visible(type);
     // ORCA: remember the pick so the "Last used" preview default can restore it
     const std::string view_type_name = view_type_to_config_name(type);
     if (!view_type_name.empty())
@@ -1447,6 +1455,7 @@ void GCodeViewer::update_by_mode(ConfigOptionMode mode)
     // BBS initialzed view_type items
     view_type_items.push_back(libvgcode::EViewType::Summary);
     view_type_items.push_back(libvgcode::EViewType::FeatureType);
+    view_type_items.push_back(libvgcode::EViewType::FeatureTypePath);
     view_type_items.push_back(libvgcode::EViewType::ColorPrint);
     view_type_items.push_back(libvgcode::EViewType::Speed);
     view_type_items.push_back(libvgcode::EViewType::ActualSpeed);
@@ -2603,6 +2612,8 @@ size_t GCodeViewer::shadow_casters_signature() const
     boost::hash_combine(hash, m_viewer.is_top_layer_only_view_range());
     // the casters are drawn from the reduced set while dragging, with the solid model in its mode
     boost::hash_combine(hash, m_viewer.is_reduced_detail());
+    // the centre lines cast no shadow
+    boost::hash_combine(hash, m_viewer.get_view_type() == libvgcode::EViewType::FeatureTypePath);
     boost::hash_combine(hash, static_cast<int>(m_reduced_detail_mode));
     for (size_t i = 0; i < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++i)
         boost::hash_combine(hash, m_viewer.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
@@ -3132,7 +3143,8 @@ void GCodeViewer::update_layers_slider_mode()
 void GCodeViewer::set_interacting(bool interacting)
 {
     // With the mode off nothing changes while dragging.
-    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off && (!solid_model_enabled() || solid_mode_usable());
+    // 3DKG: the centre lines stay whole, a solid or a shell would hide the path being looked at.
+    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off && m_viewer.get_view_type() != libvgcode::EViewType::FeatureTypePath && (!solid_model_enabled() || solid_mode_usable());
     // sampled afresh as each drag begins: the legend may have recoloured the toolpaths, and the
     // sliders may have moved the span, since the last one
     if (interacting && !m_viewer.is_reduced_detail())
@@ -3726,6 +3738,7 @@ void GCodeViewer::render_toolpaths()
     m_viewer.set_cog_marker_scale_factor(m_cog_marker_fixed_screen_size ? 10.0f * m_cog_marker_size * camera.get_inv_zoom() : m_cog_marker_size);
     m_viewer.set_tool_marker_scale_factor(m_tool_marker_fixed_screen_size ? 10.0f * m_tool_marker_size * camera.get_inv_zoom() : m_tool_marker_size);
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
+    m_viewer.set_path_line_width(2.0f * m_scale);
     m_viewer.render(converted_view_matrix, converted_projetion_matrix);
 
 #if ENABLE_NEW_GCODE_VIEWER_DEBUG
@@ -4852,7 +4865,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     const int curr_view_type_i = static_cast<int>(curr_view_type);
     const size_t current_time_mode = static_cast<size_t>(m_viewer.get_time_mode());
     const float total_estimated_time = time_mode.time > 0.0f ? time_mode.time : m_viewer.get_estimated_time();
-    bool show_estimated_time = total_estimated_time > 0.0f && (curr_view_type == libvgcode::EViewType::FeatureType ||
+    bool show_estimated_time = total_estimated_time > 0.0f && (libvgcode::is_feature_type_view(curr_view_type) ||
         curr_view_type == libvgcode::EViewType::LayerTimeLinear || curr_view_type == libvgcode::EViewType::LayerTimeLogarithmic ||
         (curr_view_type == libvgcode::EViewType::ColorPrint && !time_mode.custom_gcode_times.empty()));
 
@@ -5335,6 +5348,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     switch (curr_view_type)
     {
     case libvgcode::EViewType::FeatureType:
+    case libvgcode::EViewType::FeatureTypePath:
     {
         // calculate offsets to align time/percentage data
         char buffer[64];
@@ -5568,6 +5582,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     switch (new_view_type)
     {
     case libvgcode::EViewType::FeatureType:
+    case libvgcode::EViewType::FeatureTypePath:
     {
         auto roles = m_viewer.get_extrusion_roles();
         for (size_t i = 0; i < roles.size(); ++i) {
@@ -6121,7 +6136,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     has_settings |= has_filament_settings;
     //BBS: add only gcode mode
     bool show_settings = m_only_gcode_in_preview; //wxGetApp().is_gcode_viewer();
-    show_settings &= (new_view_type == libvgcode::EViewType::FeatureType || new_view_type == libvgcode::EViewType::Tool);
+    show_settings &= (libvgcode::is_feature_type_view(new_view_type) || new_view_type == libvgcode::EViewType::Tool);
     show_settings &= has_settings;
     if (show_settings) {
         auto calc_offset = [this]() {
@@ -6242,7 +6257,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
 
     // total estimated printing time section
     ImGui::Spacing();
-    std::string time_title = m_viewer.get_view_type() == libvgcode::EViewType::FeatureType ? _u8L("Total estimation") : _u8L("Time Estimation");
+    std::string time_title = libvgcode::is_feature_type_view(m_viewer.get_view_type()) ? _u8L("Total estimation") : _u8L("Time Estimation");
     const libvgcode::ETimeMode time_mode_id = m_viewer.get_time_mode();
     if (can_switch_time_mode()) {
         switch (time_mode_id)
@@ -6265,7 +6280,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     if (m_viewer.get_layers_count() == 0)
         max_len += ImGui::CalcTextSize(total_str.c_str()).x;
     else {
-        if (m_viewer.get_view_type() == libvgcode::EViewType::FeatureType)
+        if (libvgcode::is_feature_type_view(m_viewer.get_view_type()))
             max_len += std::max(ImGui::CalcTextSize(cost_str.c_str()).x,
                 std::max(ImGui::CalcTextSize(print_str.c_str()).x,
                     std::max(std::max(ImGui::CalcTextSize(prepare_str.c_str()).x, ImGui::CalcTextSize(total_str.c_str()).x),
@@ -6274,7 +6289,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             max_len += std::max(ImGui::CalcTextSize(print_str.c_str()).x,
                 (std::max(ImGui::CalcTextSize(prepare_str.c_str()).x, ImGui::CalcTextSize(total_str.c_str()).x)));
     }
-    if (m_viewer.get_view_type() == libvgcode::EViewType::FeatureType) {
+    if (libvgcode::is_feature_type_view(m_viewer.get_view_type())) {
         //BBS display filament cost
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();

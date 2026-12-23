@@ -26,6 +26,8 @@ add_executable(${_TEST_NAME}_tests
     test_libvgcode_layers.cpp
     # The vertex that stands for a role when the solid model takes the toolpaths' colours.
     test_libvgcode_sampling.cpp
+    # The Line Type Path view of the preview.
+    test_libvgcode_path_view.cpp
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp

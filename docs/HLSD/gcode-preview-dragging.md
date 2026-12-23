@@ -15,6 +15,22 @@ libvgcode (`src/libvgcode`) builds and binds the reduced toolpath set, `GCodeVie
 preference onto it and draws the solid model, and `GLCanvas3D` decides when the user is dragging.
 The OpenGL ES path keeps a single set and ignores the preference.
 
+## The Line Type Path view
+
+*Line Type Path* (`EViewType::FeatureTypePath`, `feature_type_path` in the configuration) has the colors, legend and
+visibility of *Line Type*, but draws each segment as a thin line along its centre, so that neighbouring extrusions do
+not hide the path. Switching between the two views keeps what the legend hides.
+
+`ViewerImpl::render_segments()` draws it from the same buffers with the `path_lines` program: one flat ribbon of two
+triangles per segment, facing the camera, at the height the segment has in the G-code less half its layer height, as
+the box of the other views. The ribbon is 2 pixels wide, times the display scale, whatever the zoom. A width in
+millimetres would fit one zoom only. When the real line gets thinner than twice that on screen, the ribbon takes half
+the real width, so that neighbours stay apart, but never less than one pixel, below which it would break up. It is not
+a `GL_LINES`, whose width a core profile may limit to one pixel.
+
+The lines are unlit, cast no shadow and are left out of the ambient occlusion pass, so their colors are the legend's.
+The reduced set below is not used in this view: a solid or a shell would hide the path being looked at.
+
 ## Two sets, one walk
 
 `ViewerImpl::update_enabled_entities()` walks the visible vertex range once and fills two segment

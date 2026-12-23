@@ -3723,6 +3723,9 @@ msgstr "Mehrfarbiger Druck"
 msgid "Line Type"
 msgstr "Linientyp"
 
+msgid "Line Type Path"
+msgstr "Linientyp Pfad"
+
 #, c-format, boost-format
 msgid "1x1 Grid: %d mm"
 msgstr "1x1 Netz %d mm"

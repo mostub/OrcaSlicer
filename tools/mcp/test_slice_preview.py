@@ -562,6 +562,14 @@ class SlicePreviewTest:
         self.t.equal(f"{s} 4: the layers", vw.get("layers"), [1, 25])
         self.t.equal(f"{s} 4: a travel shown counts in the speed range", (vw.get("ranges", {}).get("speed") or [0, 0])[1],
                      TRAVEL_SPEED)
+        for view_type in ("feature_type_path", "feature_type"):
+            self.run("view_set", view_type=view_type)
+            st = self.c.call("plate_slice_stats", include=["view"])
+            vw = st.get("view") or {}
+            legend = vw.get("legend", {})
+            self.t.equal(f"{s} 4: {view_type} keeps what the other line type view hid",
+                         (vw.get("view_type"), legend.get("features", {}).get("Sparse infill"),
+                          legend.get("options", {}).get("travel")), (view_type, False, True))
         self.run("view_set", view_type="feature_type", legend={"travel": False})
         vw = self.c.call("plate_slice_stats", include=["view"]).get("view") or {}
         legend = vw.get("legend", {})
@@ -753,7 +761,7 @@ class SlicePreviewTest:
         os.makedirs(out_dir, exist_ok=True)
         changes = [{"layer_range": [1, 40]}, {"view_type": "speed"}, {"layer_range": [64, 64]}, {"view_type": "height"},
                    {"layer_range": [20, 100]}, {"view_type": "fan_speed"}, {"layer_range": [1, 100]},
-                   {"view_type": "feature_type"}]
+                   {"view_type": "feature_type_path"}, {"view_type": "feature_type"}]
         steps = []
         for i, change in enumerate(changes):
             steps.append({"tool": "view_set", "args": change})

@@ -9537,6 +9537,9 @@ bool GLCanvas3D::_is_ssao_enabled() const
 {
     if (wxGetApp().app_config == nullptr)
         return false;
+    // 3DKG: the occlusion of thin centre lines would only smudge their colors
+    if (m_canvas_type == ECanvasType::CanvasPreview && m_gcode_viewer.get_view_type() == libvgcode::EViewType::FeatureTypePath)
+        return false;
     return _is_realistic_view_enabled() &&
            wxGetApp().app_config->get_bool(SETTING_OPENGL_PHONG_SSAO);
 }

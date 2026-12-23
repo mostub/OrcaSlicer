@@ -3434,6 +3434,9 @@ msgstr ""
 msgid "Line Type"
 msgstr ""
 
+msgid "Line Type Path"
+msgstr ""
+
 #, possible-c-format, possible-boost-format
 msgid "1x1 Grid: %d mm"
 msgstr ""

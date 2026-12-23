@@ -838,7 +838,8 @@ void register_view_tools(CommandCatalog& catalog)
                                                                                        "reaches this height (mm), as the slider places a "
                                                                                        "custom G-code."}}},
                        {"view_type", enum_prop(view_types, "Preview color scheme, as the legend's combo picks it, which shows every "
-                                                           "feature type again.")},
+                                                           "feature type again, except when switching between feature_type and "
+                                                           "feature_type_path.")},
                        {"legend", {{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}},
                                    {"description", "Preview: show (true) or hide (false) legend rows: feature types as `plate_slice_stats` "
                                                    "names them (\"Sparse infill\"), travel, wipe, retract, unretract, seams, "
