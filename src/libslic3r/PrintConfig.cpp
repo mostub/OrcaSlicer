@@ -3229,6 +3229,50 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(50));
 
+    // 3DKG: the gap fill between the walls by the size of the gap. Off keeps the gap fill as it was.
+    def = this->add("gap_fill_by_threshold", coBool);
+    def->label    = L("Gap fill by thresholds");
+    def->category = L("Quality");
+    def->tooltip  = L("Decide by the two thresholds below where gap fill is laid between walls. Its lines then always have "
+                      "the width of the sparse infill, and a wider gap gets several lines side by side.\n\n"
+                      "When off, the program decides itself where gap fill is laid and fits its line width to the gap.\n\n"
+                      "Gap fill in solid surfaces is not affected.");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("gap_fill_from", coPercent);
+    def->label    = L("Gap fill from");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("Smallest gap that gets gap fill, as a share of the sparse infill line width. The gap is measured between "
+                      "the edges of the two wall lines facing each other: with 2.5 mm sparse infill lines, a gap of 2 mm is 80%. "
+                      "Below 0% the wall lines overlap; -100% is an overlap of one sparse infill line width. "
+                      "A smaller gap stays empty, without infill.\n\n"
+                      "Caution: each line is laid with its full width and material. In small gaps, and even more below 0%, "
+                      "this is far more material than there is room for. Reduce it with the gap fill flow ratio.");
+    def->sidetext = "%";
+    def->min      = -100;
+    def->max      = 1000;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(0));
+
+    def = this->add("gap_fill_to", coPercent);
+    def->label    = L("Gap fill up to");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("Largest gap that gets gap fill, as a share of the sparse infill line width, measured between the edges of the "
+                      "two wall lines facing each other. A larger gap gets the normal infill.\n\n"
+                      "Up to 100% the gap gets one line, up to 200% two lines side by side, up to 300% three, and so on. "
+                      "Below the lower threshold no gap fill is laid at all.\n\n"
+                      "Caution: the lines keep their full width and material, so they overlap where the gap is not a multiple of "
+                      "their width. Just above 100% two lines are almost twice the material there is room for. Reduce it "
+                      "with the gap fill flow ratio.");
+    def->sidetext = "%";
+    def->min      = -100;
+    def->max      = 1000;
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100));
+
     def = this->add("wall_direction", coEnum);
     def->label = L("Wall loop direction");
     def->category = L("Quality");

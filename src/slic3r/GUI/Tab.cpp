@@ -3578,6 +3578,12 @@ void TabPrint::build()
         optgroup->append_single_option_line("support_line_width","quality_settings_line_width#support");
         optgroup->append_single_option_line("bridge_line_width","quality_settings_line_width#bridge");
 
+        // 3DKG: the gap fill between the walls by the size of the gap
+        optgroup = page->new_optgroup(L("Gap infill"), L"param_line_width");
+        optgroup->append_single_option_line("gap_fill_by_threshold");
+        optgroup->append_single_option_line("gap_fill_from");
+        optgroup->append_single_option_line("gap_fill_to");
+
         optgroup = page->new_optgroup(L("Seam"), L"param_seam");
         optgroup->append_single_option_line("seam_position", "quality_settings_seam#seam-position");
         optgroup->append_single_option_line("staggered_inner_seams", "quality_settings_seam#staggered-inner-seams");

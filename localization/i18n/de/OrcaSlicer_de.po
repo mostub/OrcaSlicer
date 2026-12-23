@@ -39204,6 +39204,97 @@ msgstr ""
 "liegen."
 
 # AI Translated
+msgid "Gap fill by thresholds"
+msgstr "Lückenfüllung nach Schwellen"
+
+# AI Translated
+msgid ""
+"Decide by the two thresholds below where gap fill is laid between walls. Its"
+" lines then always have the width of the sparse infill, and a wider gap gets"
+" several lines side by side.\n\n"
+"When off, the program decides itself where gap fill is laid and fits its "
+"line width to the gap.\n\n"
+"Gap fill in solid surfaces is not affected."
+msgstr ""
+"Mit den beiden Schwellen darunter selbst bestimmen, wo zwischen Wänden eine "
+"Lückenfüllung gesetzt wird. Ihre Linien haben dann immer die Breite der "
+"Füllung, und eine breitere Lücke bekommt mehrere Linien nebeneinander.\n\n"
+"Ausgeschaltet entscheidet das Programm selbst, wo Lückenfüllung gesetzt "
+"wird, und passt ihre Linienbreite der Lücke an.\n\n"
+"Die Lückenfüllung in massiven Flächen ist nicht betroffen."
+
+# AI Translated
+msgid "Gap fill from"
+msgstr "Lückenfüllung ab"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid ""
+"Smallest gap that gets gap fill, as a share of the sparse infill line width."
+" The gap is measured between the edges of the two wall lines facing each "
+"other: with 2.5 mm sparse infill lines, a gap of 2 mm is 80%. Below 0% the "
+"wall lines overlap; -100% is an overlap of one sparse infill line width. A "
+"smaller gap stays empty, without infill.\n\n"
+"Caution: each line is laid with its full width and material. In small gaps, "
+"and even more below 0%, this is far more material than there is room for. "
+"Reduce it with the gap fill flow ratio."
+msgstr ""
+"Kleinste Lücke, die eine Lückenfüllung bekommt, in Prozent der Linienbreite "
+"der Füllung. Gemessen wird die Lücke von Kante zu Kante der beiden "
+"gegenüberliegenden Wandlinien: Bei 2,5 mm breiter Füllung sind 2 mm Lücke "
+"80%. Unter 0% überlappen sich die Wandlinien; -100% ist eine Überlappung um "
+"eine ganze Linienbreite der Füllung. Eine kleinere Lücke bleibt leer, ohne "
+"Füllung.\n\n"
+"Achtung, Überfüllung: Jede Linie wird mit voller Breite und Materialmenge "
+"gesetzt. Bei kleinen Lücken und erst recht unter 0% ist das weit mehr "
+"Material, als Platz vorhanden ist. Verringern lässt es sich mit dem "
+"Flussfaktor der Lückenfüllung („Lückenfüllung Durchflußrate“)."
+
+# AI Translated
+msgid "Gap fill up to"
+msgstr "Lückenfüllung bis"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid ""
+"Largest gap that gets gap fill, as a share of the sparse infill line width, "
+"measured between the edges of the two wall lines facing each other. A larger"
+" gap gets the normal infill.\n\n"
+"Up to 100% the gap gets one line, up to 200% two lines side by side, up to "
+"300% three, and so on. Below the lower threshold no gap fill is laid at "
+"all.\n\n"
+"Caution: the lines keep their full width and material, so they overlap where"
+" the gap is not a multiple of their width. Just above 100% two lines are "
+"almost twice the material there is room for. Reduce it with the gap fill "
+"flow ratio."
+msgstr ""
+"Größte Lücke, die eine Lückenfüllung bekommt, in Prozent der Linienbreite "
+"der Füllung, gemessen von Kante zu Kante der beiden gegenüberliegenden "
+"Wandlinien. Eine größere Lücke bekommt die normale Füllung.\n\n"
+"Bis 100% bekommt die Lücke eine Linie, bis 200% zwei Linien nebeneinander, "
+"bis 300% drei und so weiter. Liegt der Wert unter der unteren Schwelle, wird"
+" keine Lückenfüllung gesetzt.\n\n"
+"Achtung, Überfüllung: Die Linien behalten ihre volle Breite und "
+"Materialmenge und überlappen sich, wenn die Lücke kein Vielfaches ihrer "
+"Breite ist. Knapp über 100% sind zwei Linien fast doppelt so viel Material, "
+"wie Platz vorhanden ist. Verringern lässt es sich mit dem Flussfaktor der "
+"Lückenfüllung („Lückenfüllung Durchflußrate“)."
+
+# AI Translated
+msgid "Enable gap fill by thresholds to edit this setting."
+msgstr ""
+"Schalte „Lückenfüllung nach Schwellen“ ein, um diese Einstellung zu "
+"bearbeiten."
+
+# AI Translated
+msgid ""
+"The upper gap fill threshold is below the lower one, so no gap fill is laid "
+"between walls."
+msgstr ""
+"Die obere Schwelle der Lückenfüllung liegt unter der unteren. Zwischen den "
+"Wänden wird deshalb keine Lückenfüllung gesetzt."
+
+# AI Translated
 msgid "Height-shifted line"
 msgstr "Höhenversetzte Linie"
 

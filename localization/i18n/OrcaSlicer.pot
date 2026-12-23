@@ -32786,3 +32786,55 @@ msgstr ""
 #: resources/data/hints.ini: [hint:Avoid warping]
 msgid "Avoid warping\nDid you know that when printing materials that are prone to warping such as ABS, appropriately increasing the heatbed temperature can reduce the probability of warping?"
 msgstr ""
+
+msgid "Gap fill by thresholds"
+msgstr ""
+
+msgid ""
+"Decide by the two thresholds below where gap fill is laid between walls. Its"
+" lines then always have the width of the sparse infill, and a wider gap gets"
+" several lines side by side.\n\n"
+"When off, the program decides itself where gap fill is laid and fits its "
+"line width to the gap.\n\n"
+"Gap fill in solid surfaces is not affected."
+msgstr ""
+
+msgid "Gap fill from"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Smallest gap that gets gap fill, as a share of the sparse infill line width."
+" The gap is measured between the edges of the two wall lines facing each "
+"other: with 2.5 mm sparse infill lines, a gap of 2 mm is 80%. Below 0% the "
+"wall lines overlap; -100% is an overlap of one sparse infill line width. A "
+"smaller gap stays empty, without infill.\n\n"
+"Caution: each line is laid with its full width and material. In small gaps, "
+"and even more below 0%, this is far more material than there is room for. "
+"Reduce it with the gap fill flow ratio."
+msgstr ""
+
+msgid "Gap fill up to"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid ""
+"Largest gap that gets gap fill, as a share of the sparse infill line width, "
+"measured between the edges of the two wall lines facing each other. A larger"
+" gap gets the normal infill.\n\n"
+"Up to 100% the gap gets one line, up to 200% two lines side by side, up to "
+"300% three, and so on. Below the lower threshold no gap fill is laid at "
+"all.\n\n"
+"Caution: the lines keep their full width and material, so they overlap where"
+" the gap is not a multiple of their width. Just above 100% two lines are "
+"almost twice the material there is room for. Reduce it with the gap fill "
+"flow ratio."
+msgstr ""
+
+msgid "Enable gap fill by thresholds to edit this setting."
+msgstr ""
+
+msgid ""
+"The upper gap fill threshold is below the lower one, so no gap fill is laid "
+"between walls."
+msgstr ""

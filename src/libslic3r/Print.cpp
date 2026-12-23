@@ -2580,6 +2580,19 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         add_warning(warningtemp);
     }
 
+    // 3DKG: without a gap that is both thresholds' no gap fill is laid, which the user should know.
+    for (const PrintObject *object : m_objects)
+        if (const auto &regions = object->all_regions();
+            std::any_of(regions.begin(), regions.end(), [](const PrintRegion &region) {
+                return region.config().gap_fill_by_threshold && region.config().gap_fill_to < region.config().gap_fill_from; })) {
+            StringObjectException warningtemp;
+            warningtemp.string     = L("The upper gap fill threshold is below the lower one, so no gap fill is laid between walls.");
+            warningtemp.object     = object;
+            warningtemp.opt_key    = "gap_fill_to";
+            warningtemp.is_warning = true;
+            add_warning(warningtemp);
+        }
+
     // The purge tower is a model object the GUI creates and sizes; libslic3r only purges
     // into one that exists. A project sliced without it (the CLI on a project saved before
     // the tower was generated) changes filament with nowhere to purge.

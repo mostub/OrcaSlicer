@@ -1717,6 +1717,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,             height_shift_overlap))
     ((ConfigOptionPercent,             height_shift_walls))
     ((ConfigOptionPercent,             height_shift_overlap_threshold))
+    ((ConfigOptionBool,                gap_fill_by_threshold))
+    ((ConfigOptionPercent,             gap_fill_from))
+    ((ConfigOptionPercent,             gap_fill_to))
     ((ConfigOptionBool,                small_area_infill_flow_compensation))
     ((ConfigOptionEnum<WallDirection>,  wall_direction))
 

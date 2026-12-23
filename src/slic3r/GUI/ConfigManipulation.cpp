@@ -1284,6 +1284,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // The classic walls always lay one line along a wall narrower than one, see outer_wall_overlap.
     toggle_line("detect_thin_wall", false);
 
+    // 3DKG: the gap fill between walls by thresholds
+    toggle_field("gap_fill_by_threshold", have_perimeters, -1, wall_loops_reason);
+    for (auto el : { "gap_fill_from", "gap_fill_to" })
+        toggle_field(el, have_perimeters && config->opt_bool("gap_fill_by_threshold"), -1,
+                     have_perimeters ? _L("Enable gap fill by thresholds to edit this setting.") : wall_loops_reason);
+
     // Orca
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");
     toggle_field("wipe_speed",!is_role_based_wipe_speed, -1, _L("Disable role-based wipe speed to edit wipe speed manually."));

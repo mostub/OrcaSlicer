@@ -1291,6 +1291,7 @@ static std::vector<std::string> s_Preset_print_options{
     "wall_sequence",
     "is_infill_first",
     "height_shift_overlap", "height_shift_walls", "height_shift_overlap_threshold",
+    "gap_fill_by_threshold", "gap_fill_from", "gap_fill_to",
     "sparse_infill_density",
     "fill_multiline",
     "sparse_infill_strategy",

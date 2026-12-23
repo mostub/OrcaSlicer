@@ -1545,6 +1545,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "role_based_wipe_speed"
             || opt_key == "wipe_on_loops"
             || opt_key == "wipe_speed"
+            || opt_key == "gap_fill_by_threshold"
+            || opt_key == "gap_fill_from"
+            || opt_key == "gap_fill_to"
+            || opt_key == "sparse_infill_line_width" // the width of the gap fill by thresholds
             || opt_key == "gap_infill_volumetric_flow") {
             steps.emplace_back(posPerimeters);
         } else if (
@@ -1721,7 +1725,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "internal_solid_filament_id"
             || opt_key == "top_surface_filament_id"
             || opt_key == "bottom_surface_filament_id"
-            || opt_key == "sparse_infill_line_width"
             || opt_key == "skin_infill_line_width"
             || opt_key == "skeleton_infill_line_width"
             || opt_key == "infill_direction"
