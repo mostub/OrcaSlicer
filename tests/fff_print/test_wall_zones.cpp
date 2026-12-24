@@ -580,3 +580,30 @@ TEST_CASE("The compensation of a painted wall follows a changed line width", "[W
     print.process();
     CHECK_THAT(wall_faces(print).second, WithinAbs(0.3 + 0.1, 0.004));
 }
+
+TEST_CASE("The circle paints a wall from inside only when it is asked to", "[WallZones][FromInside]")
+{
+    // Looking along y, from the front. The far wall at y = 10 turns its back to the camera.
+    const TriangleMesh mesh = make_cube(10., 10., 10.);
+    const auto normals = its_face_normals(mesh.its);
+    std::vector<int> far_wall;
+    for (int i = 0; i < int(normals.size()); ++i)
+        if (normals[i].y() > 0.9f)
+            far_wall.push_back(i);
+    REQUIRE(far_wall.size() == 2);
+
+    const bool from_inside = GENERATE(false, true);
+    CAPTURE(from_inside);
+    TriangleSelector selector(mesh);
+    auto cursor = TriangleSelector::SinglePointCursor::cursor_factory(Vec3f(5.f, 10.f, 5.f), Vec3f(5.f, -100.f, 5.f), 20.f, TriangleSelector::CIRCLE,
+                                                                      Transform3d::Identity(), TriangleSelector::ClippingPlane());
+    cursor->set_from_inside(from_inside);
+    selector.select_patch(far_wall.front(), std::move(cursor), Green, Transform3d::Identity(), true);
+    const indexed_triangle_set painted = selector.get_facets(Green);
+    REQUIRE_FALSE(painted.indices.empty());
+    double area = 0.;
+    for (const Vec3i32 &t : painted.indices)
+        area += 0.5 * (painted.vertices[t[1]] - painted.vertices[t[0]]).cross(painted.vertices[t[2]] - painted.vertices[t[0]]).norm();
+    // The whole far wall, or without from_inside only the triangle it starts on.
+    CHECK_THAT(area, WithinAbs(from_inside ? 100. : 50., 0.01));
+}

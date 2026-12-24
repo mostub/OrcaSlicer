@@ -669,16 +669,17 @@ std::vector<std::vector<GLGizmoPainterBase::ProjectedMousePosition>> GLGizmoPain
     // In mesh_hit_points only the last item could have mesh_id == -1, any other items mustn't.
     for (const Vec2d &mp : mouse_positions) {
         update_raycast_cache(mp, camera, trafo_matrices);
-        mesh_hit_points.push_back({m_rr.hit, m_rr.mesh_id, m_rr.facet});
+        mesh_hit_points.push_back({m_rr.hit, m_rr.mesh_id, m_rr.facet, m_rr.from_inside});
         if (m_rr.mesh_id == -1)
             break;
     }
 
-    // Divide mesh_hit_points into groups with the same mesh_idx. It may contain multiple groups with the same mesh_idx.
+    // Divide mesh_hit_points into groups with the same mesh_idx, seen from the same side. It may contain multiple groups with the same mesh_idx.
     std::vector<std::vector<ProjectedMousePosition>> mesh_hit_points_by_mesh;
     for (size_t prev_mesh_hit_point = 0, curr_mesh_hit_point = 0; curr_mesh_hit_point < mesh_hit_points.size(); ++curr_mesh_hit_point) {
         size_t next_mesh_hit_point = curr_mesh_hit_point + 1;
-        if (next_mesh_hit_point >= mesh_hit_points.size() || mesh_hit_points[curr_mesh_hit_point].mesh_idx != mesh_hit_points[next_mesh_hit_point].mesh_idx) {
+        if (next_mesh_hit_point >= mesh_hit_points.size() || mesh_hit_points[curr_mesh_hit_point].mesh_idx != mesh_hit_points[next_mesh_hit_point].mesh_idx ||
+            mesh_hit_points[curr_mesh_hit_point].from_inside != mesh_hit_points[next_mesh_hit_point].from_inside) {
             mesh_hit_points_by_mesh.emplace_back();
             mesh_hit_points_by_mesh.back().insert(mesh_hit_points_by_mesh.back().end(), mesh_hit_points.begin() + int(prev_mesh_hit_point), mesh_hit_points.begin() + int(next_mesh_hit_point));
             prev_mesh_hit_point = next_mesh_hit_point;
@@ -752,7 +753,7 @@ std::vector<std::vector<GLGizmoPainterBase::ProjectedMousePosition>> GLGizmoPain
                 const double y_cord        = unscale<double>(point.y());
                 const Vec3d  new_hit_point = plane->origin + x_cord * plane->first_axis + y_cord * plane->second_axis;
                 const int    facet_idx     = m_c->raycaster()->raycasters()[mesh_idx]->get_closest_facet(new_hit_point.cast<float>());
-                new_hit_points.push_back({new_hit_point.cast<float>(), mesh_idx, size_t(facet_idx)});
+                new_hit_points.push_back({new_hit_point.cast<float>(), mesh_idx, size_t(facet_idx), hit_points.front().from_inside});
             }
 
             hit_points = new_hit_points;
@@ -1053,12 +1054,14 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                     std::unique_ptr<TriangleSelector::Cursor> cursor         = TriangleSelector::SinglePointCursor::cursor_factory(first_position.mesh_hit,
                                                                                                                                    camera_pos, m_cursor_radius,
                                                                                                                                    m_cursor_type, trafo_matrix, clp);
+                    cursor->set_from_inside(first_position.from_inside);
                     m_triangle_selectors[mesh_idx]->select_patch(int(first_position.facet_idx), std::move(cursor), new_state, trafo_matrix_not_translate,
                                                                  m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
                 } else {
                     for (auto first_position_it = projected_mouse_positions.cbegin(); first_position_it != projected_mouse_positions.cend() - 1; ++first_position_it) {
                         auto second_position_it = first_position_it + 1;
                         std::unique_ptr<TriangleSelector::Cursor> cursor = TriangleSelector::DoublePointCursor::cursor_factory(first_position_it->mesh_hit, second_position_it->mesh_hit, camera_pos, m_cursor_radius, m_cursor_type, trafo_matrix, clp);
+                        cursor->set_from_inside(first_position_it->from_inside);
                         m_triangle_selectors[mesh_idx]->select_patch(int(first_position_it->facet_idx), std::move(cursor), new_state, trafo_matrix_not_translate, m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
                     }
                 }
@@ -1239,7 +1242,10 @@ void GLGizmoPainterBase::update_raycast_cache(const Vec2d& mouse_position,
                                               const Camera& camera,
                                               const std::vector<Transform3d>& trafo_matrices) const
 {
-    if (m_rr.mouse_position == mouse_position) {
+    // The section plane can move under a resting mouse, by Alt + mouse wheel.
+    const ::Slic3r::GUI::ClippingPlane *active_plane   = m_c->object_clipper()->get_clipping_plane();
+    const ::Slic3r::GUI::ClippingPlane  clipping_plane = active_plane != nullptr ? *active_plane : ::Slic3r::GUI::ClippingPlane::ClipsNothing();
+    if (m_rr.mouse_position == mouse_position && m_rr.clipping_plane == clipping_plane) {
         // Same query as last time - the answer is already in the cache.
         return;
     }
@@ -1251,6 +1257,8 @@ void GLGizmoPainterBase::update_raycast_cache(const Vec2d& mouse_position,
     double closest_hit_squared_distance = std::numeric_limits<double>::max();
     size_t closest_facet = 0;
     int closest_hit_mesh_id = -1;
+    bool closest_from_inside = false;
+    const bool cut_open = this->is_cut_open();
 
     // Cast a ray on all meshes, pick the closest hit and save it for the respective mesh
     for (int mesh_id = 0; mesh_id < int(trafo_matrices.size()); ++mesh_id) {
@@ -1263,7 +1271,8 @@ void GLGizmoPainterBase::update_raycast_cache(const Vec2d& mouse_position,
                    normal,
                    m_c->object_clipper()->get_clipping_plane(),
                    &facet,
-                   m_parent.get_canvas_type() != GLCanvas3D::CanvasAssembleView))
+                   m_parent.get_canvas_type() != GLCanvas3D::CanvasAssembleView,
+                   cut_open))
         {
             // In case this hit is clipped, skip it.
             if (is_mesh_point_clipped(hit.cast<double>(), trafo_matrices[mesh_id]))
@@ -1276,13 +1285,16 @@ void GLGizmoPainterBase::update_raycast_cache(const Vec2d& mouse_position,
                 closest_facet = facet;
                 closest_hit_mesh_id = mesh_id;
                 closest_hit = hit;
+                // As TriangleSelector::Cursor::is_facet_visible() tells the sides apart.
+                const Vec3d view_dir = hit.cast<double>() - trafo_matrices[mesh_id].inverse() * camera.get_position();
+                closest_from_inside = cut_open && normal.cast<double>().dot(view_dir) > 0.;
             }
         }
     }
     if (closest_hit_mesh_id != -1 && ! is_mesh_paintable(closest_hit_mesh_id))
         closest_hit_mesh_id = -1;
 
-    m_rr = {mouse_position, closest_hit_mesh_id, closest_hit, closest_facet};
+    m_rr = {mouse_position, closest_hit_mesh_id, closest_hit, closest_facet, closest_from_inside, clipping_plane};
 }
 
 bool GLGizmoPainterBase::on_is_activable() const

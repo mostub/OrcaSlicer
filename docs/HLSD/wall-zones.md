@@ -36,6 +36,13 @@ panel of the section button and Alt + mouse wheel, and the cut stays when the to
 - A cut that starts at 0 % from this slider faces the camera, unlike one from the section button, which keeps the last angle.
   While the part is cut open the plane keeps its angle, so the camera can move around.
 - "Reset" sets the depth to 0 %. Neither changes the paint.
+- The cut is open: it has no cut face, only a dark edge (`ObjectClipper::set_open_cut()`), so the inner side of the walls
+  behind it shows, 20 % darker than the outer side (`darken_inside` in `mm_gouraud`). The other painting tools and the canvas
+  keep the cut face. `is_cut_open()` turns this on.
+- A wall is painted from inside like from outside. Both are the same triangles, so paint on the inner side of an outer wall is
+  paint on that wall. `MeshRaycaster::unproject_on_mesh()` then takes the first facet behind the plane from either side, and
+  the circle spreads over facets seen from the side the stroke began on (`Cursor::set_from_inside()`). A stroke that changes
+  from inner to outer sides is split there.
 - A click only meets faces that are still shown. The circle paints up to the plane. The triangle tool and the fill work on
   whole triangles: the one clicked is painted beyond the plane too. A fill leaves out neighbours that reach past the plane.
 

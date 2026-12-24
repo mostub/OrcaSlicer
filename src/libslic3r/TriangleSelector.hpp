@@ -119,6 +119,9 @@ public:
 
         static bool is_facet_visible(const Cursor &cursor, int facet_idx, const std::vector<Vec3f> &face_normals);
 
+        // Paint the facets seen from inside the mesh, through an open cut, instead of those facing the camera.
+        void set_from_inside(bool inside) { from_inside = inside; }
+
     protected:
         explicit Cursor(const Vec3f &source_, float radius_world, const Transform3d &trafo_, const ClippingPlane &clipping_plane_);
 
@@ -130,6 +133,7 @@ public:
         float       radius;
         float       radius_sqr;
         Vec3f       dir = Vec3f(0.f, 0.f, 0.f);
+        bool        from_inside = false;
 
         ClippingPlane clipping_plane; // Clipping plane to limit painting to not clipped facets only
 

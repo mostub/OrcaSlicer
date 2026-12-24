@@ -289,6 +289,7 @@ protected:
         Vec3f  mesh_hit;
         int    mesh_idx;
         size_t facet_idx;
+        bool   from_inside; // the facet is seen from inside the mesh, through an open cut
     };
 
     // BBS: projected result of mouse height range for a mesh
@@ -384,14 +385,16 @@ private:
 
     // Following cache holds result of a raycast query. The queries are asked
     // during rendering the sphere cursor and painting, this saves repeated
-    // raycasts when the mouse position is the same as before.
+    // raycasts when the mouse position and the section plane are the same as before.
     struct RaycastResult {
         Vec2d mouse_position;
         int mesh_id;
         Vec3f hit;
         size_t facet;
+        bool from_inside;
+        ClippingPlane clipping_plane;
     };
-    mutable RaycastResult m_rr = {Vec2d::Zero(), -1, Vec3f::Zero(), 0};
+    mutable RaycastResult m_rr = {Vec2d::Zero(), -1, Vec3f::Zero(), 0, false, ClippingPlane::ClipsNothing()};
 
     // BBS
     struct CutContours

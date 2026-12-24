@@ -1350,7 +1350,7 @@ bool TriangleSelector::Cursor::is_facet_visible(const Cursor &cursor, int facet_
     Vec3f n = face_normals[facet_idx];
     if (!cursor.uniform_scaling)
         n = cursor.trafo_normal * n;
-    return n.dot(cursor.dir) < 0.f;
+    return cursor.from_inside ? n.dot(cursor.dir) > 0.f : n.dot(cursor.dir) < 0.f;
 }
 
 // How many vertices of a triangle are inside the circle?
