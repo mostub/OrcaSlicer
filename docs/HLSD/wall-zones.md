@@ -27,6 +27,18 @@ painting that was there before, so saved toolbar layouts still find the tool.
 - Tools: circle, triangle and fill. The fill has the modes Smart and Planar for the colors. With the eraser it clears the
   whole connected area of one color, whatever the angle between its faces.
 
+### Section plane
+
+The panel has a slider "Section plane" that cuts the part open, to paint walls the outside hides, as those of holes and
+cavities. It sets the section view of the canvas (see [section-view.md](section-view.md)), so it shows the same depth as the
+panel of the section button and Alt + mouse wheel, and the cut stays when the tool is closed.
+
+- A cut that starts at 0 % from this slider faces the camera, unlike one from the section button, which keeps the last angle.
+  While the part is cut open the plane keeps its angle, so the camera can move around.
+- "Reset" sets the depth to 0 %. Neither changes the paint.
+- A click only meets faces that are still shown. The circle paints up to the plane. The triangle tool and the fill work on
+  whole triangles: the one clicked is painted beyond the plane too. A fill leaves out neighbours that reach past the plane.
+
 ### Horizontal faces
 
 A face tilted less than 10° to the bed (`TriangleSelector::WallZoneMinTiltDeg`), on the top or the bottom side, takes no

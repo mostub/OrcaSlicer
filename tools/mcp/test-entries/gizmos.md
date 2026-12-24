@@ -199,6 +199,8 @@ own first copy.
 | 10 | Fill, then a click at `{spot: "top"}` | as after 9 | a face tilted less than 10° to the bed takes no paint |
 | 11 | `Blue`, then a click at `{spot: "left"}` | supports 2/>0, seam >0/0, zones 0/2/0 | |
 | 12 | `Eraser`, then a click at `{spot: "left"}` | as after 9 | Fill stays the tool |
+| 13a | `undo`, the camera at `front`, `section_plane` set to 50, `Red`, then a click at `{point: [0, 0, 0]}` | as after 11 | the slider shows 50 %; the front face is cut away and the cut face takes no paint |
+| 13b | `section_plane_reset`, then a click at `{spot: "front"}` | as after 11, zones 0/2/2 | the slider shows 0 % |
 | 13 | `undo`, then Done | as after 11 | |
 | 14 | Color Painting opened, `{imgui_name: "extruder_color_2"}` clicked, Fill, a click at `{spot: "front"}` | as after 11, mmu {2: 2} | |
 | 15 | `undo` | as after 11 | |

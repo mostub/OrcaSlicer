@@ -56,6 +56,8 @@ private:
     void update_from_model_object(bool first_update) override;
 
     void select_tool(wchar_t tool);
+    // The section view of the canvas, which cuts the part open to paint its inner walls.
+    void render_section_plane(float slider_left, float slider_width, float input_left, float input_width, float max_tooltip_width);
     void select_zone(EnforcerBlockerType zone);
     void clear_fill_preview();
     // Draws one button of the color row, true when it was clicked.

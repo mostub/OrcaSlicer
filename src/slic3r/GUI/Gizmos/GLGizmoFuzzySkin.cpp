@@ -60,6 +60,7 @@ bool GLGizmoFuzzySkin::on_init()
 
     const wxString ctrl  = GUI::shortkey_ctrl_prefix();
     const wxString shift = GUI::shortkey_shift_prefix();
+    const wxString alt   = GUI::shortkey_alt_prefix();
 
     m_desc["remove_all"]        = _L("Erase all");
     m_desc["circle"]            = _L("Circle");
@@ -70,6 +71,7 @@ bool GLGizmoFuzzySkin::on_init()
     m_desc["color"]             = _L("Color");
     m_desc["flat_faces"]        = _L("Faces tilted less than 10° to the bed are not painted.");
     m_desc["cursor_size"]       = _L("Brush size");
+    m_desc["section_plane"]     = _L("Section plane");
     m_desc["paint_zone"]        = _L("Paint zone");
     m_desc["erase_zone"]        = _L("Erase zone");
     m_desc["smart_fill_angle"]  = _L("Smart fill angle");
@@ -100,6 +102,9 @@ bool GLGizmoFuzzySkin::on_init()
         erase_zone_shortcut,
         {ctrl + _L("Mouse wheel"), m_desc["planar_fill_offset"]}
     };
+
+    for (auto *shortcuts : {&m_shortcuts_brush, &m_shortcuts_triangle, &m_shortcuts_smart_fill, &m_shortcuts_planar_fill})
+        shortcuts->emplace_back(alt + _L("Mouse wheel"), _L("Move section plane"));
 
     return true;
 }
@@ -242,6 +247,38 @@ void GLGizmoFuzzySkin::render_tooltip_button(float x, float y)
     GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, get_shortcuts(), x, y);
 }
 
+void GLGizmoFuzzySkin::render_section_plane(float slider_left, float slider_width, float input_left, float input_width, float max_tooltip_width)
+{
+    const wxString tooltip = _L("Cuts the part open from the camera to paint hidden inner walls. Only changes the view.");
+    float          percent = float(m_parent.get_section_view_ratio() * 100.);
+
+    ImGui::AlignTextToFramePadding();
+    m_imgui->text(m_desc.at("section_plane"));
+    if (ImGui::IsItemHovered())
+        m_imgui->tooltip(tooltip, max_tooltip_width);
+    ImGui::SameLine(slider_left);
+    ImGui::SetNextItemWidth(slider_width);
+    bool changed = m_imgui->bbl_slider_float_style("##section_plane", &percent, 0.f, 100.f, "%.1f%%", 1.0f, true);
+    if (ImGui::IsItemHovered())
+        m_imgui->tooltip(tooltip, max_tooltip_width);
+    ImGui::SameLine(input_left);
+    ImGui::SetNextItemWidth(input_width);
+    changed |= ImGui::BBLDragFloat("##section_plane_input", &percent, 1.f, 0.0f, 0.0f, "%.1f%%");
+    if (changed) {
+        // Each new cut faces the camera. It keeps its angle while it is open, to look at it from any side.
+        if (!m_parent.is_section_view_active() && percent > 0.f)
+            m_parent.align_section_view_to_camera();
+        m_parent.set_section_view_ratio(percent / 100.);
+    }
+
+    ImGui::Dummy(ImVec2(0.f, 0.f));
+    ImGui::SameLine(slider_left);
+    m_imgui->disabled_begin(!m_parent.is_section_view_active());
+    if (m_imgui->button(_L("Reset") + "##section_plane_reset"))
+        m_parent.set_section_view_ratio(0.);
+    m_imgui->disabled_end();
+}
+
 void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_limit)
 {
     ModelObject *mo = m_c->selection_info()->model_object();
@@ -273,7 +310,7 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
 
     // First calculate width of all the texts that are could possibly be shown. We will decide set the dialog width based on that:
     const float space_size = m_imgui->get_style_scaling() * 8;
-    const float cursor_slider_left     = m_imgui->calc_text_size(m_desc.at("cursor_size")).x + m_imgui->scaled(1.5f);
+    const float cursor_slider_left     = std::max(m_imgui->calc_text_size(m_desc.at("cursor_size")).x, m_imgui->calc_text_size(m_desc.at("section_plane")).x) + m_imgui->scaled(1.5f);
     const float smart_fill_slider_left = std::max(m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x, m_imgui->calc_text_size(m_desc.at("planar_fill_offset")).x) + m_imgui->scaled(1.5f);
 
     const float cursor_type_radio_circle  = m_imgui->calc_text_size(m_desc["circle"]).x + m_imgui->scaled(2.5f);
@@ -428,6 +465,10 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
             render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
         }
     }
+
+    // In line with the slider of the tool above.
+    const float section_slider_left = m_tool_type == ToolType::SMART_FILL ? sliders_left_width : cursor_slider_left;
+    render_section_plane(section_slider_left, sliders_width, drag_left_width + section_slider_left, 1.5f * slider_icon_width, max_tooltip_width);
 
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     m_imgui->text_wrapped(m_desc["flat_faces"], cursor_slider_left + sliders_width + 1.5f * slider_icon_width);

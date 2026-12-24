@@ -39335,6 +39335,14 @@ msgid "Eraser"
 msgstr "Radiergummi"
 
 # AI Translated
+msgid "Section plane"
+msgstr "Schnittebene"
+
+# AI Translated
+msgid "Cuts the part open from the camera to paint hidden inner walls. Only changes the view."
+msgstr "Schneidet das Teil von der Kamera aus auf, um verdeckte Innenwände zu bemalen. Ändert nur die Ansicht."
+
+# AI Translated
 msgid "Faces tilted less than 10° to the bed are not painted."
 msgstr "Flächen mit weniger als 10° Neigung zum Druckbett werden nicht bemalt."
 

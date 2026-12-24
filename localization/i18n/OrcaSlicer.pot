@@ -32838,3 +32838,9 @@ msgid ""
 "The upper gap fill threshold is below the lower one, so no gap fill is laid "
 "between walls."
 msgstr ""
+
+msgid "Section plane"
+msgstr ""
+
+msgid "Cuts the part open from the camera to paint hidden inner walls. Only changes the view."
+msgstr ""

@@ -95,7 +95,8 @@ reports that plane, or nothing when no open gizmo has a clipper. There are two c
   the edited instance, which is the only object shown. The painting tools keep clipping their
   own triangles, raycasts and cut face through it. Brim ears always cut horizontally from the
   top, because the ears sit on the plate. At ratio 0 the clipper holds no plane at all, so the
-  raycasts are not clipped.
+  raycasts are not clipped. The panel of the wall zone painting has a slider of its own for the ratio, and a cut started
+  there faces the camera.
 - **Cut and mesh boolean** use the clipper for their own purposes, so the canvas section is
   suspended while they are open.
 
