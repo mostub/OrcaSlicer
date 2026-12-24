@@ -502,6 +502,8 @@ public:
     bool                        is_mm_painted()         const { return this->model_object()->is_mm_painted(); }
     // Checks if the model object is painted using the fuzzy skin painting gizmo.
     bool                        is_wall_zone_painted() const { return this->model_object()->is_wall_zone_painted(); }
+    // 3DKG: Whether the X-Y compensation of a painted wall zone applies, which depends on the width of the outer wall line.
+    bool                        wall_zones_move_walls() const;
 
     // returns 0-based indices of extruders used to print the object (without brim, support and other helper extrusions)
     std::vector<unsigned int>   object_extruders() const;

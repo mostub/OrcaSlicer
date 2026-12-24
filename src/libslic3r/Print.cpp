@@ -642,6 +642,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "enable_arc_fitting"
             || opt_key == "print_order"
             || opt_key == "wall_sequence") {
+            if (opt_key == "initial_layer_line_width" &&
+                std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return object->wall_zones_move_walls(); }))
+                osteps.emplace_back(posSlice);
             osteps.emplace_back(posPerimeters);
             osteps.emplace_back(posEstimateCurledExtrusions);
             osteps.emplace_back(posInfill);

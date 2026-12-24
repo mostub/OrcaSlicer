@@ -156,7 +156,7 @@ void add_corner(std::vector<Vec2d> &out, const Vec2d &corner, const MovedEdge &b
 // Moves the walls of `polygon`, a contour or a hole of an ExPolygon, so its material lies to the left. Returns whether any moves.
 // `below` is nullptr to leave the lean out, `zones` to leave the paint out.
 bool move_walls(Polygon &polygon, const WallLean::Outline *below, double layer_height, const SlopeCompensation &compensation,
-                const WallZoneMap *zones, const WallZoneValues &shifts)
+                const WallZoneMap *zones, const WallZoneValues &shifts, double shared_width)
 {
     const double           spacing = zones == nullptr ? sample_spacing : zone_sample_spacing;
     std::vector<MovedEdge> edges;
@@ -195,7 +195,7 @@ bool move_walls(Polygon &polygon, const WallLean::Outline *below, double layer_h
                 if (below != nullptr)
                     wall.emplace_back(measure_piece(*below, face, edge.outward, length, layer_height));
                 if (zones != nullptr)
-                    painted.push_back({zones->zone_at(face), length});
+                    painted.push_back({zones->shift_zone_at(face, edge.outward, shared_width, shifts), length});
             }
             ++last;
         } while (last < edges.size() && edges[last - 1].outward.dot(edges[last].outward) > facet_cos);
@@ -231,7 +231,7 @@ bool move_walls(Polygon &polygon, const WallLean::Outline *below, double layer_h
 } // namespace
 
 ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline &below, double layer_height, const SlopeCompensation &compensation,
-                             const WallZoneMap *zones, const WallZoneValues &shifts)
+                             const WallZoneMap *zones, const WallZoneValues &shifts, double shared_width)
 {
     const WallLean::Outline *leaned_over = compensation.enabled() && layer_height > 0. && !below.get_lines().empty() ? &below : nullptr;
     if (std::all_of(shifts.begin(), shifts.end(), [](double shift) { return shift == 0.; }))
@@ -244,9 +244,9 @@ ExPolygons compensate_slopes(const ExPolygons &outline, const WallLean::Outline 
     for (const ExPolygon &island : outline) {
         Polygon  contour       = island.contour;
         Polygons holes         = island.holes;
-        bool     island_moved  = move_walls(contour, leaned_over, layer_height, compensation, zones, shifts);
+        bool     island_moved  = move_walls(contour, leaned_over, layer_height, compensation, zones, shifts, shared_width);
         for (Polygon &hole : holes)
-            island_moved |= move_walls(hole, leaned_over, layer_height, compensation, zones, shifts);
+            island_moved |= move_walls(hole, leaned_over, layer_height, compensation, zones, shifts, shared_width);
         if (!island_moved) {
             out.emplace_back(island);
             continue;

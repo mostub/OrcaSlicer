@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <math.h>
 #include <cmath>
 #include <iterator>
@@ -15,6 +16,7 @@
 #include <vector>
 #include <utility>
 
+#include "Arachne/WallToolPaths.hpp"
 #include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
 #include "ElephantFootCompensation.hpp"
@@ -1270,6 +1272,28 @@ static inline void apply_mm_segmentation(PrintObject &print_object, ThrowOnCance
         });
 }
 
+// 3DKG: The thickest wall of the layer whose two faces share a line, see shared_wall_width().
+static double shared_wall_width(const Layer &layer)
+{
+    const PrintObject &object  = *layer.object();
+    // As LayerRegion::make_perimeters() chooses the walls.
+    const bool         arachne = object.config().wall_generator.value == PerimeterGeneratorType::Arachne && !object.print()->config().spiral_mode.value;
+    double             widest  = 0.;
+    for (const LayerRegion *region : layer.regions()) {
+        if (region->slices.empty())
+            continue;
+        const double          line_width = region->flow(frExternalPerimeter).width();
+        std::optional<double> arachne_split_width;
+        if (arachne) {
+            // As WallToolPaths::generate() splits the middle line into two.
+            const double min_width = Arachne::make_paths_params(int(layer.id()), object.config(), object.print()->config()).min_bead_width;
+            arachne_split_width    = std::clamp(2. * min_width, 1.01 * line_width, 1.99 * line_width);
+        }
+        widest = std::max(widest, shared_wall_width(line_width, 0.01 * region->region().config().outer_wall_overlap.value, arachne_split_width));
+    }
+    return widest;
+}
+
 // 3DKG: Moves the walls of every layer by the compensation of their slope and by the shift of their painted zone, ahead of the X-Y and elephant foot compensation.
 // The lean is measured between the slices as they are, so the move of one layer does not change the lean of the next.
 static void compensate_layer_slopes(LayerPtrs &layers, const SlopeCompensation &compensation, const WallZoneValues &zone_shifts, const std::function<void()> &throw_if_canceled)
@@ -1288,7 +1312,8 @@ static void compensate_layer_slopes(LayerPtrs &layers, const SlopeCompensation &
             Layer *layer = layers[layer_id];
             const ExPolygons       &outline = layer->uncompensated_lslices;
             const WallLean::Outline below(layer->lower_layer == nullptr ? Linesf3{} : to_unscaled_linesf3(layer->lower_layer->uncompensated_lslices));
-            ExPolygons              moved = compensate_slopes(outline, below, layer->height, compensation, layer->wall_zones.get(), zone_shifts);
+            ExPolygons              moved = compensate_slopes(outline, below, layer->height, compensation, layer->wall_zones.get(), zone_shifts,
+                                                              layer->wall_zones ? shared_wall_width(*layer) : 0.);
             if (moved == outline)
                 continue;
             if (layer->region_count() == 1) {

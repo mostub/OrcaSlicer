@@ -30,6 +30,7 @@
 #include "Tesselate.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
+#include "WallZones.hpp"
 #include "Fill/FillAdaptive.hpp"
 #include "Fill/Fill.hpp"
 #include "Fill/FillLightning.hpp"
@@ -1946,10 +1947,23 @@ bool PrintObject::invalidate_state_by_config_options(
         }
     }
 
+    // 3DKG: The two faces of a wall one line wide move together, so the slices follow the width of the line.
+    if (this->wall_zones_move_walls() && std::any_of(opt_keys.begin(), opt_keys.end(), [](const t_config_option_key &opt_key) {
+            return opt_key == "outer_wall_line_width" || opt_key == "outer_wall_overlap" || opt_key == "outer_wall_filament_id"; }))
+        steps.emplace_back(posSlice);
+
     sort_remove_duplicates(steps);
     for (PrintObjectStep step : steps)
         invalidated |= this->invalidate_step(step);
     return invalidated;
+}
+
+bool PrintObject::wall_zones_move_walls() const
+{
+    if (!this->is_wall_zone_painted())
+        return false;
+    const WallZoneValues shifts = wall_zone_shifts(m_config);
+    return std::any_of(shifts.begin(), shifts.end(), [](double shift) { return shift != 0.; });
 }
 
 bool PrintObject::invalidate_step(PrintObjectStep step)

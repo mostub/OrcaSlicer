@@ -10083,7 +10083,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             if (!measured)
                 for (const Point3 &point : path.polyline.points)
                     new_points.push_back({point, float(speed)});
-            const std::optional<double> share = apply_wall_zone_speeds(new_points, *m_layer->wall_zones, shares);
+            const std::optional<double> share = apply_wall_zone_speeds(new_points, *m_layer->wall_zones, path.width, shares, wall_zone_shifts(m_config));
             if (share)
                 speed *= *share;
             if (share && !measured)

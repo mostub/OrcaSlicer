@@ -4,6 +4,8 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
@@ -364,4 +366,217 @@ TEST_CASE("Painted walls keep their speed when they move", "[WallZones]")
     REQUIRE_FALSE(moved.empty());
     CHECK_THAT(moved.front(), WithinAbs(base.front(), 1.));
     CHECK_THAT(moved.back(), WithinAbs(base.back(), 1.));
+}
+
+namespace {
+
+constexpr EnforcerBlockerType Unpainted = EnforcerBlockerType::NONE;
+constexpr EnforcerBlockerType Green     = EnforcerBlockerType::WALL_ZONE_GREEN;
+constexpr EnforcerBlockerType Red       = EnforcerBlockerType::WALL_ZONE_RED;
+
+// The front and the back of a wall along x.
+Painter faces(EnforcerBlockerType front, EnforcerBlockerType back)
+{
+    return [front, back](const Vec3f &, const Vec3f &normal) { return normal.y() < -0.9f ? front : normal.y() > 0.9f ? back : EnforcerBlockerType::NONE; };
+}
+
+// A wall 40 mm long along x.
+TriangleMesh straight_wall(double thickness) { return TriangleMesh(its_make_cube(40., thickness, box_height)); }
+
+struct WallKind
+{
+    const char *generator, *overlap, *loops;
+    double      thickness;
+    size_t      lines; // across the wall
+};
+
+DynamicPrintConfig thin_config(const WallKind &wall, std::initializer_list<ConfigBase::SetDeserializeItem> items = {})
+{
+    DynamicPrintConfig config = zone_config({{"wall_generator", wall.generator}, {"outer_wall_overlap", wall.overlap}, {"wall_loops", wall.loops},
+                                             {"outer_wall_line_width", "0.4"}, {"inner_wall_line_width", "0.4"}, {"detect_thin_wall", "1"}});
+    config.set_deserialize_strict(items);
+    return config;
+}
+
+// The moves along a wall that runs along x, without the first layer, which has a speed of its own.
+std::vector<WallMove> along_wall(const std::vector<WallMove> &moves)
+{
+    std::vector<WallMove> out;
+    for (const WallMove &move : moves)
+        if (move.layer > 1 && move.length() > 1. && std::abs(move.b.x() - move.a.x()) > 0.9 * move.length())
+            out.push_back(move);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("A line between two painted faces prints at the lower speed", "[WallZones][BothFaces]")
+{
+    const WallKind wall = GENERATE(WallKind{"classic", "10%", "1", 0.4, 1}, WallKind{"classic", "10%", "2", 0.25, 1}, WallKind{"classic", "90%", "1", 0.38, 1},
+                                   WallKind{"classic", "90%", "1", 0.5, 2}, WallKind{"arachne", "10%", "2", 0.4, 1}, WallKind{"arachne", "10%", "2", 0.6, 1});
+    struct Paint { EnforcerBlockerType front, back; double share; };
+    const Paint paint = GENERATE(Paint{Green, Red, 0.5}, Paint{Red, Green, 0.5}, Paint{Unpainted, Red, 2.}, Paint{Red, Unpainted, 2.},
+                                 Paint{Unpainted, Green, 0.5}, Paint{Unpainted, Unpainted, 1.}, Paint{Red, Red, 2.});
+    const char *overhang_speed = GENERATE("0", "1");
+    CAPTURE(wall.generator, wall.overlap, wall.thickness, int(paint.front), int(paint.back), overhang_speed);
+    const DynamicPrintConfig    config = thin_config(wall, {{"enable_overhang_speed", overhang_speed}, {"wall_zone_green_speed", "50"}, {"wall_zone_red_speed", "200"}});
+    const std::vector<WallMove> moves  = along_wall(wall_moves(painted_gcode(straight_wall(wall.thickness), faces(paint.front, paint.back), config), config));
+    double length = 0.;
+    for (const WallMove &move : moves) {
+        CAPTURE(move.layer, move.a.x(), move.a.y(), move.b.x());
+        CHECK_THAT(move.speed, WithinAbs(paint.share * wall_speed, 1.));
+        length += move.length();
+    }
+    CHECK_THAT(length, WithinAbs(9. * 40. * wall.lines, 9. * wall.lines));
+}
+
+TEST_CASE("The lines of a thick wall keep the speed of their own face, the one in the middle takes the lower speed", "[WallZones][BothFaces]")
+{
+    const double                thickness = GENERATE(0.8, 1.2, 3.);
+    const WallKind              wall{"classic", "0%", "2", thickness, 0};
+    const DynamicPrintConfig    config = thin_config(wall, {{"wall_zone_green_speed", "50"}, {"wall_zone_red_speed", "200"}});
+    const std::vector<WallMove> moves  = along_wall(wall_moves(painted_gcode(straight_wall(thickness), faces(Green, Red), config), config));
+    CAPTURE(thickness);
+    size_t front = 0, middle = 0, back = 0;
+    for (const WallMove &move : moves) {
+        CAPTURE(move.layer, move.a.y());
+        ++(std::abs(move.a.y()) < 0.02 ? middle : move.a.y() < 0. ? front : back);
+        CHECK_THAT(move.speed, WithinAbs((move.a.y() < 0.02 ? 0.5 : 2.) * wall_speed, 1.));
+    }
+    CHECK(front >= 9);
+    CHECK(back >= 9);
+    CHECK((middle > 0) == (thickness == 1.2));
+}
+
+TEST_CASE("A line between two faces changes its speed where the paint of one of them does", "[WallZones][BothFaces]")
+{
+    // The front is unpainted up to x = 0 and red from there on, the back is green.
+    TriangleMesh mesh = divided_box();
+    mesh.scale(Vec3f(1.f, 0.02f, 1.f));
+    auto paint = [](const Vec3f &center, const Vec3f &normal) { return normal.y() > 0.9f ? Green : front_right(Red)(center, normal); };
+    const DynamicPrintConfig    config = thin_config({"classic", "10%", "1"}, {{"wall_zone_green_speed", "200"}, {"wall_zone_red_speed", "50"}});
+    const std::vector<WallMove> moves  = along_wall(wall_moves(painted_gcode(std::move(mesh), paint, config), config));
+    REQUIRE(moves.size() == 18);
+    for (const WallMove &move : moves) {
+        CAPTURE(move.layer, move.a.x(), move.b.x());
+        CHECK(std::min(std::abs(move.a.x()), std::abs(move.b.x())) < 0.05);
+        CHECK_THAT(move.speed, WithinAbs((move.a.x() + move.b.x() < 0. ? 2. : 0.5) * wall_speed, 1.));
+    }
+}
+
+TEST_CASE("A thin wall keeps the lower speed around its corner", "[WallZones][BothFaces]")
+{
+    const WallKind wall = GENERATE(WallKind{"classic", "10%", "1", 0.4}, WallKind{"classic", "90%", "1", 0.5}, WallKind{"arachne", "10%", "2", 0.5});
+    CAPTURE(wall.generator, wall.thickness);
+    const float t = float(wall.thickness), h = float(box_height);
+    const std::vector<Vec2f>  corners{{0.f, 0.f}, {20.f, 0.f}, {20.f, t}, {t, t}, {t, 20.f}, {0.f, 20.f}};
+    std::vector<Vec3f>        vertices;
+    std::vector<Vec3i32>      triangles;
+    for (float z : {0.f, h})
+        for (const Vec2f &corner : corners)
+            vertices.emplace_back(corner.x(), corner.y(), z);
+    for (int i = 0; i < 6; ++i) {
+        const int next = (i + 1) % 6;
+        triangles.emplace_back(i, next, next + 6);
+        triangles.emplace_back(i, next + 6, i + 6);
+        if (i > 0 && i < 5) {
+            triangles.emplace_back(0, i + 1, i);
+            triangles.emplace_back(6, i + 6, i + 7);
+        }
+    }
+    // The outside is red, the inside and the two ends are green.
+    auto paint = [](const Vec3f &, const Vec3f &normal) { return std::abs(normal.z()) > 0.5f ? Unpainted : normal.x() + normal.y() < 0.f ? Red : Green; };
+    const DynamicPrintConfig    config = thin_config(wall, {{"wall_zone_green_speed", "50"}, {"wall_zone_red_speed", "200"}});
+    const std::vector<WallMove> moves  = wall_moves(painted_gcode(TriangleMesh(vertices, triangles), paint, config), config);
+    double length = 0.;
+    for (const WallMove &move : moves)
+        if (move.layer > 1) {
+            CAPTURE(move.layer, move.a.x(), move.a.y(), move.b.x(), move.b.y());
+            CHECK_THAT(move.speed, WithinAbs(0.5 * wall_speed, 1.));
+            length += move.length();
+        }
+    CHECK(length > 9. * 38.);
+}
+
+namespace {
+
+// Where the front and the back of a wall along x lie, in the middle of its length and on every layer.
+std::pair<double, double> wall_faces(const Print &print)
+{
+    std::pair<double, double> faces{0., 0.};
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->lslices.size() == 1);
+        const BoundingBox box = intersection(Polygons{layer->lslices.front().contour}, Polygons{BoundingBox(Point::new_scale(-5., -50.), Point::new_scale(5., 50.)).polygon()})
+                                    .front().bounding_box();
+        const std::pair<double, double> now{unscaled(box.min.y()), unscaled(box.max.y())};
+        if (layer->id() > 0) {
+            CHECK_THAT(now.first, WithinAbs(faces.first, 0.001));
+            CHECK_THAT(now.second, WithinAbs(faces.second, 0.001));
+        }
+        faces = now;
+    }
+    return faces;
+}
+
+} // namespace
+
+TEST_CASE("Both faces of a thin wall move by the smaller compensation", "[WallZones][BothFaces]")
+{
+    struct Case { EnforcerBlockerType front, back; double green, red, front_shift, back_shift; };
+    const Case c = GENERATE(Case{Green, Red, 0.1, 0.5, 0.1, 0.1}, Case{Red, Green, 0.1, 0.5, 0.1, 0.1}, Case{Green, Red, -0.05, 0.5, -0.05, -0.05},
+                            Case{Green, Red, 0.3, -0.05, -0.05, -0.05}, Case{Green, Red, 0.05, -0.05, -0.05, -0.05}, Case{Green, Red, 0., 0.3, 0., 0.},
+                            // An unpainted face stays and does not hold back the other one.
+                            Case{Unpainted, Red, 0.1, 0.5, 0., 0.5}, Case{Red, Unpainted, 0.1, 0.5, 0.5, 0.}, Case{Unpainted, Unpainted, 0.1, 0.5, 0., 0.});
+    const WallKind wall = GENERATE(WallKind{"classic", "10%", "1", 0.3}, WallKind{"classic", "90%", "1", 0.35}, WallKind{"arachne", "10%", "2", 0.4});
+    CAPTURE(wall.generator, wall.overlap, int(c.front), int(c.back), c.green, c.red);
+    Print print;
+    Model model;
+    slice_painted(print, model, straight_wall(wall.thickness), faces(c.front, c.back),
+                  thin_config(wall, {{"wall_zone_green_xy_compensation", c.green}, {"wall_zone_red_xy_compensation", c.red}}));
+    print.process();
+    const auto [front, back] = wall_faces(print);
+    CHECK_THAT(front, WithinAbs(-0.5 * wall.thickness - c.front_shift, 0.004));
+    CHECK_THAT(back, WithinAbs(0.5 * wall.thickness + c.back_shift, 0.004));
+}
+
+TEST_CASE("Each face of a thick wall moves by its own compensation", "[WallZones][BothFaces]")
+{
+    const double thickness = GENERATE(0.8, 5.);
+    CAPTURE(thickness);
+    Print print;
+    Model model;
+    slice_painted(print, model, straight_wall(thickness), faces(Green, Red),
+                  thin_config({"classic", "10%", "1"}, {{"wall_zone_green_xy_compensation", "0.1"}, {"wall_zone_red_xy_compensation", "0.5"}}));
+    print.process();
+    const auto [front, back] = wall_faces(print);
+    CHECK_THAT(front, WithinAbs(-0.5 * thickness - 0.1, 0.004));
+    CHECK_THAT(back, WithinAbs(0.5 * thickness + 0.5, 0.004));
+}
+
+TEST_CASE("Between two painted faces the speed is the lower one after they moved", "[WallZones][BothFaces]")
+{
+    const auto [front, back, share] = GENERATE(table<EnforcerBlockerType, EnforcerBlockerType, double>({{Green, Red, 0.5}, {Unpainted, Red, 2.}, {Red, Unpainted, 2.}}));
+    const double shift = GENERATE(0.1, -0.1);
+    CAPTURE(int(front), int(back), shift);
+    const DynamicPrintConfig config = thin_config({"arachne", "10%", "2"}, {{"wall_zone_green_speed", "50"}, {"wall_zone_red_speed", "200"},
+                                                                         {"wall_zone_green_xy_compensation", shift}, {"wall_zone_red_xy_compensation", shift}});
+    const std::vector<WallMove> moves = along_wall(wall_moves(painted_gcode(straight_wall(0.4), faces(front, back), config), config));
+    REQUIRE_FALSE(moves.empty());
+    for (const WallMove &move : moves)
+        CHECK_THAT(move.speed, WithinAbs(share * wall_speed, 1.));
+}
+
+TEST_CASE("The compensation of a painted wall follows a changed line width", "[WallZones][BothFaces]")
+{
+    // 0.6 mm hold two lines of 0.4 mm, but only one of 0.8 mm.
+    DynamicPrintConfig config = thin_config({"classic", "10%", "1"}, {{"wall_zone_green_xy_compensation", "0.1"}, {"wall_zone_red_xy_compensation", "0.5"}});
+    Print print;
+    Model model;
+    slice_painted(print, model, straight_wall(0.6), faces(Green, Red), config);
+    print.process();
+    CHECK_THAT(wall_faces(print).second, WithinAbs(0.3 + 0.5, 0.004));
+    config.set_deserialize_strict({{"outer_wall_line_width", "0.8"}, {"initial_layer_line_width", "0.8"}});
+    print.apply(model, config);
+    print.process();
+    CHECK_THAT(wall_faces(print).second, WithinAbs(0.3 + 0.1, 0.004));
 }

@@ -50,8 +50,34 @@ The group "Painted zones" holds one speed and one X-Y compensation for each colo
 `PrintObject::slice_volumes()` keeps a `WallZoneMap` for each layer with paint in `Layer::wall_zones`. `painted_contours()`
 projects the painted facets onto the outline of the layer before any compensation, the way multi-material painting does, and
 leaves out facets tilted less than 10 degrees to the bed. `zone_at()` gives the zone of the nearest place of the outline, so an
-inner wall belongs to the zone of the outer wall beside it. The slices are not split into regions: walls run through the border
+inner wall belongs to the zone of the outer wall beside it. A line between two faces belongs to both, see below. The slices are not split into regions: walls run through the border
 of a zone, and infill and surfaces do not depend on the paint.
+
+### A line between two faces
+
+A line can have a painted face on each side: green on the one, red on the other. It then takes the lower of the two speeds, and
+both faces move by the smaller of the two compensations, whatever its sign. Of two opposite shifts of the same size the negative
+one applies.
+
+- Only painted faces count. Next to an unpainted face the value of the painted one applies. The unpainted face does not move.
+- A painted zone left at 100 % or 0 mm counts with that value.
+- The rule holds for each place along the wall. Where the paint of one of the faces changes, the speed changes and the shift
+  ramps as at any border of a zone.
+
+`face_toward()` looks to both sides across the line for the nearest face that looks that way, so a wall behind a gap never
+counts. The line is between the two faces when the farther one is less than half a line width farther away than the nearer one:
+
+| Line | Takes both faces |
+| --- | --- |
+| The single line of a thin wall, classic or Arachne | yes |
+| Two outer walls that overlap by more than half their width | yes |
+| Two outer walls side by side | no, each has the zone of its own face |
+| The middle one of an odd number of lines | yes |
+
+The X-Y compensation comes before the lines, so it goes by the thickness of the wall: up to `shared_wall_width()`, before or
+after the wall moves, both faces move alike. That is one line width, one and a half where `outer_wall_overlap` lets two outer
+walls overlap by more than half, and with Arachne the width it splits a single line at. The slices thus depend on the
+width of the outer wall, and are made again when it changes (`PrintObject::wall_zones_move_walls()`).
 
 ## Speed
 
@@ -117,6 +143,8 @@ other programs, but slicing does not use it, and it is not turned into a zone. L
 - `tests/fff_print/test_wall_zones.cpp`: a painted hole gets smaller at +0.1 mm and bigger at -0.1 mm; the unpainted walls stay;
   the speeds do not change by the shift.
 - `tests/fff_print/test_wall_zones.cpp`: the speed of painted walls, the point at the border, and the same G-code at 100 %.
+- `tests/fff_print/test_wall_zones.cpp`, tag `[BothFaces]`: the speed and the compensation of thin walls painted on one or both
+  faces, of thick walls, and around a corner.
 - `tests/libslic3r/test_config.cpp`: the defaults and limits of the settings.
 - `tests/libslic3r/test_wall_zones.cpp`: the zones survive saving and loading, next to painted fuzzy skin. Each tool leaves
   faces under 10° alone, and the eraser clears with each tool.

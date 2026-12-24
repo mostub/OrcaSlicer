@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Slic3r {
@@ -56,10 +57,33 @@ public:
     // the zone of the outline it follows.
     size_t zone_at(const Vec2d &position) const;
 
+    // The share a wall line of this width prints at. A line between two faces, see docs/HLSD/wall-zones.md, takes the lower
+    // share of the painted ones, any other line that of zone_at(). `side` is the unit vector across the line, `shifts` how
+    // far the zones have moved their walls.
+    double share_at(const Vec2d &position, const Vec2d &side, double width, const WallZoneValues &shares, const WallZoneValues &shifts) const;
+
+    // The zone whose shift the wall at `face` gets, `outward` its unit normal. Where the wall is painted on both faces and
+    // at most `shared_width` thick, before or after it moves, both faces get the smaller shift.
+    size_t shift_zone_at(const Vec2d &face, const Vec2d &outward, double shared_width, const WallZoneValues &shifts) const;
+
 private:
+    struct Face
+    {
+        size_t zone;
+        double distance; // Along the direction it is looked for in, negative behind the position.
+    };
+    // The nearest face within `reach` that faces along `side`, a unit vector, so there is no air before it. It may lie up to
+    // `behind` on the other side of the position.
+    std::optional<Face> face_toward(const Vec2d &position, const Vec2d &side, double reach, double behind) const;
+
     AABBTreeLines::LinesDistancer<Linef> m_outline;
     std::vector<uint8_t>                 m_zones; // By the lines of m_outline.
 };
+
+// The thickest wall whose two faces share a line, in mm: one line, or two outer lines more than half on top of each other.
+// `line_width` is that of the outer wall, `outer_wall_overlap` a share. Arachne prints a single line up to `arachne_split_width`,
+// empty for the classic walls.
+double shared_wall_width(double line_width, double outer_wall_overlap, std::optional<double> arachne_split_width);
 
 // The map of each layer of the object, nullptr for a layer without paint. Call it while the slices are not compensated yet.
 std::vector<std::shared_ptr<const WallZoneMap>> wall_zone_maps(const PrintObject &print_object, const std::function<void()> &throw_on_cancel);

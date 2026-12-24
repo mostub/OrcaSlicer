@@ -513,8 +513,10 @@ struct ProcessedPoint
 };
 
 // 3DKG: Splits the path at the borders of the painted wall zones and scales the speed of each piece by the share of its zone.
+// A line of this width between two painted faces takes the lower share, see WallZoneMap::share_at().
 // Returns the share when the whole path has the same one, which leaves the path unsplit.
-inline std::optional<double> apply_wall_zone_speeds(std::vector<ProcessedPoint> &points, const WallZoneMap &zones, const WallZoneValues &shares)
+inline std::optional<double> apply_wall_zone_speeds(std::vector<ProcessedPoint> &points, const WallZoneMap &zones, double width, const WallZoneValues &shares,
+                                                    const WallZoneValues &shifts)
 {
     constexpr double sample_spacing   = 0.25; // mm
     constexpr double border_tolerance = 0.01; // mm
@@ -527,7 +529,8 @@ inline std::optional<double> apply_wall_zone_speeds(std::vector<ProcessedPoint> 
         const Vec2d  a = unscaled(from.p).head<2>(), b = unscaled(to.p).head<2>();
         const double length  = (b - a).norm();
         const int    samples = std::max(1, int(std::ceil(length / sample_spacing)));
-        auto share_at = [&](double t) { return shares[zones.zone_at(a + (b - a) * t)]; };
+        const Vec2d  side    = length > 0. ? Vec2d((b.y() - a.y()) / length, (a.x() - b.x()) / length) : Vec2d(1., 0.);
+        auto share_at = [&](double t) { return zones.share_at(a + (b - a) * t, side, width, shares, shifts); };
         double t_before = 0.5 / samples;
         share           = share_at(t_before);
         if (i == 0)
