@@ -305,7 +305,7 @@ void ObjectClipper::on_release()
     m_old_meshes.clear();
     m_clp.reset();
     m_clp_ratio = 0.;
-
+    m_open_cut = false;
 }
 
 void ObjectClipper::render_cut(const std::vector<size_t>* ignore_idxs) const
@@ -325,7 +325,7 @@ void ObjectClipper::render_cut(const std::vector<size_t>* ignore_idxs) const
         clipper.first->set_limiting_plane(ClippingPlane(Vec3d::UnitZ(), -SINKING_Z_THRESHOLD));
 		// BBS      
         clipper.first->render_cut({ 0.25f, 0.25f, 0.25f, 1.0f }, &ignore_idxs_local);
-        clipper.first->render_contour({ 1.f, 1.f, 1.f, 1.f },  &ignore_idxs_local);
+        clipper.first->render_contour(m_open_cut ? ColorRGBA(0.1f, 0.1f, 0.1f, 1.f) : ColorRGBA(1.f, 1.f, 1.f, 1.f), &ignore_idxs_local);
   
         // Now update the ignore idxs. Find the first element belonging to the next clipper,
         // and remove everything before it and decrement everything by current number of contours.
@@ -436,6 +436,17 @@ void ObjectClipper::set_behavior(bool hide_clipped, bool fill_cut, double contou
     m_hide_clipped = hide_clipped;
     for (auto& clipper : m_clippers)
         clipper.first->set_behaviour(fill_cut, contour_width);
+}
+
+void ObjectClipper::set_open_cut(bool open)
+{
+    if (!open && !m_open_cut)
+        return;
+
+    m_open_cut = open;
+    // Called every frame: the clippers are made anew when the parts change. The edge grows with the object to stay visible.
+    for (auto& clipper : m_clippers)
+        clipper.first->set_behaviour(!open, open ? 0.005 * m_active_inst_bb_radius : 0.);
 }
 
 

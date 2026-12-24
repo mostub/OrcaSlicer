@@ -24,6 +24,8 @@ const vec3 LightBlue = vec3(0.73, 1.0, 1.0);
 uniform vec4 uniform_color;
 
 uniform bool volume_mirrored;
+// Shows the inner side of the walls, seen through an open cut, darker than the outer side.
+uniform bool darken_inside;
 
 uniform mat4 view_model_matrix;
 uniform mat3 view_normal_matrix;
@@ -69,6 +71,8 @@ void main()
         discard;
     vec3  color = uniform_color.rgb;
     float alpha = uniform_color.a;
+    if (darken_inside && !gl_FrontFacing)
+        color *= 0.8;
 
     vec3 triangle_normal = normalize(cross(dFdx(model_pos.xyz), dFdy(model_pos.xyz)));
 #ifdef FLIP_TRIANGLE_NORMALS

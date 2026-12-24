@@ -134,11 +134,13 @@ void GLGizmoPainterBase::render_triangles(const Selection& selection, const std:
     if (!shader)
         return;
     shader->start_using();
-    ScopeGuard guard([shader]() { if (shader) shader->stop_using(); });
+    // The shader keeps its uniforms, and others draw with it too.
+    ScopeGuard guard([shader]() { shader->set_uniform("darken_inside", false); shader->stop_using(); });
 
     ClippingPlaneDataWrapper clp_data = this->get_clipping_plane_data();
     shader->set_uniform("clipping_plane", clp_data.clp_dataf);
     shader->set_uniform("z_range", clp_data.z_range);
+    shader->set_uniform("darken_inside", this->is_cut_open());
 
     // BBS: to improve the random white pixel issue
     glsafe(::glDisable(GL_CULL_FACE));

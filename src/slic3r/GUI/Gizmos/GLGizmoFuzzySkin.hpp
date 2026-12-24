@@ -41,6 +41,7 @@ protected:
 
     EnforcerBlockerType get_left_button_state_type() const override { return m_active_zone; }
     EnforcerBlockerType get_right_button_state_type() const override { return EnforcerBlockerType::NONE; }
+    bool                is_cut_open() const override;
 
     // BBS
     wchar_t                           m_current_tool = 0;

@@ -258,6 +258,8 @@ protected:
     virtual EnforcerBlockerType get_right_button_state_type() const { return EnforcerBlockerType::BLOCKER; }
     // A hit on a model part that may not be painted counts as a miss, so that the part still occludes.
     virtual bool is_mesh_paintable(int mesh_id) const { return true; }
+    // Whether the section plane is drawn without cut faces, so that the inner sides of the walls behind it show.
+    virtual bool is_cut_open() const { return false; }
 
     float m_cursor_radius = 1.f;
     // BBS

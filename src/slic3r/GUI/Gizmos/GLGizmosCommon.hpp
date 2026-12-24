@@ -242,6 +242,8 @@ public:
     void set_position_by_ratio(double pos, const Vec3d& normal);
     void set_range_and_pos(const Vec3d& cpl_normal, double cpl_offset, double pos);
     void set_behavior(bool hide_clipped, bool fill_cut, double contour_width);
+    // An open cut has no cut faces, only a dark edge around them, to look into the object.
+    void set_open_cut(bool open);
     
     int get_number_of_contours() const;
     std::vector<Vec3d> point_per_contour() const;
@@ -261,6 +263,7 @@ private:
     double m_clp_ratio = 0.;
     double m_active_inst_bb_radius = 0.;
     bool m_hide_clipped = true;
+    bool m_open_cut = false;
 };
 
 } // namespace CommonGizmosDataObjects

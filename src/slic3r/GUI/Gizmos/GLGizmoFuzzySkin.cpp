@@ -47,6 +47,14 @@ void GLGizmoFuzzySkin::on_shutdown()
 {
     m_parent.use_slope(false);
     m_parent.toggle_model_objects_visibility(true);
+    // The other painting tools share the clipper and show the cut faces.
+    if (auto *clipper = m_c->object_clipper(); clipper != nullptr)
+        clipper->set_open_cut(false);
+}
+
+bool GLGizmoFuzzySkin::is_cut_open() const
+{
+    return m_c->object_clipper()->get_position() != 0.;
 }
 
 std::string GLGizmoFuzzySkin::on_get_name() const
@@ -224,6 +232,7 @@ void GLGizmoFuzzySkin::render_painter_gizmo()
     glsafe(::glEnable(GL_DEPTH_TEST));
 
     render_triangles(selection);
+    m_c->object_clipper()->set_open_cut(true);
     m_c->object_clipper()->render_cut();
     m_c->instances_hider()->render_cut();
     render_cursor();
