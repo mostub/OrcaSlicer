@@ -7,10 +7,12 @@
 #include <cmath>
 #include <cstdio>
 #include <istream>
+#include <iterator>
 #include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <boost/filesystem.hpp>
@@ -110,11 +112,49 @@ struct Move
     double                f { 0 };                      // feedrate that applies to the move
     bool                  has_e { false };
     Direction             direction { Direction::None };
+    bool                  wipe { false };               // between the wipe tags
 
     bool is_arc() const { return command != "G1"; }
     bool stands() const { return length <= min_length; }
     // A piece or a move that lost its own E or F word is written from its values.
     void rebuild() { line.clear(); }
+
+    bool moves_xy() const { return axis[0] || axis[1]; }
+
+    void update_length()
+    {
+        const double flat = is_arc() ? std::hypot(from[0] - center[0], from[1] - center[1]) * std::abs(sweep) :
+                                       std::hypot(to[0] - from[0], to[1] - from[1]);
+        length = std::hypot(flat, to[2] - from[2]);
+    }
+
+    void reverse()
+    {
+        std::swap(from, to);
+        sweep = -sweep;
+        if (is_arc())
+            command = command == "G2" ? "G3" : "G2";
+        rebuild();
+    }
+
+    // Length up to the point of the move nearest to p, in XY.
+    double nearest(const std::array<double, 3> &p) const
+    {
+        double t = 0.;
+        if (is_arc()) {
+            const double turn = sweep > 0. ? 1. : -1.;
+            double       angle = (std::atan2(p[1] - center[1], p[0] - center[0]) - std::atan2(from[1] - center[1], from[0] - center[0])) * turn;
+            while (angle < 0.)
+                angle += 2. * pi;
+            t = angle / std::abs(sweep);
+            if (t > 1.) // outside the arc: the nearer end
+                t = std::hypot(p[0] - from[0], p[1] - from[1]) < std::hypot(p[0] - to[0], p[1] - to[1]) ? 0. : 1.;
+        } else {
+            const double dx = to[0] - from[0], dy = to[1] - from[1];
+            t = std::clamp(((p[0] - from[0]) * dx + (p[1] - from[1]) * dy) / (dx * dx + dy * dy), 0., 1.);
+        }
+        return t * length;
+    }
 
     std::array<double, 3> point_at(double t) const
     {
@@ -191,6 +231,23 @@ void split_at(std::vector<Move> &moves, double start, const std::vector<double> 
     moves = std::move(result);
 }
 
+double distance_xy(const std::array<double, 3> &a, const std::array<double, 3> &b) { return std::hypot(a[0] - b[0], a[1] - b[1]); }
+
+// The part of the moves between two lengths.
+std::vector<Move> slice(std::vector<Move> moves, double begin, double end)
+{
+    split_at(moves, 0., {begin, end});
+    std::vector<Move> result;
+    double            position = 0.;
+    for (Move &move : moves) {
+        const double middle = position + move.length / 2.;
+        position += move.length;
+        if (!move.stands() && middle > begin && middle < end)
+            result.push_back(std::move(move));
+    }
+    return result;
+}
+
 class Converter
 {
 public:
@@ -250,6 +307,7 @@ public:
 
         Move move = parse_move(tokens, std::move(normalized));
         move.source = source;
+        move.wipe   = m_wiping;
         move.line   = std::move(line);
         if (!m_timed || m_untouched)
             write(move);
@@ -284,6 +342,10 @@ private:
             set_untouched(false);
         else if (starts_with(" WIPE_TOWER_START"))
             set_untouched(true);
+        else if (comment == "WIPE_START" || comment == " WIPE_START")
+            m_wiping = true;
+        else if (comment == "WIPE_END" || comment == " WIPE_END")
+            m_wiping = false;
     }
 
     void set_untouched(bool untouched)
@@ -411,6 +473,8 @@ private:
         const bool   time_unretract  = unretracts && m_retraction.unretract_time > 0. && m_retraction.unretract_length > min_length;
         if (!time_retract && !time_unretract)
             return;
+        if (time_retract)
+            resize_wipe();
 
         const double line_length = path_length(m_line);
         const double travel      = path_length(m_travel);
@@ -501,6 +565,148 @@ private:
                     move.rebuild();
                 }
             }
+    }
+
+    // Gives the wipe the wipe length, whatever the wipe distance of the G-code is. A longer wipe is cut. A shorter one goes on
+    // over the line the way it went: back over an open line, on over the start of a loop.
+    void resize_wipe()
+    {
+        const auto is_wipe = [](const Move &move) { return move.wipe && !move.stands(); };
+        const auto first   = std::find_if(m_travel.begin(), m_travel.end(), is_wipe);
+        const auto last    = std::find_if_not(first, m_travel.end(), is_wipe);
+        if (first == last || std::any_of(first, last, [](const Move &move) { return move.is_arc(); }))
+            return;
+        // The travel starts where the wipe ends. The Z-hop between them keeps its shape.
+        const auto is_travel = [](const Move &move) { return move.moves_xy() && !move.stands(); };
+        auto       travel    = std::find_if(last, m_travel.end(), [&](const Move &move) { return is_travel(move) && move.to[2] <= move.from[2] + min_length; });
+        if (travel == m_travel.end())
+            for (auto it = last; it != m_travel.end(); ++it)
+                if (is_travel(*it))
+                    travel = it;
+        if (travel == m_travel.end() || travel->is_arc())
+            return;
+
+        const std::array<double, 3> old_end = std::prev(last)->to;
+        std::vector<Move>           wipe(first, last);
+        const double                length = path_length(wipe);
+        if (length < m_retraction.wipe_length)
+            extend_wipe(wipe, length);
+        wipe = slice(std::move(wipe), 0., m_retraction.wipe_length);
+        const std::array<double, 3> end = wipe.back().to;
+
+        // A sloped Z-hop heads for the end of the travel, also from the new start.
+        std::vector<Move *> hop;
+        for (auto it = last; it != travel; ++it)
+            if (is_travel(*it))
+                hop.push_back(&*it);
+        const double to_target = distance_xy(end, travel->to);
+        const bool   slope     = hop.size() == 1 && !hop.front()->is_arc() && to_target > min_length &&
+                           hop.front()->nearest(travel->to) > hop.front()->length - min_length &&
+                           std::abs(distance_xy(old_end, hop.front()->to) + distance_xy(hop.front()->to, travel->to) -
+                                    distance_xy(old_end, travel->to)) < snap_length;
+        std::array<double, 2> shift = {end[0] - old_end[0], end[1] - old_end[1]};
+        for (auto it = last; it != travel; ++it) {
+            const std::array<double, 2> start_shift = shift;
+            if (slope && &*it == hop.front()) {
+                const double share = std::min(1., distance_xy(it->from, it->to) / to_target);
+                for (size_t i = 0; i < 2; ++i)
+                    shift[i] = end[i] + (travel->to[i] - end[i]) * share - it->to[i];
+            }
+            for (size_t i = 0; i < 2; ++i) {
+                it->from[i] += start_shift[i];
+                it->to[i] += shift[i];
+                it->center[i] += start_shift[i];
+            }
+            if (it->moves_xy()) {
+                it->axis[0] = it->axis[1] = true;
+                it->rebuild();
+            }
+            it->update_length();
+        }
+        for (size_t i = 0; i < 2; ++i)
+            travel->from[i] += shift[i];
+        if (!(travel->axis[0] && travel->axis[1])) {
+            travel->axis[0] = travel->axis[1] = true;
+            travel->rebuild();
+        }
+        travel->update_length();
+
+        const auto at = m_travel.erase(first, last);
+        m_travel.insert(at, std::make_move_iterator(wipe.begin()), std::make_move_iterator(wipe.end()));
+    }
+
+    void extend_wipe(std::vector<Move> &wipe, double length) const
+    {
+        constexpr double tolerance = 0.02; // mm, the coordinates of the G-code are rounded
+        const Move       last      = wipe.back();
+        const double     missing   = m_retraction.wipe_length - length + tolerance; // the caller cuts the rest
+
+        std::vector<Move> line;
+        for (Move move : m_line) {
+            // The wipe is level, also after a line that climbs.
+            move.from[2] = move.to[2] = last.to[2];
+            move.axis                 = {true, true, false};
+            move.update_length();
+            move.rebuild();
+            if (move.direction == Direction::Extrude && !move.stands())
+                line.push_back(std::move(move));
+        }
+        const double total = path_length(line);
+
+        std::vector<Move> rest;
+        const auto        back = slice(line, std::max(0., total - length), total);
+        if (!back.empty() && distance_xy(back.front().from, last.to) < tolerance) {
+            rest = slice(line, std::max(0., total - length - missing), total - length);
+            std::reverse(rest.begin(), rest.end());
+            for (Move &move : rest)
+                move.reverse();
+        } else if (!line.empty()) {
+            // A loop: the wipe leads from its end over the seam gap to the end of its first move, and on from there.
+            double position = 0., nearest = tolerance, start = -1.;
+            for (const Move &move : line) {
+                const double at       = move.nearest(last.to);
+                const double distance = distance_xy(move.point_at(at / move.length), last.to);
+                if (distance < nearest) {
+                    nearest = distance;
+                    start   = position + at;
+                }
+                position += move.length;
+                if (position > length + tolerance)
+                    break;
+            }
+            const Move &first = line.front();
+            if (start >= 0.)
+                rest = slice(line, start, start + missing);
+            else if (wipe.size() == 1 && !first.is_arc() &&
+                     std::abs(last.length + distance_xy(last.to, first.to) - distance_xy(last.from, first.to)) < min_length) {
+                rest = slice(line, 0., first.length + missing);
+            }
+        }
+        if (!rest.empty() && !rest.front().is_arc()) {
+            rest.front().from = last.to;
+            rest.front().update_length();
+        }
+        for (Move &move : rest) {
+            Move &before = wipe.back();
+            move.source  = last.source;
+            move.wipe    = true;
+            // One move where the wipe goes straight on.
+            if (!move.is_arc() && !before.is_arc()) {
+                Move joined = before;
+                joined.to   = move.to;
+                joined.axis = {true, true, false};
+                joined.rebuild();
+                joined.update_length();
+                if (std::abs(joined.length - before.length - move.length) < min_length) {
+                    before = std::move(joined);
+                    continue;
+                }
+            }
+            move.direction = last.direction;
+            move.has_e     = last.has_e;
+            move.f         = last.f;
+            wipe.push_back(std::move(move));
+        }
     }
 
     // Moves the ends of a window onto the end of a move next to them, which saves a tiny piece.
@@ -616,6 +822,7 @@ private:
     std::array<double, 3> m_position { 0, 0, 0 };
     bool                  m_untouched { false }; // in custom G-code or the prime tower
     bool                  m_tool_change { false };
+    bool                  m_wiping { false };
 
     // Collected moves: line, travel after it, line after that
     std::vector<Move> m_line;

@@ -185,14 +185,60 @@ TEST_CASE("Beckhoffcode limits the speed of a timed retraction", "[BeckhoffCode]
     }
 }
 
-TEST_CASE("Beckhoffcode retracts along the wipe and the Z-hop without changing the path", "[BeckhoffCode]")
+TEST_CASE("Beckhoffcode retracts along the wipe and unretracts in the descent", "[BeckhoffCode]")
 {
     // The nozzle wipes 1 mm back, hops 0.3 mm up over 0.4 mm and comes down at the next line.
-    const std::string gcode = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\nG1 E-.6 F2700\n;WIPE_START\nG1 F9600\nG1 X9 E-.2\n;WIPE_END\n"
-                              "G1 X9.4 Z1.3 F60000\nG1 X30\nG1 Z1\nG1 E.8 F2100\nG1 X40 E1 F1200\n";
+    const std::string gcode = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\nG1 E-.6 F2700\n;WIPE_START\nG1 F9600\nG1 X9 Y0 E-.2\n;WIPE_END\n"
+                              "G1 X9.4 Y0 Z1.3 F60000\nG1 X30 Y0\nG1 Z1\nG1 E.8 F2100\nG1 X40 E1 F1200\n";
     CHECK(convert(gcode, timed_retraction()) ==
-          "G90\nM82\nG1 X0 Y0 Z1 F6000\nG1 X10 E0.00001 F1200\nG1 X9 E0 F600\nG1 X9.16 Z1.12 E-0.00001\n"
-          "G1 X9.4 Z1.3 F60000\nG1 X29.1\nG1 X30 E0 F600\nG1 Z1 E0.00001\nG1 X40 E0.00002 F1200\nM30\n");
+          "G90\nM82\nG1 X0 Y0 Z1 F6000\nG1 X10 E0.00001 F1200\nG1 X8.8 Y0 E0 F600\n"
+          "G1 X9.2 Y0 Z1.3 F60000\nG1 X29.1 Y0\nG1 X30 Y0 E0.00001 F600\nG1 Z1 E0.00002\nG1 X40 E0.00003 F1200\nM30\n");
+}
+
+TEST_CASE("Beckhoffcode wipes over the wipe length whatever the wipe distance is", "[BeckhoffCode]")
+{
+    // Wipe distances below, at and above the wipe length of 1.2 mm.
+    BeckhoffRetraction retraction = timed_retraction();
+    retraction.retract_offset     = GENERATE(0., -0.5, 0.5);
+    CAPTURE(retraction.retract_offset);
+    const auto gcode = [](const std::string &line, const std::string &wipe, const std::string &travel) {
+        return "M83\n" + line + "G1 E-.6 F2700\n;WIPE_START\nG1 F9600\n" + wipe + ";WIPE_END\n" + travel + "G1 E.8 F2100\nG1 X40 E1 F1200\n";
+    };
+    const auto check_same = [&](const std::string &below, const std::string &at, const std::string &above) {
+        const std::string expected = convert(at, retraction);
+        CHECK(convert(below, retraction) == expected);
+        CHECK(convert(above, retraction) == expected);
+        // The time 0 keeps the wipe distance.
+        CHECK(convert(below) != convert(at));
+    };
+    SECTION("back over an open line and around its corner, with a sloped Z-hop") {
+        const std::string line = "G1 X10 Y0 Z1 F6000\nG1 Y9 E1 F1200\nG1 X11 E.1\n";
+        check_same(gcode(line, "G1 X10.5 Y9 E-.2\n", "G1 X10.9 Y9 Z1.3 F60000\nG1 X30 Y9\nG1 Z1\n"),
+                   gcode(line, "G1 X10 Y9 E-.1\nG1 X10 Y8.8 E-.1\n", "G1 X10.39998 Y8.804 Z1.3 F60000\nG1 X30 Y9\nG1 Z1\n"),
+                   gcode(line, "G1 X10 Y9 E-.1\nG1 X10 Y6 E-.1\n", "G1 X10.395575 Y6.059336 Z1.3 F60000\nG1 X30 Y9\nG1 Z1\n"));
+    }
+    SECTION("on over the start of a loop, with a normal Z-hop") {
+        const std::string line   = "G1 X0 Y0 Z1 F6000\nG1 X1 E1 F1200\nG1 Y10 E1\nG1 X0 E1\nG1 Y0.1 E1\n";
+        const std::string travel = "G1 Z1.4 F60000\nG1 X30 Y9\nG1 Z1\n";
+        // The wipe starts at the end of the loop, which the seam gap keeps open.
+        check_same(gcode(line, "G1 X0.5 Y0.05 E-.2\n", travel), gcode(line, "G1 X1 Y0 E-.1\nG1 X1 Y0.195012 E-.1\n", travel),
+                   gcode(line, "G1 X1 Y0 E-.1\nG1 X1 Y2 E-.1\n", travel));
+    }
+    SECTION("with a Z-hop along an arc") {
+        const std::string line = "G1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\n";
+        const std::string hop  = "G3 Z1.4 I0.5 J0 F60000\nG1 X30 Y9\nG1 Z1\n";
+        check_same(gcode(line, "G1 X9.5 Y0 E-.2\n", hop), gcode(line, "G1 X8.8 Y0 E-.2\n", hop), gcode(line, "G1 X7 Y0 E-.2\n", hop));
+    }
+}
+
+TEST_CASE("Beckhoffcode continues into the travel where no line is left to wipe over", "[BeckhoffCode]")
+{
+    // The line is 0.8 mm long, the wipe goes back over all of it.
+    BeckhoffRetraction retraction = timed_retraction();
+    retraction.unretract_time     = 0.;
+    const std::string wipe        = GENERATE("G1 X9.5 Y0 E-.1\n", "G1 X9.2 Y0 E-.1\n");
+    CHECK(convert("M83\nG1 X9.2 Y0 F6000\nG1 X10 E1 F1200\n;WIPE_START\n" + wipe + ";WIPE_END\nG1 X9.2 Y20 F6000\nG1 E1\n", retraction) ==
+          "G90\nM82\nG1 X9.2 Y0 F6000\nG1 X10 E0.00001 F1200\nG1 X9.2 Y0 E0 F600\nG1 X9.2 Y0.4 E-0.00001\nG1 X9.2 Y20 F6000\nG1 E0\nM30\n");
 }
 
 TEST_CASE("Beckhoffcode divides an arc around its centre", "[BeckhoffCode]")

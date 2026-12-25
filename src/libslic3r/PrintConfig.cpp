@@ -5017,9 +5017,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("beckhoff_wipe_length", coFloat);
     def->label = L("Wipe length");
     def->category = L("Extruder");
-    def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. It follows the path the nozzle takes "
-                     "after the line: first the wipe, as long as the wipe distance, then the travel. For an even move without a "
-                     "turn, disable wiping or set the wipe distance to at least this length.\n\n"
+    def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. With wiping enabled, the nozzle wipes "
+                     "this far in the exported file and the wipe distance has no effect; the preview still shows the wipe "
+                     "distance. Without wiping, it retracts at the start of the travel.\n\n"
                      "Where the path is shorter, the move is slower and takes the same time.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
