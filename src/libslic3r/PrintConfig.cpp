@@ -4999,6 +4999,84 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Sparse infill only"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<ArcFittingMode>(ArcFittingMode::Disabled));
+    // 3DKG: retraction of the Beckhoffcode export, see BeckhoffRetraction.
+    def = this->add("beckhoff_retract_time", coFloat);
+    def->label = L("Retraction time");
+    def->category = L("Extruder");
+    def->tooltip = L("Only for the Beckhoffcode G-code flavor: how long a retraction takes. It is then made while the nozzle moves "
+                     "over the wipe length, at the speed that takes this time: 1.2 mm in 120 ms are 10 mm/s (F600).\n\n"
+                     "The control accelerates and brakes, so the actual time can be longer. The retraction is not slower than 1 mm/s "
+                     "and not faster than the travel speed.\n\n"
+                     "0 retracts while the nozzle stands still.");
+    def->sidetext = L("ms");	// milliseconds, CIS languages need translation
+    def->min = 0;
+    def->max = 1000000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("beckhoff_wipe_length", coFloat);
+    def->label = L("Wipe length");
+    def->category = L("Extruder");
+    def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. It follows the path the nozzle takes "
+                     "after the line: first the wipe, as long as the wipe distance, then the travel. For an even move without a "
+                     "turn, disable wiping or set the wipe distance to at least this length.\n\n"
+                     "Where the path is shorter, the move is slower and takes the same time.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.2));
+
+    def = this->add("beckhoff_retract_offset", coFloat);
+    def->label = L("Retraction offset");
+    def->category = L("Extruder");
+    def->tooltip = L("Moves the start of the retraction, when the retraction time is above 0. Negative: it starts this far before the end of "
+                     "the line, which gets no material from there on. Positive: it starts this far after the end of the line.\n\n"
+                     "At most half of the line is used.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1000;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("beckhoff_unretract_time", coFloat);
+    def->label = L("Unretraction time");
+    def->category = L("Extruder");
+    def->tooltip = L("Only for the Beckhoffcode G-code flavor: how long the unretraction takes. It is then made while the nozzle moves "
+                     "over the unretraction length, at the speed that takes this time.\n\n"
+                     "The control accelerates and brakes, so the actual time can be longer. The unretraction is not slower than "
+                     "1 mm/s and not faster than the travel speed.\n\n"
+                     "0 unretracts while the nozzle stands still.");
+    def->sidetext = L("ms");	// milliseconds, CIS languages need translation
+    def->min = 0;
+    def->max = 1000000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("beckhoff_unretract_length", coFloat);
+    def->label = L("Unretraction length");
+    def->category = L("Extruder");
+    def->tooltip = L("Length of the move that unretracts, when the unretraction time is above 0. It is the last part of the travel to the "
+                     "line, including the descent after a Z-hop.\n\n"
+                     "Where the travel is shorter, the move is slower and takes the same time.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.2));
+
+    def = this->add("beckhoff_unretract_offset", coFloat);
+    def->label = L("Unretraction offset");
+    def->category = L("Extruder");
+    def->tooltip = L("Moves the end of the unretraction, when the unretraction time is above 0. At 0 it is complete at the start of the "
+                     "line. Negative: it is complete this far before the line. Positive: it reaches this far into the line.\n\n"
+                     "At most half of the line is used.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -1000;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
     // BBS
     def = this->add("gcode_add_line_number", coBool);
     def->label = L("Add line number");

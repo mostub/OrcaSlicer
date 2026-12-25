@@ -4158,6 +4158,12 @@ void TabPrint::build()
         for (const PublishablePrinterOption& opt : publishable_printer_retraction_options())
             optgroup->append_single_option_line(opt.key, opt.icon, 0);
 
+        // 3DKG: retraction of the Beckhoffcode export
+        optgroup = page->new_optgroup(L("Beckhoff retraction"), L"param_retraction");
+        for (const char *key : {"beckhoff_retract_time", "beckhoff_wipe_length", "beckhoff_retract_offset",
+                                "beckhoff_unretract_time", "beckhoff_unretract_length", "beckhoff_unretract_offset"})
+            optgroup->append_single_option_line(key);
+
         optgroup = page->new_optgroup(L("Z-Hop"), L"param_extruder_lift_enforcement");
         for (const PublishablePrinterOption& opt : publishable_printer_z_hop_options())
             optgroup->append_single_option_line(opt.key, opt.icon, 0);

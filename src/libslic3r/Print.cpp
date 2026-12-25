@@ -344,6 +344,13 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "hot_plate_temp_initial_layer",
         "textured_plate_temp_initial_layer",
         "gcode_add_line_number",
+        // 3DKG: applied when the G-code is saved, the G-code window shows the result.
+        "beckhoff_retract_time",
+        "beckhoff_wipe_length",
+        "beckhoff_retract_offset",
+        "beckhoff_unretract_time",
+        "beckhoff_unretract_length",
+        "beckhoff_unretract_offset",
         "layer_change_gcode",
         "time_lapse_gcode",
         "wrapping_detection_gcode",

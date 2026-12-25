@@ -511,7 +511,7 @@ static bool run_post_process_scripts_impl(
         }
         if (have_beckhoff) {
             BOOST_LOG_TRIVIAL(info) << "Converting " << path << " to Beckhoffcode";
-            beckhoff_code_convert_file(path);
+            beckhoff_code_convert_file(path, BeckhoffRetraction::from_config(config));
         }
     } catch (...) {
         remove_output_name_file();

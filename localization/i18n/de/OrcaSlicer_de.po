@@ -39295,6 +39295,138 @@ msgstr ""
 "Wänden wird deshalb keine Lückenfüllung gesetzt."
 
 # AI Translated
+msgid "Retraction time"
+msgstr "Rückzugszeit"
+
+# AI Translated
+msgid ""
+"Only for the Beckhoffcode G-code flavor: how long a retraction takes. It is "
+"then made while the nozzle moves over the wipe length, at the speed that "
+"takes this time: 1.2 mm in 120 ms are 10 mm/s (F600).\n\n"
+"The control accelerates and brakes, so the actual time can be longer. The "
+"retraction is not slower than 1 mm/s and not faster than the travel "
+"speed.\n\n"
+"0 retracts while the nozzle stands still."
+msgstr ""
+"Nur beim G-Code-Typ Beckhoffcode: Dauer eines Rückzugs. Er läuft dann in "
+"der Bewegung über die Wischlänge, so schnell, dass er genau diese Zeit "
+"dauert: 1,2 mm in 120 ms sind 10 mm/s (F600).\n\n"
+"Die Steuerung beschleunigt und bremst, die tatsächliche Dauer kann deshalb "
+"länger sein. Der Rückzug fährt nicht langsamer als 1 mm/s und nicht "
+"schneller als die Fahrgeschwindigkeit.\n\n"
+"Bei 0 steht die Düse beim Rückzug still."
+
+# AI Translated
+msgid "Wipe length"
+msgstr "Wischlänge"
+
+# AI Translated
+msgid ""
+"Length of the move that retracts, when the retraction time is above 0. It "
+"follows the path the nozzle takes after the line: first the wipe, as long "
+"as the wipe distance, then the travel. For an even move without a turn, "
+"disable wiping or set the wipe distance to at least this length.\n\n"
+"Where the path is shorter, the move is slower and takes the same time."
+msgstr ""
+"Länge der Bewegung, in der zurückgezogen wird, wenn die Rückzugszeit größer "
+"als 0 ist. Sie folgt dem Weg der Düse nach der Linie: zuerst dem Wischen, "
+"so weit wie die Wischdistanz, dann der Leerfahrt. Für eine gleichmäßige "
+"Bewegung ohne Umkehr das Wischen ausschalten oder die Wischdistanz "
+"mindestens so groß wie diese Länge wählen.\n\n"
+"Ist der Weg kürzer, fährt die Düse langsamer und braucht dieselbe Zeit."
+
+# AI Translated
+msgid "Retraction offset"
+msgstr "Rückzugsversatz"
+
+# AI Translated
+msgid ""
+"Moves the start of the retraction, when the retraction time is above 0. "
+"Negative: it starts this far before the end of the line, which gets no "
+"material from there on. Positive: it starts this far after the end of the "
+"line.\n\n"
+"At most half of the line is used."
+msgstr ""
+"Verschiebt den Beginn des Rückzugs, wenn die Rückzugszeit größer als 0 ist. "
+"Negativ: Er beginnt so weit vor dem Ende der Linie, die ab dort kein "
+"Material mehr bekommt. Positiv: Er beginnt so weit nach dem Ende der "
+"Linie.\n\n"
+"Höchstens die halbe Linie wird dafür genutzt."
+
+# AI Translated
+msgid "Unretraction time"
+msgstr "Einzugszeit"
+
+# AI Translated
+msgid ""
+"Only for the Beckhoffcode G-code flavor: how long the unretraction takes. "
+"It is then made while the nozzle moves over the unretraction length, at the "
+"speed that takes this time.\n\n"
+"The control accelerates and brakes, so the actual time can be longer. The "
+"unretraction is not slower than 1 mm/s and not faster than the travel "
+"speed.\n\n"
+"0 unretracts while the nozzle stands still."
+msgstr ""
+"Nur beim G-Code-Typ Beckhoffcode: Dauer des Einzugs. Er läuft dann in der "
+"Bewegung über die Einzugslänge, so schnell, dass er genau diese Zeit "
+"dauert.\n\n"
+"Die Steuerung beschleunigt und bremst, die tatsächliche Dauer kann deshalb "
+"länger sein. Der Einzug fährt nicht langsamer als 1 mm/s und nicht "
+"schneller als die Fahrgeschwindigkeit.\n\n"
+"Bei 0 steht die Düse beim Einzug still."
+
+# AI Translated
+msgid "Unretraction length"
+msgstr "Einzugslänge"
+
+# AI Translated
+msgid ""
+"Length of the move that unretracts, when the unretraction time is above 0. "
+"It is the last part of the travel to the line, including the descent after "
+"a Z-hop.\n\n"
+"Where the travel is shorter, the move is slower and takes the same time."
+msgstr ""
+"Länge der Bewegung, in der wieder eingezogen wird, wenn die Einzugszeit "
+"größer als 0 ist. Es ist der letzte Teil der Leerfahrt zur Linie, "
+"einschließlich des Absenkens nach einem Z-Sprung.\n\n"
+"Ist die Leerfahrt kürzer, fährt die Düse langsamer und braucht dieselbe "
+"Zeit."
+
+# AI Translated
+msgid "Unretraction offset"
+msgstr "Einzugsversatz"
+
+# AI Translated
+msgid ""
+"Moves the end of the unretraction, when the unretraction time is above 0. "
+"At 0 it is complete at the start of the line. Negative: it is complete this "
+"far before the line. Positive: it reaches this far into the line.\n\n"
+"At most half of the line is used."
+msgstr ""
+"Verschiebt das Ende des Einzugs, wenn die Einzugszeit größer als 0 ist. Bei "
+"0 ist er am Anfang der Linie fertig. Negativ: Er ist so weit vor der Linie "
+"fertig. Positiv: Er reicht so weit in die Linie hinein.\n\n"
+"Höchstens die halbe Linie wird dafür genutzt."
+
+# AI Translated
+msgid "Beckhoff retraction"
+msgstr "Beckhoff-Rückzug"
+
+# AI Translated
+msgid "Only available for the Beckhoffcode G-code flavor."
+msgstr "Nur beim G-Code-Typ Beckhoffcode verfügbar."
+
+# AI Translated
+msgid "Set a retraction time above 0 to edit this setting."
+msgstr ""
+"Stelle eine Rückzugszeit über 0 ein, um diese Einstellung zu bearbeiten."
+
+# AI Translated
+msgid "Set an unretraction time above 0 to edit this setting."
+msgstr ""
+"Stelle eine Einzugszeit über 0 ein, um diese Einstellung zu bearbeiten."
+
+# AI Translated
 msgid "Height-shifted line"
 msgstr "Höhenversetzte Linie"
 

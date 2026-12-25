@@ -32844,3 +32844,83 @@ msgstr ""
 
 msgid "Cuts the part open from the camera to paint hidden inner walls. Only changes the view."
 msgstr ""
+
+msgid "Retraction time"
+msgstr ""
+
+msgid ""
+"Only for the Beckhoffcode G-code flavor: how long a retraction takes. It is "
+"then made while the nozzle moves over the wipe length, at the speed that "
+"takes this time: 1.2 mm in 120 ms are 10 mm/s (F600).\n\n"
+"The control accelerates and brakes, so the actual time can be longer. The "
+"retraction is not slower than 1 mm/s and not faster than the travel "
+"speed.\n\n"
+"0 retracts while the nozzle stands still."
+msgstr ""
+
+msgid "Wipe length"
+msgstr ""
+
+msgid ""
+"Length of the move that retracts, when the retraction time is above 0. It "
+"follows the path the nozzle takes after the line: first the wipe, as long "
+"as the wipe distance, then the travel. For an even move without a turn, "
+"disable wiping or set the wipe distance to at least this length.\n\n"
+"Where the path is shorter, the move is slower and takes the same time."
+msgstr ""
+
+msgid "Retraction offset"
+msgstr ""
+
+msgid ""
+"Moves the start of the retraction, when the retraction time is above 0. "
+"Negative: it starts this far before the end of the line, which gets no "
+"material from there on. Positive: it starts this far after the end of the "
+"line.\n\n"
+"At most half of the line is used."
+msgstr ""
+
+msgid "Unretraction time"
+msgstr ""
+
+msgid ""
+"Only for the Beckhoffcode G-code flavor: how long the unretraction takes. "
+"It is then made while the nozzle moves over the unretraction length, at the "
+"speed that takes this time.\n\n"
+"The control accelerates and brakes, so the actual time can be longer. The "
+"unretraction is not slower than 1 mm/s and not faster than the travel "
+"speed.\n\n"
+"0 unretracts while the nozzle stands still."
+msgstr ""
+
+msgid "Unretraction length"
+msgstr ""
+
+msgid ""
+"Length of the move that unretracts, when the unretraction time is above 0. "
+"It is the last part of the travel to the line, including the descent after "
+"a Z-hop.\n\n"
+"Where the travel is shorter, the move is slower and takes the same time."
+msgstr ""
+
+msgid "Unretraction offset"
+msgstr ""
+
+msgid ""
+"Moves the end of the unretraction, when the unretraction time is above 0. "
+"At 0 it is complete at the start of the line. Negative: it is complete this "
+"far before the line. Positive: it reaches this far into the line.\n\n"
+"At most half of the line is used."
+msgstr ""
+
+msgid "Beckhoff retraction"
+msgstr ""
+
+msgid "Only available for the Beckhoffcode G-code flavor."
+msgstr ""
+
+msgid "Set a retraction time above 0 to edit this setting."
+msgstr ""
+
+msgid "Set an unretraction time above 0 to edit this setting."
+msgstr ""

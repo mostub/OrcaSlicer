@@ -1294,6 +1294,18 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");
     toggle_field("wipe_speed",!is_role_based_wipe_speed, -1, _L("Disable role-based wipe speed to edit wipe speed manually."));
 
+    // 3DKG: retraction of the Beckhoffcode export
+    const bool     is_beckhoff     = gcflavor == GCodeFlavor::gcfBeckhoffcode;
+    const wxString beckhoff_reason = _L("Only available for the Beckhoffcode G-code flavor.");
+    toggle_field("beckhoff_retract_time", is_beckhoff, -1, beckhoff_reason);
+    toggle_field("beckhoff_unretract_time", is_beckhoff, -1, beckhoff_reason);
+    for (auto el : {"beckhoff_wipe_length", "beckhoff_retract_offset"})
+        toggle_field(el, is_beckhoff && config->opt_float("beckhoff_retract_time") > 0, -1,
+                     is_beckhoff ? _L("Set a retraction time above 0 to edit this setting.") : beckhoff_reason);
+    for (auto el : {"beckhoff_unretract_length", "beckhoff_unretract_offset"})
+        toggle_field(el, is_beckhoff && config->opt_float("beckhoff_unretract_time") > 0, -1,
+                     is_beckhoff ? _L("Set an unretraction time above 0 to edit this setting.") : beckhoff_reason);
+
     const bool have_wipe_inward = config->opt_bool("wipe_inward");
     toggle_line("wipe_inward_distance", have_wipe_inward, -1, _L("Enable inward wiping to edit inward wipe distance."));
 

@@ -2,6 +2,7 @@
 #define slic3r_GCodeViewer_hpp_
 
 #include "3DScene.hpp"
+#include "libslic3r/BeckhoffCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "IMSlider.hpp"
@@ -161,7 +162,8 @@ public:
             float m_scale = 1.0f;
             GCodeWindow() = default;
             ~GCodeWindow() { stop_mapping_file(); }
-            void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode = false);
+            void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode = false,
+                            const BeckhoffRetraction &beckhoff_retraction = {});
             void reset() {
                 stop_mapping_file();
                 m_lines_ends.clear();

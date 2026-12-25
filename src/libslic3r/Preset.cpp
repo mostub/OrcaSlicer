@@ -1466,6 +1466,8 @@ static std::vector<std::string> s_Preset_print_options{
     "tree_support_branch_diameter_angle",
     "detect_narrow_internal_solid_infill",
     "gcode_add_line_number",
+    "beckhoff_retract_time", "beckhoff_wipe_length", "beckhoff_retract_offset",
+    "beckhoff_unretract_time", "beckhoff_unretract_length", "beckhoff_unretract_offset",
     "enable_arc_fitting",
     "precise_z_height",
     "shrinkage_compensation_xy", "shrinkage_compensation_z",
