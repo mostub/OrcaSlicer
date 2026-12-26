@@ -1,4 +1,6 @@
 #include "libslic3r/ArcFitter.hpp"
+#include "libslic3r/BeckhoffCodeText.hpp"
+#include "libslic3r/BeckhoffRetraction.hpp"
 #include "ExclusionVolumePathCheck.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
@@ -90,6 +92,7 @@ static const float MMMIN_TO_MMSEC = 1.0f / 60.0f;
 static const float DRAW_ARC_TOLERANCE = 0.0125f;            //0.0125mm tolerance for drawing arc
 
 static const float DEFAULT_ACCELERATION = 1500.0f; // Prusa Firmware 1_75mm_MK2
+static const float TIMED_RETRACTION_ACCELERATION = 1e9f; // mm/s^2, makes the ramps take no time
 static const float DEFAULT_RETRACT_ACCELERATION = 1500.0f; // Prusa Firmware 1_75mm_MK2
 static const float DEFAULT_TRAVEL_ACCELERATION = 1250.0f;
 
@@ -3818,6 +3821,7 @@ void GCodeProcessor::reset()
     m_cached_position.reset();
     m_klipper_gcode_states.clear();
     m_wiping = false;
+    m_timed_retraction = {};
     m_flushing = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
@@ -4523,6 +4527,48 @@ bool GCodeProcessor::get_last_position_from_gcode(const std::string &gcode_str, 
     return is_z_changed;
 }
 
+// The moves between these tags retract or unretract while they travel. A marker of its own shows where, as a standing
+// retraction has one.
+bool GCodeProcessor::process_beckhoff_retraction_tag(const std::string_view comment)
+{
+    if (comment == BeckhoffRetractionFilter::retract_start_tag) {
+        store_retraction_marker(EMoveType::Retract);
+        m_timed_retraction = { EMoveType::Retract };
+        return true;
+    }
+    if (boost::starts_with(comment, BeckhoffRetractionFilter::unretract_tag)) {
+        const std::string_view shares = comment.substr(BeckhoffRetractionFilter::unretract_tag.size());
+        const size_t           comma  = shares.find(',');
+        TimedRetraction        unretraction { EMoveType::Unretract };
+        if (comma != std::string_view::npos && BeckhoffCodeText::parse_number(shares.substr(0, comma), unretraction.refill) &&
+            BeckhoffCodeText::parse_number(shares.substr(comma + 1), unretraction.displaced))
+            m_timed_retraction = unretraction;
+        return true;
+    }
+    if (comment == BeckhoffRetractionFilter::unretract_end_tag) {
+        // An unretraction that stands still already has its marker.
+        if (m_result.moves.empty() || m_result.moves.back().type != EMoveType::Unretract)
+            store_retraction_marker(EMoveType::Unretract);
+        m_timed_retraction = {};
+        return true;
+    }
+    if (comment == BeckhoffRetractionFilter::retract_end_tag) {
+        m_timed_retraction = {};
+        return true;
+    }
+    return false;
+}
+
+void GCodeProcessor::store_retraction_marker(EMoveType type)
+{
+    // At the current position, without a length of its own.
+    const AxisCoords start_position = std::exchange(m_start_position, m_end_position);
+    const float      travel_dist    = std::exchange(m_travel_dist, 0.f);
+    store_move_vertex(type);
+    m_start_position = start_position;
+    m_travel_dist    = travel_dist;
+}
+
 void GCodeProcessor::process_tags(const std::string_view comment, bool producers_enabled)
 {
     // producers tags
@@ -4598,6 +4644,9 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         m_wiping = false;
         return;
     }
+
+    if (process_beckhoff_retraction_tag(comment))
+        return;
 
     if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Tower_Start))) {
         m_wipe_tower = true;
@@ -5346,7 +5395,12 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     float area_filament_cross_section = static_cast<float>(M_PI) * sqr(filament_radius);
 
     auto move_type = [this](const AxisCoords& delta_pos) {
-        if (m_wiping)
+        const bool moves = delta_pos[X] != 0.0f || delta_pos[Y] != 0.0f || delta_pos[Z] != 0.0f;
+        if (m_timed_retraction.type == EMoveType::Retract && moves)
+            return EMoveType::Wipe;
+        else if (m_timed_retraction.type == EMoveType::Unretract && moves)
+            return m_timed_retraction.on_line() ? EMoveType::Extrude : EMoveType::Travel;
+        else if (m_wiping)
             return EMoveType::Wipe;
         else if (delta_pos[E] < 0.0f)
             return (delta_pos[X] != 0.0f || delta_pos[Y] != 0.0f || delta_pos[Z] != 0.0f) ? EMoveType::Travel : EMoveType::Retract;
@@ -5457,6 +5511,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     } else if (type == EMoveType::Extrude) {
         accounted_volume = volume_extruded_filament;
     }
+    // The filament of the line alone, without what the unretraction adds.
+    double line_e = delta_pos[E];
+    if (m_timed_retraction.type == EMoveType::Unretract) {
+        line_e *= m_timed_retraction.line_share();
+        if (!m_track_retracted_filament)
+            accounted_volume = volume_extruded_filament * (1.0 - m_timed_retraction.refill);
+    }
 
     if (accounted_volume > 0.0) {
         if (m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role == ExtrusionRole::erSupportTransition)
@@ -5468,7 +5529,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     }
 
     if (type == EMoveType::Extrude) {
-        float area_toolpath_cross_section = static_cast<float>(volume_extruded_filament) / delta_xyz;
+        float area_toolpath_cross_section = static_cast<float>(static_cast<double>(area_filament_cross_section) * line_e) / delta_xyz;
         // volume extruded filament / tool displacement = area toolpath cross section
         m_mm3_per_mm = area_toolpath_cross_section;
 
@@ -5501,13 +5562,13 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             m_width = m_forced_width;
         else if (wall_role() == erExternalPerimeter)
             // cross section: rectangle
-            m_width = delta_pos[E] * static_cast<float>(M_PI * sqr(1.05f * filament_radius)) / (delta_xyz * m_height);
+            m_width = line_e * static_cast<float>(M_PI * sqr(1.05f * filament_radius)) / (delta_xyz * m_height);
         else if (m_extrusion_role == erBridgeInfill || m_extrusion_role == erInternalBridgeInfill || m_extrusion_role == erNone)
             // cross section: circle
-            m_width = static_cast<float>(m_result.filament_diameters[filament_id]) * std::sqrt(delta_pos[E] / delta_xyz);
+            m_width = static_cast<float>(m_result.filament_diameters[filament_id]) * std::sqrt(line_e / delta_xyz);
         else
             // cross section: rectangle + 2 semicircles
-            m_width = delta_pos[E] * static_cast<float>(M_PI * sqr(filament_radius)) / (delta_xyz * m_height) + static_cast<float>(1.0 - 0.25 * M_PI) * m_height;
+            m_width = line_e * static_cast<float>(M_PI * sqr(filament_radius)) / (delta_xyz * m_height) + static_cast<float>(1.0 - 0.25 * M_PI) * m_height;
 
         if (m_width == 0.0f)
             m_width = DEFAULT_TOOLPATH_WIDTH;
@@ -5544,6 +5605,9 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     assert(distance != 0.0f);
     float inv_distance = 1.0f / distance;
 
+    // The F of a retraction that travels states its duration, so it takes its length over F, without a ramp or a machine limit.
+    const bool timed_move = m_timed_retraction.type != EMoveType::Noop && delta_xyz > 0.0f;
+
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         TimeMachine& machine = m_time_processor.machines[i];
         if (!machine.enabled)
@@ -5553,7 +5617,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         TimeMachine::State& prev = machine.prev;
         std::vector<TimeBlock>& blocks = machine.blocks;
 
-        curr.feedrate = (delta_pos[E] == 0.0f) ?
+        curr.feedrate = timed_move ? m_feedrate : (delta_pos[E] == 0.0f) ?
             minimum_travel_feedrate(static_cast<PrintEstimatedStatistics::ETimeMode>(i), m_feedrate) :
             minimum_feedrate(static_cast<PrintEstimatedStatistics::ETimeMode>(i), m_feedrate);
 
@@ -5594,9 +5658,9 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         //Only need to handle when both prev and curr segment has movement in x-y plane
         // Orca: a smooth arc takes its own radius. The estimate below would read the turn from the previous
         // move into the arc's first chord as its curvature.
-        if (m_smooth_arc)
+        if (!timed_move && m_smooth_arc)
             curr.feedrate = std::min(curr.feedrate, std::sqrt(get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) * m_smooth_arc->radius));
-        else if (m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
+        else if (!timed_move && m_flavor != gcfKlipper && (prev.exit_direction(0) != 0.0f || prev.exit_direction(1) != 0.0f) &&
             (curr.enter_direction(0) != 0.0f || curr.enter_direction(1) != 0.0f)) {
             Vec3f v1 = prev.exit_direction;
             v1(2, 0) = 0.0f;
@@ -5637,7 +5701,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
                 curr.axis_feedrate[a] *= machine.extrude_factor_override_percentage;
 
             curr.abs_axis_feedrate[a] = std::abs(curr.axis_feedrate[a]);
-            if (curr.abs_axis_feedrate[a] != 0.0f && (a != E || limit_extruder) &&
+            if (!timed_move && curr.abs_axis_feedrate[a] != 0.0f && (a != E || limit_extruder) &&
                 (m_flavor != gcfKlipper || a == Z || a == E)) {
                 float axis_max_feedrate = get_axis_max_feedrate(static_cast<PrintEstimatedStatistics::ETimeMode>(i), static_cast<Axis>(a), m_machine_config_idx);
                 if (axis_max_feedrate != 0.0f) min_feedrate_factor = std::min<float>(min_feedrate_factor, axis_max_feedrate / curr.abs_axis_feedrate[a]);
@@ -5683,6 +5747,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
                 acceleration = axis_max_acceleration / (std::abs(delta_pos[a]) * inv_distance);
         }
 
+        if (timed_move)
+            acceleration = TIMED_RETRACTION_ACCELERATION;
         block.acceleration = acceleration;
         if (m_flavor == gcfKlipper) {
             block.junction_deviation = get_junction_deviation(static_cast<PrintEstimatedStatistics::ETimeMode>(i), acceleration);
@@ -5864,16 +5930,21 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             //BBS: m_result.moves.back().position has plate offset, must minus plate offset before calculate the real seam position
             const Vec3f new_pos = m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset;
             const std::optional<Vec3f> first_vertex = m_seams_detector.get_first_vertex();
+            bool                       end_of_wall  = true;
             // the threshold value = 0.0625f == 0.25 * 0.25 is arbitrary, we may find some smarter condition later
 
             if ((new_pos - *first_vertex).squaredNorm() < 0.0625f) {
                 set_end_position(0.5f * (new_pos + *first_vertex) + m_z_offset * Vec3f::UnitZ());
                 store_move_vertex(EMoveType::Seam);
                 set_end_position(curr_pos);
-            }
+            } else if (m_timed_retraction.type == EMoveType::Retract)
+                // The retraction took the end of the wall: the seam is where the wall would have ended.
+                end_of_wall = false;
 
-            m_seams_detector.activate(false);
-            m_outer_overhang_candidate = false;
+            if (end_of_wall) {
+                m_seams_detector.activate(false);
+                m_outer_overhang_candidate = false;
+            }
         }
     }
     else if (type == EMoveType::Extrude && external_for_seam) {
@@ -5881,7 +5952,9 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         m_seams_detector.set_first_vertex(m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset);
     }
 
-    if (type == EMoveType::Extrude)
+    if (m_timed_retraction.type == EMoveType::Unretract)
+        add_object_mass(filament_id, area_filament_cross_section * delta_pos[E] * float(1. - m_timed_retraction.refill));
+    else if (type == EMoveType::Extrude)
         add_object_mass(filament_id, area_filament_cross_section * delta_pos[E]);
 
     // store move

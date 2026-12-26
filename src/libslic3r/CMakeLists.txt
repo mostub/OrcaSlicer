@@ -326,6 +326,9 @@ set(lisbslic3r_sources
     GCode/WipeTowerEstimate.hpp
     BeckhoffCode.cpp
     BeckhoffCode.hpp
+    BeckhoffCodeText.hpp
+    BeckhoffRetraction.cpp
+    BeckhoffRetraction.hpp
     GCodeWriter.cpp
     GCodeWriter.hpp
     Geometry/ArcWelder.hpp

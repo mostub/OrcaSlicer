@@ -1,6 +1,7 @@
 #ifndef slic3r_GCode_hpp_
 #define slic3r_GCode_hpp_
 
+#include "BeckhoffRetraction.hpp"
 #include "ExtrusionEntity.hpp"
 #include "ExPolygon.hpp"
 #include "Polygon.hpp"
@@ -437,6 +438,10 @@ protected:
         void flush();
         void close();
 
+        // Passes everything written from now on through the Beckhoff retraction, the last filter before the file and the
+        // G-code processor. It holds back the end of the G-code, which flush() writes.
+        void set_beckhoff_retraction(const BeckhoffRetraction &retraction) { m_beckhoff_retraction = std::make_unique<BeckhoffRetractionFilter>(retraction); }
+
         // Write a string into a file.
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
@@ -450,9 +455,12 @@ protected:
         void write_format(const char* format, ...);
 
     private:
+        void write_filtered(const std::string &gcode);
+
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
+        std::unique_ptr<BeckhoffRetractionFilter> m_beckhoff_retraction;
     };
 
     // Virtual hooks for belt printer subclass (BeltGCode).

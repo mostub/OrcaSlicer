@@ -10060,6 +10060,7 @@ TEST_CASE("The process extruder values win over an old printer file, also when s
     PresetBundle bundle;
     // An old printer file still holds the extruder options; the process holds others.
     bundle.printers.get_edited_preset().config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" }, // Beckhoffcode replaces the retraction options.
         { "nozzle_diameter", "0.6" }, { "retraction_length", "2" }, { "z_hop", "0.6" } });
     bundle.prints.get_edited_preset().config.set_deserialize_strict({
         { "nozzle_diameter", "0.4" }, { "retraction_length", "0.8" }, { "z_hop", "0.2" } });
@@ -10143,7 +10144,8 @@ TEST_CASE("A saved process keeps its extruder values after a restart, an old pro
     // The printer file still holds the values from before the process owned the extruder options.
     auto start = [&temp_dir](PresetBundle &bundle) {
         Preset &printer = add_inmemory_preset(bundle.printers, "3DKG");
-        printer.config.set_deserialize_strict({ { "nozzle_diameter", "3" }, { "retraction_length", "0.9" }, { "retraction_speed", "45" } });
+        printer.config.set_deserialize_strict({ { "gcode_flavor", "marlin2" }, // Beckhoffcode replaces the retraction options.
+            { "nozzle_diameter", "3" }, { "retraction_length", "0.9" }, { "retraction_speed", "45" } });
         bundle.printers.select_preset_by_name("3DKG", true);
         add_inmemory_preset(bundle.prints, "System Process").is_system = true;
         PresetsConfigSubstitutions substitutions;

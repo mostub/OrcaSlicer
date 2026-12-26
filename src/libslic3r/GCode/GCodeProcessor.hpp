@@ -1286,6 +1286,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Klipper SAVE_GCODE_STATE states by NAME.
         std::unordered_map<std::string, KlipperGCodeState> m_klipper_gcode_states;
         bool m_wiping;
+        // A retraction or unretraction that travels, see BeckhoffRetractionFilter.
+        struct TimedRetraction
+        {
+            EMoveType type { EMoveType::Noop }; // Retract, Unretract or Noop
+            // Shares of the filament of an unretracting move, see BeckhoffRetractionFilter::unretract_tag.
+            double refill { 0. };
+            double displaced { 0. };
+            double line_share() const { return std::max(0., 1. - refill - displaced); }
+            bool   on_line() const { return line_share() > 1e-6; }
+        };
+        TimedRetraction m_timed_retraction;
         bool m_flushing; // mark a section with real flush
         bool m_virtual_flushing; // mark a section with virtual flush, only for statistics
         bool m_wipe_tower;
@@ -1548,6 +1559,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         // Process tags embedded into comments
         void process_tags(const std::string_view comment, bool producers_enabled);
+        bool process_beckhoff_retraction_tag(const std::string_view comment);
+        // Stores a vertex that marks a retraction or unretraction at the current position.
+        void store_retraction_marker(EMoveType type);
         bool process_producers_tags(const std::string_view comment);
         bool process_bambuslicer_tags(const std::string_view comment);
         bool process_cura_tags(const std::string_view comment);

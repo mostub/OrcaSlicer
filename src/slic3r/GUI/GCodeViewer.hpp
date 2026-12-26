@@ -162,8 +162,7 @@ public:
             float m_scale = 1.0f;
             GCodeWindow() = default;
             ~GCodeWindow() { stop_mapping_file(); }
-            void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode = false,
-                            const BeckhoffRetraction &beckhoff_retraction = {});
+            void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode = false);
             void reset() {
                 stop_mapping_file();
                 m_lines_ends.clear();

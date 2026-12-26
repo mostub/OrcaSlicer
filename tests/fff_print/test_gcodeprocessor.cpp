@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/BeckhoffRetraction.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -14,6 +15,7 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
@@ -1389,4 +1391,117 @@ TEST_CASE("Retraction-aware filament tracking stays disabled for Bambu printers"
     const double area = PI * 0.875 * 0.875;
     REQUIRE(result.print_statistics.model_volumes_per_extruder.count(0) == 1);
     CHECK_THAT(result.print_statistics.model_volumes_per_extruder.at(0), Catch::Matchers::WithinRel(area * 5.0, 1e-4));
+}
+
+TEST_CASE("A retraction that travels takes exactly its length over F and uses no filament", "[GCodeProcessor][Beckhoff]")
+{
+    FullPrintConfig config;
+    config.gcode_flavor.value = gcfBeckhoffcode;
+    GCodeProcessor processor;
+    processor.initialize("stream.gcode");
+    processor.initialize_result_moves();
+    processor.apply_config(config);
+    // 1.2 mm in 120 ms each. The retraction took the last 0.2 mm of filament of the line in front of it, and the
+    // unretraction ends on the next line with 0.1 mm of filament that is the line's own.
+    processor.process_buffer("M83\nG90\n;TYPE:Inner wall\n;HEIGHT:0.2\nG1 X10 Y10 Z0.2 F12000\nG1 X50 E2 F3000\n;BECKHOFF_RETRACT_START\n"
+                             "G1 X50 Y11.2 E-1 F600\n;BECKHOFF_RETRACT_END\nG1 X50 Y48.8 F12000\n"
+                             ";BECKHOFF_UNRETRACT:0.75,0.15\nG1 X50 Y50 E1 F600\n;BECKHOFF_UNRETRACT_END\nG1 X10 E2 F3000\n");
+    processor.finalize(false);
+    const std::vector<GCodeProcessorResult::MoveVertex> &moves = processor.result().moves;
+
+    const auto type_at = [&moves](float y, bool marker) {
+        const auto it = std::find_if(moves.begin(), moves.end(), [y, marker](const GCodeProcessorResult::MoveVertex &move) {
+            const bool is_marker = move.type == EMoveType::Retract || move.type == EMoveType::Unretract;
+            return is_marker == marker && std::abs(move.position.y() - y) < 1e-3f && std::abs(move.position.x() - 50.f) < 1e-3f;
+        });
+        REQUIRE(it != moves.end());
+        return *it;
+    };
+    CHECK(type_at(10.f, true).type == EMoveType::Retract);
+    CHECK(type_at(50.f, true).type == EMoveType::Unretract);
+    const auto retraction = type_at(11.2f, false), unretraction = type_at(50.f, false);
+    CHECK(retraction.type == EMoveType::Wipe);
+    CHECK(unretraction.type == EMoveType::Extrude);
+    CHECK_THAT(retraction.time[0], Catch::Matchers::WithinAbs(0.12, 1e-4));
+    CHECK_THAT(unretraction.time[0], Catch::Matchers::WithinAbs(0.12, 1e-4));
+
+    // 2 + 2 mm of the lines, 0.15 + 0.1 mm of the unretraction.
+    double used = 0.;
+    for (const auto &[extruder, volume] : processor.result().print_statistics.total_volumes_per_extruder)
+        used += volume;
+    CHECK_THAT(used, Catch::Matchers::WithinAbs(4.25 * PI * 0.25 * 1.75 * 1.75, 1e-3));
+}
+
+static std::string beckhoff_slice(std::initializer_list<ConfigBase::SetDeserializeItem> items, GCodeProcessorResult &result)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", "beckhoffcode"}, {"use_relative_e_distances", 1}, {"wipe", 1}, {"z_hop", 0.4},
+                                   {"z_hop_types", "Slope Lift"}, {"retraction_minimum_travel", 1}, {"retract_when_changing_layer", 1},
+                                   {"layer_height", 0.2}, {"initial_layer_print_height", 0.2}, {"beckhoff_wipe_length", 1.2},
+                                   {"beckhoff_unretract_length", 1.2}, {"printable_area", "-100x-100,100x-100,100x100,-100x100"}});
+    config.set_deserialize_strict(items);
+    Print print;
+    Model model;
+    Test::init_print({ make_cube(20, 20, 2) }, print, model, config);
+    const std::string gcode = Test::gcode(print, &result);
+    // The options at the end of the file name every value.
+    return gcode.substr(0, gcode.find("; CONFIG_BLOCK_START"));
+}
+
+static double used_volume(const GCodeProcessorResult &result)
+{
+    double used = 0.;
+    for (const auto &[extruder, volume] : result.print_statistics.total_volumes_per_extruder)
+        used += volume;
+    return used;
+}
+
+TEST_CASE("A Beckhoffcode print retracts and unretracts in the set time", "[GCodeProcessor][Beckhoff]")
+{
+    const double offset = GENERATE(0., -0.5, 0.4);
+    CAPTURE(offset);
+    GCodeProcessorResult standing, moving;
+    const std::string standing_gcode = beckhoff_slice({}, standing);
+    CHECK(standing_gcode.find("BECKHOFF_") == std::string::npos);
+    const std::string gcode = beckhoff_slice({{"beckhoff_retract_time", 120}, {"beckhoff_unretract_time", 120},
+                                              {"beckhoff_retract_offset", offset}, {"beckhoff_unretract_offset", offset}}, moving);
+
+    std::vector<double> retractions, unretractions;
+    std::vector<double> *window = nullptr;
+    GCodeReader          reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().find("BECKHOFF_RETRACT_START") != std::string::npos) {
+            retractions.push_back(0.);
+            window = &retractions;
+        } else if (line.raw().find("BECKHOFF_UNRETRACT:") != std::string::npos) {
+            if (window != &unretractions)
+                unretractions.push_back(0.);
+            window = &unretractions;
+        } else if (line.raw().find("RETRACT_END") != std::string::npos)
+            window = nullptr;
+        else if (window != nullptr && line.cmd_is("G1")) {
+            const double length = std::hypot(line.dist_XY(self), line.dist_Z(self));
+            window->back() += length / line.new_F(self) * 60. * 1000.;
+        }
+    });
+    REQUIRE(retractions.size() > 10);
+    // The last retraction has no travel behind it and the first unretraction may stand still.
+    CHECK(std::count_if(retractions.begin(), retractions.end(), [](double ms) { return std::abs(ms - 120.) < 0.3; }) >= int(retractions.size()) - 1);
+    CHECK(std::count_if(unretractions.begin(), unretractions.end(), [](double ms) { return std::abs(ms - 120.) < 0.3; }) >= int(unretractions.size()) - 1);
+
+    CHECK_THAT(used_volume(moving), Catch::Matchers::WithinRel(used_volume(standing), 1e-4));
+}
+
+TEST_CASE("The general retraction options change nothing in a Beckhoffcode print", "[GCodeProcessor][Beckhoff]")
+{
+    const int time = GENERATE(0, 120);
+    CAPTURE(time);
+    const auto without_header = [](const std::string &gcode) { return gcode.substr(gcode.find("HEADER_BLOCK_END")); };
+    GCodeProcessorResult result;
+    const std::string reference = beckhoff_slice({{"beckhoff_retract_time", time}, {"beckhoff_unretract_time", time}}, result);
+    CHECK(without_header(reference) ==
+          without_header(beckhoff_slice({{"beckhoff_retract_time", time}, {"beckhoff_unretract_time", time},
+                                         {"retraction_length", 0}, {"retract_restart_extra", 0.3}, {"retraction_speed", 17},
+                                         {"deretraction_speed", 18}, {"wipe_distance", 3}, {"retract_before_wipe", "70%"},
+                                         {"filament_retraction_length", "4"}, {"filament_wipe_distance", "2"}}, result)));
 }

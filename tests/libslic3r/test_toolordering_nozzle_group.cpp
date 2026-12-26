@@ -842,6 +842,7 @@ TEST_CASE("A degenerate process variant map on a custom multi-extruder printer s
     // otherwise the failed per-extruder lookups collapse the per-extruder retract overrides
     // during slicing and the post-slice re-apply invalidates every fresh result, forever.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" } }); // Beckhoffcode replaces the retraction options.
     config.set_num_extruders(5);
     config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4, 0.4, 0.4, 0.4};
     // per-extruder machine values that a first-slot collapse would destroy
@@ -1123,6 +1124,7 @@ TEST_CASE("Selector write-back expands migrating filaments and survives re-apply
     // re-apply must reproduce the expansion instead of trimming it back to one slot per
     // filament — a trim-back would diff the freshly written values and invalidate the result.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" } }); // Beckhoffcode replaces the retraction options.
     config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4};
     config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#1", "Standard#1|High Flow#2"};
     config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive, etDirectDrive};
@@ -1212,6 +1214,7 @@ TEST_CASE("Filaments ordered after a migrator shift columns and the resolver tra
     // The layer-aware resolver must return the shifted column for both the expanded filament
     // arrays and the merged machine overrides.
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" } }); // Beckhoffcode replaces the retraction options.
     config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4};
     config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#1", "Standard#1|High Flow#2"};
     config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive, etDirectDrive};

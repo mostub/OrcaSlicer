@@ -3,11 +3,14 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "libslic3r/BeckhoffCode.hpp"
+#include "libslic3r/BeckhoffRetraction.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 using namespace Slic3r;
@@ -66,12 +69,20 @@ TEST_CASE("Beckhoffcode writes every number the same way", "[BeckhoffCode]")
                          "G2 X-0.5 Y10 I0.25 J-1.5 E0.00001\nM30\n");
 }
 
-static std::string convert(const std::string &gcode, const BeckhoffRetraction &retraction, std::vector<size_t> *line_map = nullptr)
+// The G-code with its retractions moved, handed over in blocks that end anywhere.
+static std::string retract_moving(const std::string &gcode, const BeckhoffRetraction &retraction, size_t block = 7)
 {
-    std::istringstream in(gcode);
-    std::ostringstream out;
-    beckhoff_code_convert(in, out, line_map, retraction);
-    return out.str();
+    BeckhoffRetractionFilter filter(retraction);
+    std::string              out;
+    for (size_t i = 0; i < gcode.size(); i += block)
+        out += filter.process(std::string_view(gcode).substr(i, block));
+    return out + filter.flush();
+}
+
+// The exported file after both steps.
+static std::string convert(const std::string &gcode, const BeckhoffRetraction &retraction)
+{
+    return convert(retract_moving(gcode, retraction));
 }
 
 // 1.2 mm in 120 ms for both, which is F600.
@@ -187,57 +198,20 @@ TEST_CASE("Beckhoffcode limits the speed of a timed retraction", "[BeckhoffCode]
 
 TEST_CASE("Beckhoffcode retracts along the wipe and unretracts in the descent", "[BeckhoffCode]")
 {
-    // The nozzle wipes 1 mm back, hops 0.3 mm up over 0.4 mm and comes down at the next line.
-    const std::string gcode = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\nG1 E-.6 F2700\n;WIPE_START\nG1 F9600\nG1 X9 Y0 E-.2\n;WIPE_END\n"
-                              "G1 X9.4 Y0 Z1.3 F60000\nG1 X30 Y0\nG1 Z1\nG1 E.8 F2100\nG1 X40 E1 F1200\n";
+    // The nozzle wipes 1.2 mm back, hops 0.3 mm up over 0.4 mm and comes down at the next line.
+    const std::string gcode = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\nG1 E-.6 F2700\n;WIPE_START\nG1 F9600\nG1 X8.8 Y0 E-.2\n;WIPE_END\n"
+                              "G1 X9.2 Y0 Z1.3 F60000\nG1 X30 Y0\nG1 Z1\nG1 E.8 F2100\nG1 X40 E1 F1200\n";
     CHECK(convert(gcode, timed_retraction()) ==
           "G90\nM82\nG1 X0 Y0 Z1 F6000\nG1 X10 E0.00001 F1200\nG1 X8.8 Y0 E0 F600\n"
           "G1 X9.2 Y0 Z1.3 F60000\nG1 X29.1 Y0\nG1 X30 Y0 E0.00001 F600\nG1 Z1 E0.00002\nG1 X40 E0.00003 F1200\nM30\n");
 }
 
-TEST_CASE("Beckhoffcode wipes over the wipe length whatever the wipe distance is", "[BeckhoffCode]")
-{
-    // Wipe distances below, at and above the wipe length of 1.2 mm.
-    BeckhoffRetraction retraction = timed_retraction();
-    retraction.retract_offset     = GENERATE(0., -0.5, 0.5);
-    CAPTURE(retraction.retract_offset);
-    const auto gcode = [](const std::string &line, const std::string &wipe, const std::string &travel) {
-        return "M83\n" + line + "G1 E-.6 F2700\n;WIPE_START\nG1 F9600\n" + wipe + ";WIPE_END\n" + travel + "G1 E.8 F2100\nG1 X40 E1 F1200\n";
-    };
-    const auto check_same = [&](const std::string &below, const std::string &at, const std::string &above) {
-        const std::string expected = convert(at, retraction);
-        CHECK(convert(below, retraction) == expected);
-        CHECK(convert(above, retraction) == expected);
-        // The time 0 keeps the wipe distance.
-        CHECK(convert(below) != convert(at));
-    };
-    SECTION("back over an open line and around its corner, with a sloped Z-hop") {
-        const std::string line = "G1 X10 Y0 Z1 F6000\nG1 Y9 E1 F1200\nG1 X11 E.1\n";
-        check_same(gcode(line, "G1 X10.5 Y9 E-.2\n", "G1 X10.9 Y9 Z1.3 F60000\nG1 X30 Y9\nG1 Z1\n"),
-                   gcode(line, "G1 X10 Y9 E-.1\nG1 X10 Y8.8 E-.1\n", "G1 X10.39998 Y8.804 Z1.3 F60000\nG1 X30 Y9\nG1 Z1\n"),
-                   gcode(line, "G1 X10 Y9 E-.1\nG1 X10 Y6 E-.1\n", "G1 X10.395575 Y6.059336 Z1.3 F60000\nG1 X30 Y9\nG1 Z1\n"));
-    }
-    SECTION("on over the start of a loop, with a normal Z-hop") {
-        const std::string line   = "G1 X0 Y0 Z1 F6000\nG1 X1 E1 F1200\nG1 Y10 E1\nG1 X0 E1\nG1 Y0.1 E1\n";
-        const std::string travel = "G1 Z1.4 F60000\nG1 X30 Y9\nG1 Z1\n";
-        // The wipe starts at the end of the loop, which the seam gap keeps open.
-        check_same(gcode(line, "G1 X0.5 Y0.05 E-.2\n", travel), gcode(line, "G1 X1 Y0 E-.1\nG1 X1 Y0.195012 E-.1\n", travel),
-                   gcode(line, "G1 X1 Y0 E-.1\nG1 X1 Y2 E-.1\n", travel));
-    }
-    SECTION("with a Z-hop along an arc") {
-        const std::string line = "G1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\n";
-        const std::string hop  = "G3 Z1.4 I0.5 J0 F60000\nG1 X30 Y9\nG1 Z1\n";
-        check_same(gcode(line, "G1 X9.5 Y0 E-.2\n", hop), gcode(line, "G1 X8.8 Y0 E-.2\n", hop), gcode(line, "G1 X7 Y0 E-.2\n", hop));
-    }
-}
-
 TEST_CASE("Beckhoffcode continues into the travel where no line is left to wipe over", "[BeckhoffCode]")
 {
-    // The line is 0.8 mm long, the wipe goes back over all of it.
+    // The line is 0.8 mm long, so the wipe can only go back over that much.
     BeckhoffRetraction retraction = timed_retraction();
     retraction.unretract_time     = 0.;
-    const std::string wipe        = GENERATE("G1 X9.5 Y0 E-.1\n", "G1 X9.2 Y0 E-.1\n");
-    CHECK(convert("M83\nG1 X9.2 Y0 F6000\nG1 X10 E1 F1200\n;WIPE_START\n" + wipe + ";WIPE_END\nG1 X9.2 Y20 F6000\nG1 E1\n", retraction) ==
+    CHECK(convert("M83\nG1 X9.2 Y0 F6000\nG1 X10 E1 F1200\n;WIPE_START\nG1 X9.2 Y0 E-.1\n;WIPE_END\nG1 X9.2 Y20 F6000\nG1 E1\n", retraction) ==
           "G90\nM82\nG1 X9.2 Y0 F6000\nG1 X10 E0.00001 F1200\nG1 X9.2 Y0 E0 F600\nG1 X9.2 Y0.4 E-0.00001\nG1 X9.2 Y20 F6000\nG1 E0\nM30\n");
 }
 
@@ -270,12 +244,14 @@ TEST_CASE("Beckhoffcode leaves the retractions of custom G-code, tool changes an
           std::string::npos);
 }
 
-TEST_CASE("Beckhoffcode maps every input line to the lines written up to it with a timed retraction", "[BeckhoffCode]")
+TEST_CASE("Beckhoffcode maps every input line to the lines written up to it", "[BeckhoffCode]")
 {
+    std::istringstream  in(two_lines);
+    std::ostringstream  out;
     std::vector<size_t> line_map;
-    convert(two_lines, timed_retraction(), &line_map);
-    // M83, comment, travel, line, standing retraction, travel in three parts, standing unretraction, line
-    CHECK(line_map == std::vector<size_t>{2, 2, 3, 4, 4, 7, 7, 8});
+    beckhoff_code_convert(in, out, &line_map);
+    // M83, comment, travel, line, standing retraction, travel, standing unretraction, line
+    CHECK(line_map == std::vector<size_t>{2, 2, 3, 4, 5, 6, 7, 8});
 }
 
 TEST_CASE("The Beckhoff retraction is off by default and read from the configuration", "[BeckhoffCode]")
@@ -310,4 +286,92 @@ TEST_CASE("Beckhoffcode puts no line without a move into a timed retraction", "[
                   retraction) ==
           "G90\nM82\nG1 X0 Y0 F6000\nG1 X8 E0.00001 F1200\nG1 X9 E0\nG1 X10 E-0.00001\nG1 X10.4 E-0.00002\nG1 X49.4 F6000\n"
           "G1 X50 E-0.00001 F600\nG1 X50.6 E0\nG1 X60 E0.00001 F1500\nM30\n");
+}
+
+TEST_CASE("The Beckhoff retraction passes every other line on in its place and marks its moves", "[BeckhoffCode]")
+{
+    const std::string gcode = "; header\nM83\n;TYPE:Outer wall\n;WIDTH:0.4\nG1 X0 Y0 F6000\nG1 X10 E1 F1200 ; line\nM107\n"
+                              ";WIPE_START\nG1 F9600\nG1 X8.8 Y0 E-.6\n;WIPE_END\nG1 E-.4 F6000\n;LAYER_CHANGE\n;Z:1\nM204 S500\nG1 X30 Y0 F60000\n"
+                              "G1 E1 F6000\n;TYPE:Inner wall\nG1 F1500\nG1 X40 E1\n; end\nM2";
+    for (size_t block : {size_t(1), size_t(7), gcode.size()}) {
+        CAPTURE(block);
+        CHECK(retract_moving(gcode, timed_retraction(), block) ==
+              "; header\nM83\n;TYPE:Outer wall\n;WIDTH:0.4\nG1 X0 Y0 F6000\nG1 X10 E1 F1200 ; line\nM107\n"
+              ";WIPE_START\n;BECKHOFF_RETRACT_START\nG1 X8.8 Y0 E-1 F600\n;BECKHOFF_RETRACT_END\n;WIPE_END\n"
+              ";LAYER_CHANGE\n;Z:1\nM204 S500\nG1 X28.8 Y0 F60000\n"
+              ";BECKHOFF_UNRETRACT:1,0\nG1 X30 Y0 E1 F600\n;BECKHOFF_UNRETRACT_END\n;TYPE:Inner wall\nG1 X40 E1 F1500\n; end\nM2");
+    }
+}
+
+TEST_CASE("The filament of a line whose end retracts comes with the next unretraction", "[BeckhoffCode]")
+{
+    // The retraction takes the last 1 of 10 mm, 0.2 mm of filament.
+    BeckhoffRetraction retraction = timed_retraction();
+    retraction.retract_offset     = -1.;
+    const std::string gcode = "M83\nG1 X0 Y0 F6000\nG1 X10 E2 F1200\nG1 E-1 F6000\nG1 X30\nG1 E1\nG1 X40 E2 F1200\n";
+    SECTION("moving") {
+        CHECK(retract_moving(gcode, retraction).find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E1.2 F600\n") != std::string::npos);
+    }
+    SECTION("standing") {
+        retraction.unretract_time = 0.;
+        CHECK(retract_moving(gcode, retraction).find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 E1.2\n;BECKHOFF_UNRETRACT_END\n") !=
+              std::string::npos);
+    }
+    SECTION("moving on the next line, which keeps its own filament") {
+        // 0.6 mm in the travel and 0.6 mm on the line, which has 0.12 mm of filament there.
+        retraction.unretract_offset = 0.6;
+        const std::string out       = retract_moving(gcode, retraction);
+        CHECK(out.find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E0.6 F600\n") != std::string::npos);
+        CHECK(out.find(";BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X30.6 E0.72\n;BECKHOFF_UNRETRACT_END\nG1 X40 E1.88 F1200\n") !=
+              std::string::npos);
+    }
+    SECTION("absolute E ends where the G-code has it") {
+        const std::string absolute = "M82\nG1 X0 Y0 F6000\nG1 X10 E2 F1200\nG1 E1 F6000\nG1 X30\nG1 E2\nG1 X40 E4 F1200\nG92 E0\nG1 X50 E2\n";
+        const std::string out      = retract_moving(absolute, retraction);
+        CHECK(out == "M82\nG1 X0 Y0 F6000\nG1 X9 E1.8 F1200\n;BECKHOFF_RETRACT_START\nG1 X10 E0.96666667 F600\nG1 X10.2 E0.8\n;BECKHOFF_RETRACT_END\n"
+                     "G1 X28.8 F6000\n;BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E2 F600\n;BECKHOFF_UNRETRACT_END\n"
+                     "G1 X40 E4 F1200\nG92 E0\nG1 X50 E2\n");
+    }
+}
+
+TEST_CASE("The general retraction options have no effect on Beckhoffcode and stay as they are for the others", "[BeckhoffCode]")
+{
+    const std::string flavor = GENERATE("beckhoffcode", "marlin2", "klipper");
+    const double      time   = GENERATE(0., 120.);
+    CAPTURE(flavor, time);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"beckhoff_retract_time", std::to_string(time)}, {"beckhoff_wipe_length", "1.5"},
+                                   {"retraction_length", "0"}, {"retract_restart_extra", "0.3"}, {"retraction_speed", "17"},
+                                   {"deretraction_speed", "18"}, {"wipe_distance", "2"}, {"retract_before_wipe", "70%"},
+                                   {"retract_after_wipe", "20%"}, {"filament_retraction_length", "4"}, {"filament_wipe_distance", "3"},
+                                   {"filament_retract_before_wipe", "10%"}, {"filament_retract_after_wipe", "5%"},
+                                   {"filament_retract_restart_extra", "0.5"}, {"filament_retraction_speed", "21"},
+                                   {"filament_deretraction_speed", "22"}, {"z_hop", "0.7"}, {"filament_z_hop", "0.3"}});
+    const DynamicPrintConfig before = config;
+    BeckhoffRetraction::replace_retraction_options(config);
+    if (flavor != "beckhoffcode") {
+        CHECK(config.diff(before).empty());
+        return;
+    }
+    const auto check = [&config](const char *key, double value) {
+        CAPTURE(key);
+        const auto *option = dynamic_cast<const ConfigOptionVector<double> *>(config.option(key));
+        REQUIRE(option != nullptr);
+        REQUIRE_FALSE(option->values.empty());
+        CHECK_THAT(option->values.front(), Catch::Matchers::WithinAbs(value, 1e-9));
+        const std::string filament_key = std::string("filament_") + key;
+        const auto       *filament     = dynamic_cast<const ConfigOptionVectorBase *>(config.option(filament_key));
+        REQUIRE(filament != nullptr);
+        CHECK(filament->is_nil(0));
+    };
+    check("retraction_length", BeckhoffRetraction::amount);
+    check("retract_restart_extra", 0.);
+    check("retraction_speed", BeckhoffRetraction::standing_speed);
+    check("deretraction_speed", BeckhoffRetraction::standing_speed);
+    check("wipe_distance", time > 0. ? 1.5 : 0.);
+    check("retract_before_wipe", 0.);
+    check("retract_after_wipe", 0.);
+    // The Z hop is no part of the retraction.
+    CHECK(config.opt_float("z_hop", 0) == before.opt_float("z_hop", 0));
+    CHECK(*config.option("filament_z_hop") == *before.option("filament_z_hop"));
 }

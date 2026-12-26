@@ -918,8 +918,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
     }
 }
 
-void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode,
-                                                               const BeckhoffRetraction &beckhoff_retraction)
+void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends, bool as_beckhoffcode)
 {
     assert(! m_file.is_open());
     if (m_file.is_open())
@@ -940,7 +939,7 @@ void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& fil
                 boost::nowide::ifstream in(filename, std::ios::in | std::ios::binary);
                 if (!in)
                     throw std::runtime_error("cannot read " + filename);
-                beckhoff_code_convert(in, converted, &line_map, beckhoff_retraction);
+                beckhoff_code_convert(in, converted, &line_map);
             }
             const std::string text = converted.str();
             std::vector<size_t> ends;
@@ -1893,9 +1892,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     const bool show_beckhoffcode = !wxGetApp().is_gcode_viewer() && wxGetApp().preset_bundle != nullptr &&
         wxGetApp().preset_bundle->printers.get_edited_preset().config.has("gcode_flavor") &&
         wxGetApp().preset_bundle->printers.get_edited_preset().config.opt_enum<GCodeFlavor>("gcode_flavor") == gcfBeckhoffcode;
-    const BeckhoffRetraction beckhoff_retraction = show_beckhoffcode ?
-        BeckhoffRetraction::from_config(wxGetApp().preset_bundle->prints.get_edited_preset().config) : BeckhoffRetraction();
-    m_sequential_view.gcode_window.load_gcode(gcode_result.filename, gcode_result.lines_ends, show_beckhoffcode, beckhoff_retraction);
+    m_sequential_view.gcode_window.load_gcode(gcode_result.filename, gcode_result.lines_ends, show_beckhoffcode);
 
     //BBS: add only gcode mode
     //if (wxGetApp().is_gcode_viewer())

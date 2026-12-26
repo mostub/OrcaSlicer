@@ -344,7 +344,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "hot_plate_temp_initial_layer",
         "textured_plate_temp_initial_layer",
         "gcode_add_line_number",
-        // 3DKG: applied when the G-code is saved, the G-code window shows the result.
+        // 3DKG: the wipe length also replaces wipe_distance, see BeckhoffRetraction::replace_retraction_options().
         "beckhoff_retract_time",
         "beckhoff_wipe_length",
         "beckhoff_retract_offset",

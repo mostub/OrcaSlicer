@@ -48,6 +48,7 @@ DynamicPrintConfig wipe_config(const char *wall_generator, bool wipe_inward,
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
+        { "gcode_flavor",                "marlin2" }, // Beckhoffcode replaces the wipe and retraction options.
         { "nozzle_diameter",             "0.4" },
         { "layer_height",                "0.2" },
         { "initial_layer_print_height",  "0.2" },

@@ -1,5 +1,6 @@
 #include "ArcFitter.hpp"
 #include <tuple>
+#include "BeckhoffRetraction.hpp"
 #include "BoundingBox.hpp"
 #include "Circle.hpp"
 #include "Config.hpp"
@@ -2958,6 +2959,10 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         }
         throw Slic3r::RuntimeError(err_msg);
     }
+
+    if (print->config().gcode_flavor == gcfBeckhoffcode)
+        if (const BeckhoffRetraction retraction = BeckhoffRetraction::from_config(print->config()); retraction.enabled())
+            file.set_beckhoff_retraction(retraction);
 
     try {
         this->_do_export(*print, file, thumbnail_cb);
@@ -9006,6 +9011,15 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     return gcode;
 }
 
+// The timed retraction of Beckhoffcode needs the whole wipe length. A path is often only the last piece of a line, so the wipe
+// goes on over the extrusion right before it, whose own wipe path a travel in between would have reset.
+static void continue_wipe_path(Polyline &path, const Polyline &previous, const PrintConfig &config, double wipe_distance)
+{
+    if (config.gcode_flavor == gcfBeckhoffcode && config.beckhoff_retract_time > 0. && !path.empty() && !previous.empty() &&
+        path.last_point() == previous.first_point() && path.length() < scale_(wipe_distance))
+        path.append(previous);
+}
+
 std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const std::string& description, double speed)
 {
     // extrude along the path
@@ -9047,8 +9061,11 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
     }
 
     // Orca: multipath wipes retrace the extrusion in reverse order.
-    if (m_wipe.enable && FILAMENT_CONFIG(wipe))
+    if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
+        const Polyline previous = std::move(m_wipe.path);
         m_wipe.update_path(multipath.paths, true);
+        continue_wipe_path(m_wipe.path, previous, m_config, FILAMENT_CONFIG(wipe_distance));
+    }
 
     return gcode;
 }
@@ -9092,6 +9109,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
         gcode += this->_extrude(piece, description, speed);
     m_height_shift_ramped = false;
     if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
+        const Polyline previous = std::move(m_wipe.path);
         m_wipe.reset_path();
         m_wipe.path = path.polyline.to_polyline();
         if (is_tree(this->config().support_type) && is_support(path.role())) {
@@ -9107,6 +9125,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
             }
         } else
             m_wipe.path.reverse();
+        continue_wipe_path(m_wipe.path, previous, m_config, FILAMENT_CONFIG(wipe_distance));
     }
 
     return gcode;
@@ -9417,6 +9436,8 @@ std::string GCode::GCodeOutputStream::last_error() const
 
 void GCode::GCodeOutputStream::flush()
 {
+    if (m_beckhoff_retraction)
+        this->write_filtered(m_beckhoff_retraction->flush());
     // Cleared first, so a failure that sets no error code does not report an older one.
     errno = 0;
     if (::fflush(this->f) != 0 && m_write_errno == 0)
@@ -9433,16 +9454,20 @@ void GCode::GCodeOutputStream::close()
 
 void GCode::GCodeOutputStream::write(const char *what)
 {
-    if (what != nullptr) {
-        const char* gcode = what;
-        // writes string to file
-        const size_t len = ::strlen(gcode);
-        errno = 0;
-        if (::fwrite(gcode, 1, len, this->f) != len && m_write_errno == 0)
-            m_write_errno = errno;
-        //FIXME don't allocate a string, maybe process a batch of lines?
-        m_processor.process_buffer(std::string(gcode));
-    }
+    if (what != nullptr)
+        this->write_filtered(m_beckhoff_retraction ? m_beckhoff_retraction->process(what) : std::string(what));
+}
+
+void GCode::GCodeOutputStream::write_filtered(const std::string &gcode)
+{
+    if (gcode.empty())
+        return;
+    // writes string to file
+    errno = 0;
+    if (::fwrite(gcode.data(), 1, gcode.size(), this->f) != gcode.size() && m_write_errno == 0)
+        m_write_errno = errno;
+    //FIXME maybe process a batch of lines?
+    m_processor.process_buffer(gcode);
 }
 
 void GCode::GCodeOutputStream::writeln(const std::string &what)
