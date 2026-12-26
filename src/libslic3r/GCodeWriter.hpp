@@ -127,7 +127,12 @@ public:
     std::string unlift();
     const Vec3d& get_position() const { return m_pos; }
     Vec3d&       get_position() { return m_pos; }
-    void        set_position(const Vec3d& in) { m_pos = in; }
+    void        set_position(const Vec3d& in) { m_pos = in; m_untraveled_layer_distance = 0.; }
+    // Sets the position to the height of a new layer without moving the nozzle there. With track_distance the writer keeps the
+    // distance still to travel, so that a slope or spiral lift starts from the layer the nozzle is really at. Any move that
+    // writes Z travels the distance and any new position discards it.
+    void        set_layer_z(double z, bool track_distance);
+    void        discard_untraveled_layer_distance() { m_untraveled_layer_distance = 0.; }
     double      get_zhop() const { return m_lifted; }
 
     //BBS: set offset for gcode writer
@@ -153,7 +158,11 @@ public:
     void add_object_change_labels(std::string& gcode);
 
     //BBS:
-    void set_current_position_clear(bool clear) { m_is_current_pos_clear = clear; };
+    void set_current_position_clear(bool clear) {
+        m_is_current_pos_clear = clear;
+        if (!clear)
+            m_untraveled_layer_distance = 0.;
+    };
     bool is_current_position_clear() const { return m_is_current_pos_clear; };
     //BBS:
     static bool full_gcode_comment;
@@ -206,11 +215,14 @@ protected:
     double          m_lifted;
     double          m_to_lift;
     LiftType        m_to_lift_type;
+    double          m_untraveled_layer_distance = 0.;
     bool            m_is_first_layer = true;
     bool            m_is_current_pos_clear = false;
     double          m_current_speed;
 
     std::string _travel_to_z(double z, const std::string &comment);
+    // Whether the pending lift is a slope or spiral that starts at the layer before m_pos, see set_layer_z().
+    bool lift_starts_below_layer() const;
 
     // Whether a destination gets first-layer treatment.  With a point test
     // installed it decides; otherwise the layer-coarse m_is_first_layer flag does.

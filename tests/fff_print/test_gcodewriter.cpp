@@ -2230,3 +2230,125 @@ TEST_CASE("A lifted travel that ends lower descends only at its destination", "[
     writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z));
     CHECK(count_g1(writer.travel_to_xyz(Vec3d(50.0, 50.0, target_z), "", true)) == 1);
 }
+
+// Every G0-G3 of the G-code as its XY distance and Z rise. The reader starts at the position of the first move.
+static std::vector<std::pair<double, double>> xy_and_z_of_moves(const std::string &gcode)
+{
+    std::vector<std::pair<double, double>> moves;
+    GCodeReader reader;
+    bool        first = true;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const bool move = line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3");
+        if (move && (line.has_x() || line.has_y() || line.has_z())) {
+            if (!first)
+                moves.emplace_back(line.dist_XY(self), line.dist_Z(self));
+            first = false;
+        }
+    });
+    return moves;
+}
+
+TEST_CASE("A lift at a layer change rises at the travel slope and then travels the layer distance vertically", "[GCodeWriter]")
+{
+    const LiftType    type = GENERATE(LiftType::SlopeLift, LiftType::SpiralLift);
+    // Long enough for the slope or not.
+    const double      travel = GENERATE(50., 0.5);
+    const Vec2d       plate_offset = GENERATE(Vec2d(0., 0.), Vec2d(300., 0.));
+    CAPTURE(int(type), travel, plate_offset.x());
+    GCodeWriter writer;
+    configure_lift_writer(writer);
+    writer.config.travel_slope.values = { 15. };
+    writer.config.enable_arc_fitting.value = ArcFittingMode::Disabled;
+    writer.set_xy_offset(plate_offset.x(), plate_offset.y());
+
+    const Vec3d start(20. + plate_offset.x(), 20., 1.);
+    std::string gcode = writer.travel_to_xyz(start);
+    const size_t moves_to_start = xy_and_z_of_moves(gcode).size();
+    writer.lazy_lift(type);
+    writer.set_layer_z(1.22, true);
+    const Vec3d target = start + Vec3d(travel, 0., 0.22);
+    CHECK_THAT(writer.planned_travel_z(target, true).first, Catch::Matchers::WithinAbs(1., EPSILON));
+    CHECK_THAT(writer.planned_travel_z(target, true).second, Catch::Matchers::WithinAbs(1.62, EPSILON));
+    gcode += writer.travel_to_xyz(target, "", true);
+    INFO(gcode);
+    CHECK(writer.get_position().isApprox(Vec3d(target.x(), target.y(), 1.62)));
+    CHECK_THAT(writer.get_zhop(), Catch::Matchers::WithinAbs(0.4, EPSILON));
+
+    std::vector<std::pair<double, double>> moves = xy_and_z_of_moves(gcode);
+    moves.erase(moves.begin(), moves.begin() + moves_to_start);
+    double xy_of_lift = 0.;
+    double lift       = 0.;
+    size_t vertical   = moves.size();
+    for (size_t i = 0; i < moves.size(); ++i)
+        if (moves[i].first < EPSILON && moves[i].second > EPSILON) {
+            CHECK(vertical == moves.size());
+            vertical = i;
+            CHECK_THAT(moves[i].second, Catch::Matchers::WithinAbs(0.22, 1e-3));
+        } else if (moves[i].second > EPSILON) {
+            CHECK(vertical == moves.size());
+            xy_of_lift += moves[i].first;
+            lift += moves[i].second;
+        }
+    REQUIRE(vertical < moves.size());
+    CHECK_THAT(lift, Catch::Matchers::WithinAbs(0.4, 1e-3));
+    const double degrees = Geometry::rad2deg(std::atan2(lift, xy_of_lift));
+    if (type == LiftType::SlopeLift && travel < 1.) {
+        // As on one layer: the lift spreads over the whole travel, the layer distance follows at its end.
+        CHECK_THAT(xy_of_lift, Catch::Matchers::WithinAbs(travel, 1e-3));
+        CHECK(vertical == moves.size() - 1);
+    } else {
+        CHECK_THAT(degrees, Catch::Matchers::WithinAbs(15., type == LiftType::SpiralLift ? 0.6 : 0.1));
+        CHECK(vertical == moves.size() - 2);
+    }
+}
+
+TEST_CASE("The layer distance is forgotten where the height of the nozzle is not that of the previous layer", "[GCodeWriter]")
+{
+    const std::string what = GENERATE(as<std::string>{}, "nothing", "normal lift", "discarded", "position set", "position unclear",
+                                      "spiral vase", "lower layer");
+    CAPTURE(what);
+    const LiftType type = what == "normal lift" ? LiftType::NormalLift : LiftType::SlopeLift;
+    GCodeWriter writer;
+    configure_lift_writer(writer);
+    writer.config.travel_slope.values = { 15. };
+    std::string gcode = writer.travel_to_xyz(Vec3d(20., 20., 1.));
+    writer.lazy_lift(type);
+    const double layer_z = what == "lower layer" ? 0.8 : 1.22;
+    writer.set_layer_z(layer_z, what != "spiral vase");
+    if (what == "discarded")
+        writer.discard_untraveled_layer_distance();
+    else if (what == "position set")
+        writer.set_position(Vec3d(20., 20., layer_z));
+    else if (what == "position unclear")
+        writer.set_current_position_clear(false);
+    gcode = writer.travel_to_xyz(Vec3d(70., 20., layer_z), "", true);
+    INFO(gcode);
+
+    // The same travel of a writer that was at the new layer all along.
+    GCodeWriter reference;
+    configure_lift_writer(reference);
+    reference.config.travel_slope.values = { 15. };
+    reference.travel_to_xyz(Vec3d(20., 20., layer_z));
+    reference.lazy_lift(type);
+    if (what == "position unclear")
+        reference.set_current_position_clear(false);
+    const std::string expected = reference.travel_to_xyz(Vec3d(70., 20., layer_z), "", true);
+    CHECK((gcode == expected) == (what != "nothing"));
+}
+
+TEST_CASE("Two layer changes without a travel between them add up to one layer distance", "[GCodeWriter]")
+{
+    GCodeWriter writer;
+    configure_lift_writer(writer);
+    writer.config.travel_slope.values = { 15. };
+    writer.travel_to_xyz(Vec3d(20., 20., 1.));
+    writer.set_layer_z(1.2, true);
+    writer.set_layer_z(1.4, true);
+    writer.lazy_lift(LiftType::SlopeLift);
+    CHECK_THAT(writer.planned_travel_z(Vec3d(70., 20., 1.4), true).first, Catch::Matchers::WithinAbs(1., EPSILON));
+    // The travel uses the distance up.
+    writer.travel_to_xyz(Vec3d(70., 20., 1.4), "", true);
+    writer.unlift();
+    writer.lazy_lift(LiftType::SlopeLift);
+    CHECK_THAT(writer.planned_travel_z(Vec3d(20., 20., 1.4)).first, Catch::Matchers::WithinAbs(1.4, EPSILON));
+}

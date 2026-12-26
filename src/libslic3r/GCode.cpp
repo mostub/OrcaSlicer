@@ -58,6 +58,7 @@
 #include <Eigen/Geometry>
 #include <Shiny/ShinyMacros.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
@@ -877,6 +878,30 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return changes;
     }
 
+    // Whether the custom G-code may move the nozzle. A command that is not known to stand still counts as a move, as it can be
+    // a macro of the firmware.
+    static bool custom_gcode_may_move(const std::string &gcode)
+    {
+        static constexpr std::array<std::string_view, 24> standing_commands {
+            "G4", "M73", "M82", "M83", "M104", "M105", "M106", "M107", "M109", "M117", "M118", "M140", "M141", "M190",
+            "M191", "M201", "M202", "M203", "M204", "M205", "M220", "M221", "M400", "M900"
+        };
+        bool        may_move = false;
+        GCodeReader parser;
+        parser.parse_buffer(gcode, [&may_move](GCodeReader &parser, const GCodeReader::GCodeLine &line) {
+            const std::string_view cmd = line.cmd();
+            if (cmd.empty() || cmd.front() == ';')
+                return;
+            const bool stands = ascii_iequals(cmd, "G92") ? !line.has_x() && !line.has_y() && !line.has_z() :
+                std::any_of(standing_commands.begin(), standing_commands.end(), [cmd](std::string_view known) { return ascii_iequals(cmd, known); });
+            if (!stands) {
+                may_move = true;
+                parser.quit_parsing();
+            }
+        });
+        return may_move;
+    }
+
     // Clearance the tower-approach router keeps around the tower: the avoid box is
     // inflated by this much before routing, and the inflated corners must stay on the
     // bed for a route to be generated at all.
@@ -1082,6 +1107,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
     std::string WipeTowerIntegration::append_tcr(GCode& gcodegen, const WipeTower::ToolChangeResult& tcr, int new_filament_id, double z) const
     {
+        gcodegen.writer().discard_untraveled_layer_distance();
         if (new_filament_id != -1 && new_filament_id != tcr.new_tool)
             throw Slic3r::InvalidArgument("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.");
 
@@ -1660,6 +1686,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                                                   int                                new_extruder_id,
                                                   double                             z) const
     {
+        gcodegen.writer().discard_untraveled_layer_distance();
         if (new_extruder_id != -1 && new_extruder_id != tcr.new_tool)
             throw Slic3r::InvalidArgument("Error: WipeTowerIntegration::append_tcr was asked to do a toolchange it didn't expect.");
 
@@ -5418,6 +5445,8 @@ PlaceholderParserIntegration &ppi = m_placeholder_parser_integration;
             m_writer.invalidate_acceleration();
         if (motion_state_changes.jerk)
             m_writer.invalidate_jerk();
+        if (custom_gcode_may_move(output))
+            m_writer.discard_untraveled_layer_distance();
 
         if (const std::vector<double> &pos = ppi.opt_position->values; ppi.position != pos) {
             // Update G-code writer.
@@ -5793,8 +5822,11 @@ namespace ProcessLayer
                     gcode += ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Custom_Code) + "\n";
                     if (gcode_type == CustomGCode::Template)    // Template Custom Gcode
                         gcode += gcodegen.placeholder_parser_process("template_custom_gcode", config.template_custom_gcode, current_extruder_id);
-                    else                                        // custom Gcode
+                    else {                                      // custom Gcode
                         gcode += custom_gcode->extra;
+                        if (custom_gcode_may_move(custom_gcode->extra))
+                            gcodegen.writer().discard_untraveled_layer_distance();
+                    }
 
                 }
                 gcode += "\n";
@@ -6777,6 +6809,7 @@ LayerResult GCode::process_layer(
     m_last_height = height;
 
     // Set new layer - this will change Z and force a retraction if retract_when_changing_layer is enabled.
+    bool before_layer_change_may_move = false;
     if (! m_config.before_layer_change_gcode.value.empty()) {
         DynamicConfig config;
         config.set_key_value("layer_num",   new ConfigOptionInt(m_layer_index + 1));
@@ -6785,6 +6818,8 @@ LayerResult GCode::process_layer(
         gcode += this->placeholder_parser_process("before_layer_change_gcode",
             print.config().before_layer_change_gcode.value, m_writer.filament()->id(), &config)
             + "\n";
+        // Then the height of the nozzle before the layer change is not known.
+        before_layer_change_may_move = custom_gcode_may_move(gcode);
     }
 
     PrinterStructure printer_structure           = m_config.printer_structure.value;
@@ -6814,6 +6849,8 @@ LayerResult GCode::process_layer(
 
     // BBS: don't use lazy_raise when enable spiral vase
     gcode += this->change_layer(print_z);  // this will increase m_layer_index
+    if (before_layer_change_may_move)
+        m_writer.discard_untraveled_layer_distance();
     update_layer_related_config(m_layer_index);
     update_placeholder_parser_with_variant_params();
     // Per-height-range vase: keep XY at the previous loop split point so the next
@@ -8598,7 +8635,7 @@ std::string GCode::change_layer(coordf_t print_z)
     m_need_change_layer_lift_z = true;
 
     m_nominal_z = z;
-    m_writer.get_position().z() = z;
+    m_writer.set_layer_z(z, !m_spiral_vase_layer);
 
     // forget last wiping path as wiping after raising Z is pointless
     // BBS. Dont forget wiping path to reduce stringing.
@@ -11303,6 +11340,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         return "";
     // Orca: the tool that printed the outer wall retracts for the tool change; the next tool did not print it.
     m_retract_after_last_path = false;
+    m_writer.discard_untraveled_layer_distance();
 
     const std::optional<ToolchangePositionState> position_before_toolchange =
         this->capture_toolchange_position();

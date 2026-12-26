@@ -1002,6 +1002,10 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     //BBS: a z_hop need to be handle when travel
     if (std::abs(m_to_lift) > EPSILON) {
         assert(std::abs(m_lifted) < EPSILON);
+        // After a layer change a slope or spiral lift starts from the previous layer and lifts by the Z hop alone, so it keeps
+        // the travel slope. The distance between the layers follows as a vertical move of its own.
+        const double layer_distance = this->lift_starts_below_layer() ? m_untraveled_layer_distance : 0.;
+        bool         layer_distance_traveled = layer_distance == 0.;
         //BBS: don't need to do real lift if the current position is absolutely same with target.
         //This ususally happens when the last extrusion line is short and the end of wipe position
         //is same with the traget point by chance.
@@ -1032,10 +1036,14 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 // lift to avoid colliding with the print boundary. `source` is already in
                 // bed coordinates (plate offset removed), matching the printable area.
                 const Vec2d spiral_center = { source.x() + ij_offset.x(), source.y() + ij_offset.y() };
-                if (this->spiral_lift_fits_printable_area(spiral_center, radius))
-                    slop_move = this->_spiral_travel_to_z(target(2), ij_offset, "spiral lift Z");
-                else
+                if (this->spiral_lift_fits_printable_area(spiral_center, radius)) {
+                    m_pos(2) -= layer_distance;
+                    slop_move = this->_spiral_travel_to_z(target(2) - layer_distance, ij_offset, "spiral lift Z");
+                    if (layer_distance > 0.)
+                        slop_move += _travel_to_z(target.z(), "travel to the next layer");
+                } else
                     slop_move = _travel_to_z(target.z(), "normal lift Z");
+                layer_distance_traveled = true;
             }
             //BBS: SlopeLift
             else if (m_to_lift_type == LiftType::SlopeLift &&
@@ -1045,7 +1053,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 //   _____
                 //  /       to make the z list early to avoid to hit some warping place when travel is long.
                 Vec2d temp = delta_no_z.normalized() * delta(2) / tan(this->filament()->travel_slope());
-                Vec3d slope_top_point = Vec3d(temp(0), temp(1), delta(2)) + source;
+                Vec3d slope_top_point = Vec3d(temp(0), temp(1), delta(2) - layer_distance) + source;
                 GCodeG1Formatter w0(config.high_precision_gcode.value);
                 // A slope lift is a straight (linear) diagonal move, so remapping its
                 // endpoint is exact. Route the destination through apply_axis_remap()
@@ -1055,6 +1063,11 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 //BBS
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 slop_move = w0.string();
+                if (layer_distance > 0.) {
+                    m_pos = Vec3d(slope_top_point.x() + m_x_offset, slope_top_point.y() + m_y_offset, slope_top_point.z());
+                    slop_move += _travel_to_z(target.z(), "travel to the next layer");
+                }
+                layer_distance_traveled = true;
             }
             else if (m_to_lift_type == LiftType::NormalLift && ! this->must_skip_lift_now()) {
                 // Only lift in place when the current position is known, for a mapping
@@ -1067,6 +1080,10 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 slop_move = _travel_to_z(target.z(), "normal lift Z");
             }
         }
+        // Too short for the slope: the Z hop spreads over the whole travel and the distance between the layers follows at its end.
+        const bool layer_distance_at_target = !layer_distance_traveled && delta(2) > 0 && delta_no_z.norm() != 0.0f;
+        if (layer_distance_at_target)
+            target.z() -= layer_distance;
 
         std::string xy_z_move;
         {
@@ -1093,6 +1110,9 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
         }
         m_pos = dest_point;
         this->set_current_position_clear(true);
+        if (layer_distance_at_target)
+            xy_z_move += _travel_to_z(dest_point.z(), "travel to the next layer");
+        m_untraveled_layer_distance = 0.;
         return slop_move + xy_z_move;
     }
     else if (!force_z && !this->will_move_z(point(2))) {
@@ -1113,6 +1133,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     /*  In all the other cases, we move to the target Z and cancel the lift: in a single XYZ move,
         or XY first and then Z after a filament change or when coming down from a lift. */
     m_lifted = 0;
+    m_untraveled_layer_distance = 0.;
 
     //BBS: take plate offset into consider
     Vec3d point_on_plate = { dest_point(0) - m_x_offset, dest_point(1) - m_y_offset, dest_point(2) };
@@ -1149,6 +1170,22 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
     return out_string;
 }
 
+void GCodeWriter::set_layer_z(double z, bool track_distance)
+{
+    const double nozzle_z = m_pos.z() - m_untraveled_layer_distance;
+    m_pos.z() = z;
+    // The height of a nozzle that is still lifted, or was moved by custom G-code, is not that of the previous layer.
+    m_untraveled_layer_distance = track_distance && m_lifted == 0. && this->is_current_position_clear() ? std::max(0., z - nozzle_z) : 0.;
+}
+
+bool GCodeWriter::lift_starts_below_layer() const
+{
+    if (m_untraveled_layer_distance < EPSILON || std::abs(m_to_lift) <= EPSILON || !this->is_current_position_clear())
+        return false;
+    // With an axis remap a spiral lift is written as a plain vertical lift.
+    return m_to_lift_type == LiftType::SlopeLift || (m_to_lift_type == LiftType::SpiralLift && !has_axis_remap());
+}
+
 std::pair<double, double> GCodeWriter::planned_travel_z(const Vec3d &point, const bool force_z) const
 {
     double destination_z = point.z();
@@ -1159,7 +1196,7 @@ std::pair<double, double> GCodeWriter::planned_travel_z(const Vec3d &point, cons
     } else if (!force_z && !this->will_move_z(point.z())) {
         destination_z = m_pos.z();
     }
-    return { m_pos.z(), destination_z };
+    return { this->lift_starts_below_layer() ? m_pos.z() - m_untraveled_layer_distance : m_pos.z(), destination_z };
 }
 
 std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool force)
@@ -1184,6 +1221,7 @@ std::string GCodeWriter::travel_to_z(double z, const std::string &comment, bool 
 std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
 {
     m_pos(2) = z;
+    m_untraveled_layer_distance = 0.;
 
     double speed = this->config.travel_speed_z.get_at(m_cached_extruder_idx);
     if (speed == 0.) {
@@ -1282,6 +1320,7 @@ std::string GCodeWriter::_spiral_travel_to_z(double z, const Vec2d &ij_offset, c
     }
 
     m_pos(2) = z;
+    m_untraveled_layer_distance = 0.;
     return output;
 }
 
@@ -1437,6 +1476,7 @@ void GCodeWriter::extrude_to_xyz(std::string &out, const Vec3d &point, double dE
 
     m_pos = point;
     m_lifted = 0;
+    m_untraveled_layer_distance = 0.;
     if (!force_no_extrusion)
         filament()->extrude(dE);
 

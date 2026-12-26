@@ -1779,3 +1779,72 @@ TEST_CASE("The height shift types the walls on the overlap level as height-shift
     CHECK((output.find(type) != std::string::npos) == shifted);
     CHECK((typed_mm > 0.) == shifted);
 }
+
+TEST_CASE("The lift at a layer change rises by the Z hop and then vertically by the layer height", "[GCode]")
+{
+    const std::string z_hop_type   = GENERATE(as<std::string>{}, "Slope Lift", "Spiral Lift", "Auto Lift", "Normal Lift");
+    // Custom G-code that moves the nozzle leaves its height unknown, one that stands still does not.
+    const std::string custom_gcode = GENERATE(as<std::string>{}, "", "G92 E0\n;[layer_z]", "G1 X1 Y1 F6000", "PARK_MACRO");
+    const std::string option       = GENERATE(as<std::string>{}, "layer_change_gcode", "before_layer_change_gcode");
+    // Off, the retraction before the first travel of the layer lifts instead.
+    const bool        retract_when_changing_layer = GENERATE(true, false);
+    CAPTURE(z_hop_type, custom_gcode, option, retract_when_changing_layer);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "z_hop_types",                 z_hop_type },
+        { "z_hop",                       0.4 },
+        { "travel_slope",                15 },
+        { "retract_lift_below",          0 },
+        { "retract_when_changing_layer", retract_when_changing_layer },
+        { "retraction_minimum_travel",   0 },
+        { "layer_height",                0.2 },
+        { "initial_layer_print_height",  0.2 },
+        { "enable_arc_fitting",          "disabled" },
+        { "use_relative_e_distances",    1 },
+        { "skirt_loops",                 0 },
+        { "brim_type",                   "no_brim" },
+        { "printable_area",              "-100x-100,100x-100,100x100,-100x100" },
+        { option,                        custom_gcode },
+    });
+    const std::string gcode = Test::slice({ make_cube(20, 20, 2) }, config);
+
+    // The Z moves between a layer change and the first extrusion after it: XY distance and rise.
+    std::vector<std::vector<std::pair<double, double>>> layers;
+    bool        travelling = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().find(";LAYER_CHANGE") != std::string::npos) {
+            layers.emplace_back();
+            travelling = true;
+        } else if (travelling && line.cmd_is("G1")) {
+            const double xy = line.dist_XY(self);
+            if (line.extruding(self) && xy > 0.)
+                travelling = false;
+            else if (line.dist_Z(self) > EPSILON)
+                layers.back().emplace_back(xy, line.dist_Z(self));
+        }
+    });
+    REQUIRE(layers.size() == 10);
+
+    const bool moving = custom_gcode == "G1 X1 Y1 F6000" || custom_gcode == "PARK_MACRO";
+    for (size_t i = 1; i < layers.size(); ++i) {
+        CAPTURE(i);
+        const std::vector<std::pair<double, double>> &moves = layers[i];
+        REQUIRE_FALSE(moves.empty());
+        double rise = 0.;
+        for (const auto &[xy, z] : moves)
+            rise += z;
+        CHECK_THAT(rise, Catch::Matchers::WithinAbs(0.6, 1e-3));
+        if (z_hop_type == "Normal Lift") {
+            CHECK(moves.size() == 1);
+            CHECK(moves.front().first < EPSILON);
+        } else if (!moving) {
+            REQUIRE(moves.size() > 1);
+            CHECK(moves.back().first < EPSILON);
+            CHECK_THAT(moves.back().second, Catch::Matchers::WithinAbs(0.2, 1e-3));
+            for (size_t move = 0; move + 1 < moves.size(); ++move)
+                CHECK(moves[move].first > EPSILON);
+        } else
+            CHECK(moves.back().first > EPSILON);
+    }
+}
