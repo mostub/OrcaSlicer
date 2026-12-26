@@ -4,6 +4,7 @@
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/BeckhoffRetraction.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Utils.hpp"
@@ -5349,9 +5350,16 @@ void TabFilament::update_filament_overrides_page(const DynamicPrintConfig* print
                                      m_config->opt_float("filament_retraction_length", extruder_idx) > 0;
     const wxString retraction_reason = _L("Set the filament retraction length above zero, or use the printer's value, to edit this setting.");
 
+    // 3DKG: the Beckhoff retraction replaces these for the filament as well
+    const auto *flavor      = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
+    const bool  is_beckhoff = flavor != nullptr && flavor->value == gcfBeckhoffcode;
+    for (const char *key : BeckhoffRetraction::replaced_options)
+        toggle_line(std::string("filament_") + key, !is_beckhoff, extruder_idx + 256,
+            _L("The Beckhoff retraction replaces this setting for the Beckhoffcode G-code flavor."));
+
     for (const std::string& opt_key : opt_keys)
     {
-        const bool dependency_enabled = have_retract_length || opt_key == "filament_retraction_length" ||
+        const bool dependency_enabled = have_retract_length || is_beckhoff || opt_key == "filament_retraction_length" ||
                                         opt_key == "filament_retract_length_toolchange" || opt_key == "filament_retract_restart_extra_toolchange";
         bool is_checked = dependency_enabled;
         m_overrides_options[opt_key]->Enable(is_checked);
@@ -7928,6 +7936,16 @@ void TabPrinter::update_fff()
     m_was_belt_printer = m_config->opt_bool("belt_printer");
 
     toggle_options();
+
+    // Rows of the process and the filament depend on the G-code flavor, and an edit here does not update those tabs.
+    const GCodeFlavor flavor = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value;
+    if (!m_publish_host && m_shown_flavor && *m_shown_flavor != flavor)
+        for (const Preset::Type type : {Preset::TYPE_PRINT, Preset::TYPE_FILAMENT})
+            if (Tab *tab = wxGetApp().get_tab(type)) {
+                tab->toggle_options();
+                tab->update_visibility();
+            }
+    m_shown_flavor = flavor;
 }
 
 void TabPrinter::update_sla()

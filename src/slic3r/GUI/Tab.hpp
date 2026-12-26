@@ -894,6 +894,9 @@ private:
 	double		m_belt_synced_tilt_x = 0.;
 	double		m_belt_synced_tilt_y = 0.;
 
+	// The G-code flavor the process and filament pages show their rows for; empty until the first update.
+	std::optional<GCodeFlavor> m_shown_flavor;
+
     std::vector<PageShp>			m_pages_fff;
     std::vector<PageShp>			m_pages_sla;
 

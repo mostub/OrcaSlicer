@@ -3,6 +3,7 @@
 #include "GUI_App.hpp"
 #include "DeviceCore/DevConfigUtil.h"
 #include "format.hpp"
+#include "libslic3r/BeckhoffRetraction.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -1305,6 +1306,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"beckhoff_unretract_length", "beckhoff_unretract_offset"})
         toggle_field(el, is_beckhoff && config->opt_float("beckhoff_unretract_time") > 0, -1,
                      is_beckhoff ? _L("Set an unretraction time above 0 to edit this setting.") : beckhoff_reason);
+    // The Beckhoff retraction replaces these, see BeckhoffRetraction::replace_retraction_options().
+    for (const char *el : BeckhoffRetraction::replaced_options)
+        toggle_line(el, !is_beckhoff, 0, _L("The Beckhoff retraction replaces this setting for the Beckhoffcode G-code flavor."));
 
     const bool have_wipe_inward = config->opt_bool("wipe_inward");
     toggle_line("wipe_inward_distance", have_wipe_inward, -1, _L("Enable inward wiping to edit inward wipe distance."));

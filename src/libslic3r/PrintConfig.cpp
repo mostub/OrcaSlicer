@@ -5007,7 +5007,7 @@ void PrintConfigDef::init_fff_params()
                      "over the wipe length, at the speed that takes this time: 1.2 mm in 120 ms are 10 mm/s (F600).\n\n"
                      "The control accelerates and brakes, so the actual time can be longer. The retraction is not slower than 1 mm/s "
                      "and not faster than the travel speed.\n\n"
-                     "0 retracts while the nozzle stands still.");
+                     "0 retracts while the nozzle stands still and does not wipe.");
     def->sidetext = L("ms");	// milliseconds, CIS languages need translation
     def->min = 0;
     def->max = 1000000;
@@ -5018,8 +5018,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Wipe length");
     def->category = L("Extruder");
     def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. With wiping enabled, the nozzle wipes "
-                     "this far in the exported file and the wipe distance has no effect; the preview still shows the wipe "
-                     "distance. Without wiping, it retracts at the start of the travel.\n\n"
+                     "this far. Without wiping, it retracts at the start of the travel.\n\n"
                      "Where the path is shorter, the move is slower and takes the same time.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
