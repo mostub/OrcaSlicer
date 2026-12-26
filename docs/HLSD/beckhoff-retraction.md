@@ -2,44 +2,82 @@
 
 A Beckhoffcode file states only the direction of the extruder, in steps of 0.00001. A retraction on a line of its own
 is therefore a move of no length, and its F cannot give it a duration. With a retraction or unretraction time set, the
-export puts them into XYZ moves instead, whose speed makes them last that time:
+slicer puts them into XYZ moves instead, whose speed makes them last that time:
 
     F = length / time * 60        1.2 mm in 120 ms: F600
 
 ## Where it happens
 
-Only the export changes. `beckhoff_code_convert()` (`BeckhoffCode.cpp`) reduces the finished G-code when it is saved or
-sent (`PostProcessor.cpp`), and for the text of the G-code window (`GCodeViewer.cpp`), which shows what is saved. Slicing,
-the generated G-code, the drawn preview and the time estimate know nothing of it. The command line writes the generated G-code.
+The slicer generates the retraction, so the preview, the time estimate, the G-code window and the saved file all show the same:
 
-`BeckhoffRetraction` holds the values, read from the process options `beckhoff_retract_time`, `beckhoff_wipe_length`,
-`beckhoff_retract_offset`, `beckhoff_unretract_time`, `beckhoff_unretract_length` and `beckhoff_unretract_offset`. Each
-time turns on its own half. At 0, the default, that half is written as the G-code has it, and with both at 0 the file is
-the same as without the feature.
+- `Print::apply()` calls `BeckhoffRetraction::replace_retraction_options()`. From there on every part of the slicer that
+  retracts, wipes or plans a travel works with the effective values.
+- `GCode::GCodeOutputStream` passes the G-code through `BeckhoffRetractionFilter`, behind every other filter and in front of
+  the file and `GCodeProcessor`. It moves the standing retractions into the path. It comes last because pressure advance,
+  cooling, fan and spiral vase stages have to see plain lines first.
+- `beckhoff_code_convert()` (`BeckhoffCode.cpp`) reduces the G-code to the words the control reads when it is saved or sent
+  (`PostProcessor.cpp`) and for the G-code window (`GCodeViewer.cpp`). It converts line by line and knows nothing of
+  retractions.
+
+## Options
+
+The process options `beckhoff_retract_time`, `beckhoff_wipe_length`, `beckhoff_retract_offset`, `beckhoff_unretract_time`,
+`beckhoff_unretract_length` and `beckhoff_unretract_offset` hold the values. Each time turns on its own half. At 0, the
+default, that half stands still on a line of its own.
+
+They replace the general options for amount, extra amount on restart, both speeds, wipe distance and the amounts before and
+after the wipe, and what a filament overrides of them (`BeckhoffRetraction::replaced_options`). For Beckhoffcode those are
+hidden and have no effect, but keep their stored values, so changing the G-code flavor brings them back. The effective values are:
+
+| Option | Value |
+| --- | --- |
+| Amount | 1 mm of filament |
+| Speed of a retraction that stands still | 100 mm/s |
+| Wipe distance | the wipe length; 0 with a retraction time of 0 |
+| Extra amount, amounts before and after the wipe | 0 |
+
+The file states neither amount nor speed of a standing retraction. The preview and the time estimate need them.
+When to retract, whether to wipe and the Z hop stay with the general options.
 
 ## Windows on the path
 
-Apart from the length of the wipe, the nozzle's path never changes: moves are only divided, and get another E and F. The
-converter collects a line, the travel after it (wipe, Z-hop, travel, descent) and the next line, and lays two windows on
-that path:
+The nozzle's path never changes: moves are only divided, and get another E and F. The filter collects a line, the travel
+after it (wipe, Z hop, travel, descent) and the next line, and lays two windows on that path:
 
 - The retraction starts at the end of the line plus its offset and is as long as the wipe length.
 - The unretraction ends at the start of the next line plus its offset and is as long as the unretraction length.
 
 Positions are measured along the XYZ path. A move is divided where a window starts or ends, with Z interpolated and an arc
-divided around its centre. So a move has one direction: before the window the line extrudes, inside it retracts. Every piece
-of a window carries a step of 0.00001, as every extruding line does, and all pieces together take the set time. What is left
+divided around its centre. So a move has one direction: before the window the line extrudes, inside it retracts. What is left
 of a line behind a retraction that ended on it is a travel. After a window the F of the G-code is written again.
 
-With a retraction time set, the wipe length replaces the wipe distance, so the wipe distance has no effect on the file. The
-converter gives the wipe between the wipe tags that length. It cuts a longer wipe, and continues a shorter one over the
-collected line the way it went: back over an open line, on over the start of a loop. The Z-hop moves along with the end of
-the wipe and keeps its length and height, a sloped one keeps heading for the end of the travel. The preview shows the wipe
-distance, since it draws the generated G-code. The amounts before, during and after the wipe have no effect, since E has no amount.
+A line may consist of several paths. For Beckhoffcode a wipe therefore goes on over the extrusion right before its path until
+it is as long as the wipe length (`continue_wipe_path()` in `GCode.cpp`). A wipe that is still shorter, because its line is,
+continues into the travel. So does a disabled one, whose retraction starts with the travel.
 
-Three wipes keep a shorter length, and the retraction continues into the travel: one over a line shorter than the wipe
-length, one that does not lie on the line (wipe inward), and a missing one (wiping disabled or a wipe distance of 0), as the
-G-code does not tell where it would go.
+## Filament
+
+Dividing a retraction does not change how much filament a print uses:
+
+- The amount of a retraction is spread over its window by length, and so is that of an unretraction.
+- A retraction that starts on the line takes the place of filament. That filament comes with the next unretraction.
+- An unretraction that reaches into the line adds to the filament of the line.
+
+## Preview and time
+
+The moves of a window stand between tags, which `GCodeProcessor` reads and the converter drops:
+
+    ;BECKHOFF_RETRACT_START
+    ;BECKHOFF_RETRACT_END
+    ;BECKHOFF_UNRETRACT:<refill>,<displaced>
+    ;BECKHOFF_UNRETRACT_END
+
+The two shares split the E of the next move: what only refills the nozzle, and what belongs to a line whose end the
+retraction took. The rest is the line itself. It alone decides the drawn width, and the refill does not count as used.
+
+A retracting move is drawn as a wipe, an unretracting one as a travel, or as its line where it lies on one. A marker shows the
+start of the retraction and the end of the unretraction. The time estimate takes length / F for these moves, without ramps
+or machine limits.
 
 ## Limits
 
@@ -49,7 +87,8 @@ G-code does not tell where it would go.
 - The speed is at least 1 mm/s, below which a move takes less than its time, and at most the travel speed, above which it
   takes longer.
 - Without any path, or with a length of 0, the retraction stays on a line of its own.
-- Custom G-code (`;TYPE:Custom`), the prime tower and a travel with a tool change are written as they are.
+- Custom G-code (`;TYPE:Custom`), the prime tower and a travel with a tool change are passed on as they are.
+- The minimum layer time of the cooling is reached before the filter runs, with the standing retraction in it.
 
 ## Accuracy
 
