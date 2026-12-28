@@ -5017,8 +5017,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("beckhoff_wipe_length", coFloat);
     def->label = L("Wipe length");
     def->category = L("Extruder");
-    def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. With wiping enabled, the nozzle wipes "
-                     "this far. Without wiping, it retracts at the start of the travel.\n\n"
+    def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. The nozzle follows the printed line: a "
+                     "closed wall beyond its start, any other line back the way it came.\n\n"
                      "Where the path is shorter, the move is slower and takes the same time.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
@@ -5030,7 +5030,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Retraction offset");
     def->category = L("Extruder");
     def->tooltip = L("Moves the start of the retraction, when the retraction time is above 0. Negative: it starts this far before the end of "
-                     "the line, which gets no material from there on. Positive: it starts this far after the end of the line.\n\n"
+                     "the line, which gets no material from there on. Positive: the nozzle follows the printed line this far beyond its end and retracts from there on.\n\n"
                      "At most half of the line is used.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = -1000;
@@ -5055,9 +5055,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("beckhoff_unretract_length", coFloat);
     def->label = L("Unretraction length");
     def->category = L("Extruder");
-    def->tooltip = L("Length of the move that unretracts, when the unretraction time is above 0. It is the last part of the travel to the "
-                     "line, including the descent after a Z-hop.\n\n"
-                     "Where the travel is shorter, the move is slower and takes the same time.");
+    def->tooltip = L("Length of the move that unretracts, when the unretraction time is above 0. It lies at the height of the line, on its "
+                     "path.\n\n"
+                     "On a line that is too short for it, the unretraction starts before the line. Where there is no room for that either, the "
+                     "move is slower and takes the same time.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 1000;
@@ -5067,9 +5068,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("beckhoff_unretract_offset", coFloat);
     def->label = L("Unretraction offset");
     def->category = L("Extruder");
-    def->tooltip = L("Moves the end of the unretraction, when the unretraction time is above 0. At 0 it is complete at the start of the "
-                     "line. Negative: it is complete this far before the line. Positive: it reaches this far into the line.\n\n"
-                     "At most half of the line is used.");
+    def->tooltip = L("Moves the start of the unretraction, when the unretraction time is above 0. At 0 it starts with the line. Negative: "
+                     "it starts this far before the line, on the path of the line. Positive: it starts this far behind the start of the line, "
+                     "which gets no material up to there.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = -1000;
     def->max = 1000;

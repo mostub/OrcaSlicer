@@ -580,7 +580,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         wipe_speed = std::max(wipe_speed, 10.0);
 
         // Process wipe path & calculate wipe path length
-        double wipe_dist = scale_(config.wipe_distance.get_at(extruder->config_index()));
+        double wipe_dist = scale_(gcodegen.wipe_distance());
         Polyline wipe_path = {last_pos};
         wipe_path.append(this->path.points.begin() + 1, this->path.points.end());
         double wipe_path_length = std::min(wipe_path.length(), wipe_dist);
@@ -701,7 +701,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 amount of retraction. In other words, how far do we move in XY at wipe_speed
                 for the time needed to consume retraction_length at retraction_speed?  */
             // BBS
-            double wipe_dist = scale_(gcodegen.config().wipe_distance.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id())));
+            double wipe_dist = scale_(gcodegen.wipe_distance());
 
             // Replace the stored first point with the actual nozzle position,
             // including any loop clipping or Wipe on loop move.
@@ -711,6 +711,13 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 this->path.points.begin() + 1,
                 this->path.points.end()
             );
+
+            // 3DKG: the moving retraction of Beckhoffcode has a set length. On a shorter line the nozzle turns at its start.
+            if (gcodegen.m_beckhoff_retraction.retract_time > 0. && wipe_path.length() < wipe_dist) {
+                Polyline back = wipe_path;
+                back.reverse();
+                wipe_path.append(back);
+            }
 
             wipe_path.clip_end(wipe_path.length() - wipe_dist);
 
@@ -2960,9 +2967,9 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         throw Slic3r::RuntimeError(err_msg);
     }
 
-    if (print->config().gcode_flavor == gcfBeckhoffcode)
-        if (const BeckhoffRetraction retraction = BeckhoffRetraction::from_config(print->config()); retraction.enabled())
-            file.set_beckhoff_retraction(retraction);
+    m_beckhoff_retraction = print->config().gcode_flavor == gcfBeckhoffcode ? BeckhoffRetraction::from_config(print->config()) : BeckhoffRetraction();
+    if (m_beckhoff_retraction.enabled())
+        file.set_beckhoff_retraction(m_beckhoff_retraction);
 
     try {
         this->_do_export(*print, file, thumbnail_cb);
@@ -8758,7 +8765,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // If region perimeters size not greater than or equal to 2, then skip the wipe inside move as we will extrude in mid air
     // as no neighbouring perimeter exists. If an internal perimeter exists, we should find 2 perimeters touching the de-retraction point
     // 1 - the currently printed external perimeter and 2 - the neighbouring internal perimeter.
-    if (m_config.wipe_before_external_loop.value && !paths.empty() && paths.front().size() > 1 && paths.back().size() > 1 && paths.front().role() == erExternalPerimeter && region_perimeters.size() > 1) {
+    // 3DKG: the moving unretraction of Beckhoffcode has its own approach, along the wall.
+    if (m_config.wipe_before_external_loop.value && !m_beckhoff_retraction.unretracts_moving() && !paths.empty() && paths.front().size() > 1 && paths.back().size() > 1 && paths.front().role() == erExternalPerimeter && region_perimeters.size() > 1) {
         const bool is_full_loop_ccw = loop.polygon().is_counter_clockwise();
         bool is_hole_loop = (loop.loop_role() & ExtrusionLoopRole::elrHole) != 0;
         const double nozzle_diam = nozzle_diameter;
@@ -8872,6 +8880,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     ScopeGuard reset_ramped([this] { m_height_shift_ramped = false; });
 
     if (!enable_seam_slope) {
+        this->set_line_start(paths, true);
         for (const ExtrusionPath& path : paths) {
             gcode += this->_extrude(path, description, speed_for_path(path));
             // Orca: Adaptive PA - dont adapt PA after the first multipath extrusion is completed
@@ -8913,6 +8922,7 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         new_loop.clip_slope(seam_gap);
 
         // Then extrude it
+        this->set_line_start(paths, true);
         for (const ExtrusionPath* path : new_loop.get_all_paths()) {
             gcode += this->_extrude(*path, description, speed_for_path(*path));
             // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
@@ -9020,6 +9030,37 @@ static void continue_wipe_path(Polyline &path, const Polyline &previous, const P
         path.append(previous);
 }
 
+double GCode::wipe_distance() const
+{
+    return m_beckhoff_retraction.retract_time > 0. ? m_beckhoff_retraction.wipe_distance(m_line_length) : FILAMENT_CONFIG(wipe_distance);
+}
+
+void GCode::set_line_start(const ExtrusionPaths &paths, bool closed)
+{
+    m_line_start        = {};
+    m_line_start.closed = closed;
+    if (!m_beckhoff_retraction.enabled())
+        return;
+    ExtrusionPaths line = paths;
+    if (!closed) {
+        if (paths.empty() || (m_last_pos_defined && !m_need_change_layer_lift_z && m_last_pos.to_point() == paths.front().first_point()))
+            return; // no travel
+        // A line of changing width, as a gap fill, consists of a path for each width.
+        for (auto it = m_following_entities.first; it != m_following_entities.second; ++it) {
+            const auto *path = dynamic_cast<const ExtrusionPath *>(*it);
+            if (path == nullptr || path->polyline.size() < 2 || path->first_point() != line.back().last_point())
+                break;
+            line.push_back(*path);
+        }
+    }
+    for (const ExtrusionPath &path : line)
+        m_line_start.line_length += unscaled<double>(path.length());
+    if (!m_beckhoff_retraction.unretracts_moving())
+        return;
+    // Without a height of its own a path of a shifted wall lies at the walls' level, see _extrude_piece().
+    m_line_start.track = NozzleTrack::from_line_start(line, closed, m_height_shift_ramped ? coord_t(scale_(-m_height_shift.walls)) : 0);
+}
+
 std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const std::string& description, double speed)
 {
     // extrude along the path
@@ -9052,6 +9093,7 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
     if (m_height_shift_top && shifted.empty())
         return gcode;
 
+    this->set_line_start(shifted.empty() ? multipath.paths : shifted, false);
     for (const ExtrusionPath &path : shifted.empty() ? multipath.paths : shifted){
         gcode += this->_extrude(path, description, speed);
         // Orca: Adaptive PA - dont adapt PA after the first pultipath extrusion is completed
@@ -9064,7 +9106,7 @@ std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const
     if (m_wipe.enable && FILAMENT_CONFIG(wipe)) {
         const Polyline previous = std::move(m_wipe.path);
         m_wipe.update_path(multipath.paths, true);
-        continue_wipe_path(m_wipe.path, previous, m_config, FILAMENT_CONFIG(wipe_distance));
+        continue_wipe_path(m_wipe.path, previous, m_config, this->wipe_distance());
     }
 
     return gcode;
@@ -9103,6 +9145,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
     std::string gcode;
     if (m_height_shift_top && (!to_shift || shifted.empty()))
         return gcode;
+    this->set_line_start(shifted.empty() ? ExtrusionPaths{ path } : shifted, false);
     if (shifted.empty())
         gcode = this->_extrude(path, description, speed);
     for (const ExtrusionPath &piece : shifted)
@@ -9125,7 +9168,7 @@ std::string GCode::extrude_path(const ExtrusionPath& path, const std::string& de
             }
         } else
             m_wipe.path.reverse();
-        continue_wipe_path(m_wipe.path, previous, m_config, FILAMENT_CONFIG(wipe_distance));
+        continue_wipe_path(m_wipe.path, previous, m_config, this->wipe_distance());
     }
 
     return gcode;
@@ -9328,8 +9371,11 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         ExtrusionEntityCollection chained = own_copy ? std::move(static_cast<ExtrusionEntityCollection&>(*own_copy)) : ExtrusionEntityCollection(*eec);
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                        for (ExtrusionEntity *ee : chained.entities)
-                            gcode += this->extrude_entity(*ee, extrusion_name);
+                        ScopeGuard forget_following([this] { m_following_entities = { nullptr, nullptr }; });
+                        for (size_t i = 0; i < chained.entities.size(); ++i) {
+                            m_following_entities = { chained.entities.data() + i + 1, chained.entities.data() + chained.entities.size() };
+                            gcode += this->extrude_entity(*chained.entities[i], extrusion_name);
+                        }
                     } else
                         gcode += this->extrude_entity(*fill, extrusion_name);
                 }
@@ -9795,6 +9841,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
         m_need_change_layer_lift_z = false;
     }
+    // The retraction in that travel belonged to the line before.
+    if (m_line_start.line_length > 0.)
+        m_line_length = m_line_start.line_length;
+    m_line_start = {};
     // Orca: the travel off the last wall is done; extrude_perimeters() sets this again after an outer wall.
     m_retract_after_last_path = false;
 
@@ -10955,6 +11005,38 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // Re-allow reduce_crossing_wall for the next travel moves
     m_avoid_crossing_perimeters.reset_once_modifiers();
 
+    // 3DKG: where a line starts with a moving unretraction in front of it, the travel ends on the track of the line and the
+    // nozzle then follows the track to the start at the height of the line.
+    NozzleTrack line_start = std::exchange(m_line_start.track, {});
+    Point       destination = point;
+    const auto  find_line_start = [&]() {
+        const double level = m_writer.filament() != nullptr && m_writer.filament()->retracted() > 0. && m_last_pos_defined ?
+            std::max(0., -m_beckhoff_retraction.unretract_begin(m_line_start.line_length)) : 0.;
+        if (level < EPSILON || line_start.empty()) {
+            line_start = {};
+            return;
+        }
+        line_start.clip_below_line(level, 0.);
+        // As the wipe does, the nozzle turns once on a line that is too short.
+        if (!m_line_start.closed && line_start.length() < level)
+            line_start.turn_back();
+        line_start.clip(level);
+        if (!line_start.empty())
+            destination = line_start.end();
+    };
+    const auto plan_travel_again = [&]() {
+        travel = Polyline { this->last_pos(), destination };
+        if (m_config.reduce_crossing_wall && m_layer != nullptr) { // Belt brim apron layers have no Layer.
+            // If in the previous call of m_avoid_crossing_perimeters.travel_to was use_external_mp_once set to true restore this value for next call.
+            if (used_external_mp_once)
+                m_avoid_crossing_perimeters.use_external_mp_once();
+            travel = m_avoid_crossing_perimeters.travel_to(*this, destination);
+            // If state of use_external_mp_once was changed reset it to right value.
+            if (used_external_mp_once)
+                m_avoid_crossing_perimeters.reset_once_modifiers();
+        }
+    };
+
     // generate G-code for the travel move
     if (needs_retraction) {
         // ORCA: Fix scenario where wipe is disabled when avoid crossing perimeters was enabled even though a retraction move was performed.
@@ -10964,25 +11046,17 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
         Point last_post_before_retract = this->last_pos();
         gcode += this->retract(false, false, lift_type, false, role);
+        find_line_start();
         // When "Wipe while retracting" is enabled, then extruder moves to another position, and travel from this position can cross perimeters.
         // Because of it, it is necessary to call avoid crossing perimeters again with new starting point after calling retraction()
         // FIXME Lukas H.: Try to predict if this second calling of avoid crossing perimeters will be needed or not. It could save computations.
-        if (last_post_before_retract != this->last_pos()) {
-            travel = Polyline { this->last_pos(), point };
-            if (m_config.reduce_crossing_wall && m_layer != nullptr) { // Belt brim apron layers have no Layer.
-                // If in the previous call of m_avoid_crossing_perimeters.travel_to was use_external_mp_once set to true restore this value for next call.
-                if (used_external_mp_once)
-                    m_avoid_crossing_perimeters.use_external_mp_once();
-                travel = m_avoid_crossing_perimeters.travel_to(*this, point);
-                // If state of use_external_mp_once was changed reset it to right value.
-                if (used_external_mp_once)
-                    m_avoid_crossing_perimeters.reset_once_modifiers();
-            }
-        }
+        const bool planned_again = last_post_before_retract != this->last_pos() || destination != point;
+        if (planned_again)
+            plan_travel_again();
 
         exclusion_volume_travel_rerouted =
             route_around_exclusion_volumes(travel, std::nullopt, true) ||
-            (last_post_before_retract == this->last_pos() && exclusion_volume_travel_rerouted);
+            (!planned_again && exclusion_volume_travel_rerouted);
     } else {
         // Reset the wipe path when traveling, so one would not wipe along an old path.
         m_wipe.reset_path();
@@ -10993,6 +11067,11 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         //     // If state of use_external_mp_once was changed reset it to right value.
         //     if (used_external_mp_once) m_avoid_crossing_perimeters.reset_once_modifiers();
         // }
+        find_line_start();
+        if (destination != point) {
+            plan_travel_again();
+            exclusion_volume_travel_rerouted = route_around_exclusion_volumes(travel, std::nullopt, true);
+        }
     }
 
 
@@ -11053,6 +11132,14 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             }
         }
         this->set_last_pos(travel.points.back());
+    }
+
+    // A line on which the nozzle turns can end its track where it starts.
+    if (!line_start.empty()) {
+        gcode += m_writer.unlift();
+        for (auto it = line_start.points().rbegin() + 1; it != line_start.points().rend(); ++it)
+            gcode += m_writer.travel_to_xy(this->point_to_gcode(it->to_point()), comment);
+        this->set_last_pos(point);
     }
 
     return gcode;
@@ -11214,7 +11301,7 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
         return gcode;
 
     // wipe (if it's enabled for this extruder and we have a stored wipe path and no-zero wipe distance)
-    const bool wiped = FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(FILAMENT_CONFIG(wipe_distance)) > SCALED_EPSILON;
+    const bool wiped = FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(this->wipe_distance()) > SCALED_EPSILON;
     if (wiped) {
         Wipe::RetractionValues wipeRetractions = m_wipe.calculateWipeRetractionLengths(*this, toolchange);
         gcode += toolchange ? m_writer.retract_for_toolchange(true, wipeRetractions.retraction_length_before_wipe) :

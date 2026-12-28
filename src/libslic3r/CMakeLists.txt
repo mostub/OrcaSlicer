@@ -279,6 +279,8 @@ set(lisbslic3r_sources
     GCode/FanMover.hpp
     GCode/HeightShift.cpp
     GCode/HeightShift.hpp
+    GCode/NozzleTrack.cpp
+    GCode/NozzleTrack.hpp
     GCode/GCodeProcessor.cpp
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp

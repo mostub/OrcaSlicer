@@ -25,35 +25,55 @@ The process options `beckhoff_retract_time`, `beckhoff_wipe_length`, `beckhoff_r
 `beckhoff_unretract_length` and `beckhoff_unretract_offset` hold the values. Each time turns on its own half. At 0, the
 default, that half stands still on a line of its own.
 
-They replace the general options for amount, extra amount on restart, both speeds, wipe distance and the amounts before and
-after the wipe, and what a filament overrides of them (`BeckhoffRetraction::replaced_options`). For Beckhoffcode those are
+They replace the general options for amount, extra amount on restart, both speeds, wiping, wipe distance and the amounts
+before and after the wipe, and what a filament overrides of them (`BeckhoffRetraction::replaced_options`). For Beckhoffcode those are
 hidden and have no effect, but keep their stored values, so changing the G-code flavor brings them back. The effective values are:
 
 | Option | Value |
 | --- | --- |
 | Amount | 1 mm of filament |
 | Speed of a retraction that stands still | 100 mm/s |
-| Wipe distance | the wipe length; 0 with a retraction time of 0 |
+| Wiping | on with a retraction time, off without |
+| Wipe distance | the wipe length plus the retraction offset, at least 0; 0 with a retraction time of 0 |
 | Extra amount, amounts before and after the wipe | 0 |
 
 The file states neither amount nor speed of a standing retraction. The preview and the time estimate need them.
-When to retract, whether to wipe and the Z hop stay with the general options.
+When to retract and the Z hop stay with the general options.
+
+## The nozzle's path
+
+    retraction   RA ───── RE     exactly the wipe length long; RA = end of the line + retraction offset
+    unretraction EA ───── EE     exactly the unretraction length long; EA = start of the line + unretraction offset
+
+Both lie on the printed line and at its height, so the slicer leads the nozzle along it as far as they need:
+
+- **Behind a line** it wipes up to RE: over the start of a closed wall and on, or back over any other line. The wipe distance is
+  therefore the wipe length plus the offset, and longer behind a line too short to begin the retraction at its offset
+  (`BeckhoffRetraction::wipe_distance()`). A line may consist of several paths, so the wipe goes on over the extrusion right
+  before its path (`continue_wipe_path()` in `GCode.cpp`). On a line shorter than the wipe the nozzle turns once at its start.
+  The Z hop starts at RE. Where RE lies in front of the end of the line, the nozzle first travels to that end.
+- **In front of a line** the travel ends on the line's own track, a `NozzleTrack`, as far away as EA lies in front of the start. The
+  nozzle descends there and follows the track to the start. The track of a closed wall is its end, which is not printed yet, so
+  the nozzle moves in the direction of print. That of any other line is the line itself, against the direction of print:
+  behind its start there is mostly another wall. On a line that is too short the nozzle turns once here too. The track ends
+  where the line changes its height.
+
+This applies to a travel with a retraction. "Wipe before external loop" has no effect with an unretraction time, as it would
+lead the nozzle to another place.
 
 ## Windows on the path
 
-The nozzle's path never changes: moves are only divided, and get another E and F. The filter collects a line, the travel
-after it (wipe, Z hop, travel, descent) and the next line, and lays two windows on that path:
-
-- The retraction starts at the end of the line plus its offset and is as long as the wipe length.
-- The unretraction ends at the start of the next line plus its offset and is as long as the unretraction length.
+The filter never changes the path: moves are only divided, and get another E and F. It collects a line, the travel after it
+(wipe, Z hop, travel, descent, approach) and the next line, and lays the two windows on it.
 
 Positions are measured along the XYZ path. A move is divided where a window starts or ends, with Z interpolated and an arc
 divided around its centre. So a move has one direction: before the window the line extrudes, inside it retracts. What is left
-of a line behind a retraction that ended on it is a travel. After a window the F of the G-code is written again.
+of a line behind a retraction that ended on it is a travel, and so is the start of a line in front of EA. After a window the F of
+the G-code is written again.
 
-A line may consist of several paths. For Beckhoffcode a wipe therefore goes on over the extrusion right before its path until
-it is as long as the wipe length (`continue_wipe_path()` in `GCode.cpp`). A wipe that is still shorter, because its line is,
-continues into the travel. So does a disabled one, whose retraction starts with the travel.
+The unretraction never lies in a descent. `BeckhoffRetraction::unretract_begin()` places it for both the slicer and the filter.
+For that the slicer has to know the line the way the filter sees it: a gap fill consists of a path for each width, so
+`GCode::set_line_start()` joins the paths that follow each other without a travel.
 
 ## Filament
 
@@ -61,7 +81,7 @@ Dividing a retraction does not change how much filament a print uses:
 
 - The amount of a retraction is spread over its window by length, and so is that of an unretraction.
 - A retraction that starts on the line takes the place of filament. That filament comes with the next unretraction.
-- An unretraction that reaches into the line adds to the filament of the line.
+- An unretraction adds to the filament of the line it lies on, and brings that of the line in front of it.
 
 ## Preview and time
 
@@ -81,9 +101,13 @@ or machine limits.
 
 ## Limits
 
-- At most half of a line belongs to a window, so a short line is not lost and the windows at its two ends do not meet.
-- Where the path is too short for both windows, the offsets into the travel are given up first. Then both windows shrink by
-  the same share. The times stay, so the moves get slower.
+- A retraction starts at most half a line in front of its end, and not in what the unretraction at the start of the line took.
+- An unretraction leaves the end of a line to its retraction, but takes at least half of the line. Where the line is too short, it
+  starts further in front of it, as far as the track goes.
+- Where there is still too little room, a positive retraction offset is given up first. Then the windows shrink. The times stay,
+  so the moves get slower.
+- A retraction that finds no more line to follow continues into the travel, and there into the Z hop.
+- The time decides the speed, also above that of the outer wall.
 - The speed is at least 1 mm/s, below which a move takes less than its time, and at most the travel speed, above which it
   takes longer.
 - Without any path, or with a length of 0, the retraction stays on a line of its own.

@@ -22,18 +22,28 @@ struct BeckhoffRetraction
     static constexpr double standing_speed = 100.; // mm/s
 
     // The general options that have no effect for Beckhoffcode; a filament overrides them with "filament_" in front.
-    static constexpr std::array<const char *, 7> replaced_options { "retraction_length", "retract_restart_extra",
-        "retraction_speed", "deretraction_speed", "wipe_distance", "retract_before_wipe", "retract_after_wipe" };
+    static constexpr std::array<const char *, 8> replaced_options { "retraction_length", "retract_restart_extra",
+        "retraction_speed", "deretraction_speed", "wipe", "wipe_distance", "retract_before_wipe", "retract_after_wipe" };
 
     double retract_time { 0 };
     double wipe_length { 0 };
     double retract_offset { 0 };   // start of the retraction from the end of the line, negative is on the line
     double unretract_time { 0 };
     double unretract_length { 0 };
-    double unretract_offset { 0 }; // end of the unretraction from the start of the next line, positive is on the line
+    double unretract_offset { 0 }; // start of the unretraction from the start of the next line, positive is on the line
     double max_speed { 0 };        // travel speed; 0 is no limit
 
     bool enabled() const { return retract_time > 0 || unretract_time > 0; }
+    bool unretracts_moving() const { return unretract_time > 0 && unretract_length > 0; }
+
+    // How far the nozzle follows the printed line behind its end: up to the end of the retraction.
+    double wipe_distance() const;
+    // The same behind a line of this length. A short line leaves less room for the start of the retraction on it.
+    double wipe_distance(double line_length) const;
+    // How far the unretraction may reach into a line, which keeps its end for its own retraction.
+    double unretract_limit(double line_length) const;
+    // Start of the unretraction from the start of the line, negative in front of it. A line too short for it moves it back.
+    double unretract_begin(double line_length) const;
 
     // Reads the beckhoff_* options and the travel speed; an option the configuration does not hold counts as 0.
     static BeckhoffRetraction from_config(const ConfigBase &config);

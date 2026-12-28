@@ -26,6 +26,7 @@ constexpr double pi          = 3.14159265358979323846;
 constexpr double e_epsilon   = 1e-9;
 constexpr double min_length  = 1e-6;  // mm, a shorter move stands still
 constexpr double snap_length = 0.002; // mm, a split this close to the end of a move is made at that end
+constexpr double level_snap  = 0.02;  // mm, the rounding of a wipe or an approach of many short moves
 
 // What a move does along the path the nozzle takes.
 enum class Direction { None, Extrude, Retract };
@@ -332,9 +333,11 @@ private:
     // Moves the retraction and unretraction of the collected travel into their windows and writes it with the line before.
     void finish_travel()
     {
+        m_next_unretracted = 0.;
         if (!m_tool_change)
             place_windows();
-        m_tool_change = false;
+        m_tool_change      = false;
+        m_line_unretracted = m_next_unretracted;
         write(m_line);
         write(m_travel);
         m_line.clear();
@@ -353,17 +356,14 @@ private:
             return;
 
         const double line_length = path_length(m_line);
+        const double next_length = path_length(m_next_line);
         const double travel      = path_length(m_travel);
-        // At most half a line goes to a window, so that neither window eats a short line whole nor meets the other one there.
-        const double first = -line_length / 2.;
-        const double last  = travel + path_length(m_next_line) / 2.;
 
-        double begin = 0., end = travel;
-        double retract_length = 0., unretract_length = 0.;
-        if (time_retract) {
-            begin          = std::max(m_retraction.retract_offset, first);
-            retract_length = m_retraction.wipe_length;
-        } else if (retracts) {
+        double begin = 0.;
+        if (time_retract)
+            // At most half of the line, and not the part the unretraction in front of it took.
+            begin = std::max(m_retraction.retract_offset, -std::min(line_length / 2., line_length - m_line_unretracted));
+        else if (retracts) {
             // The unretraction has to follow the retraction, which stays where it is.
             double position = 0.;
             for (const Move &move : m_travel) {
@@ -372,30 +372,45 @@ private:
                     begin = position;
             }
         }
-        if (time_unretract) {
-            end              = std::min(travel + m_retraction.unretract_offset, last);
-            unretract_length = m_retraction.unretract_length;
+        // Where the nozzle leaves the height of the line behind the retraction and reaches that of the next line.
+        double leaves_level = travel, reaches_level = 0., position = 0.;
+        for (const Move &move : m_travel) {
+            const bool level = std::abs(move.to[2] - move.from[2]) < min_length;
+            if (!level)
+                leaves_level = std::min(leaves_level, position);
+            position += move.length;
+            if (!level)
+                reaches_level = position;
         }
-        // Too little room: first give up the parts of the offsets that lie in the travel, then shorten both windows alike.
-        const double wanted = retract_length + unretract_length;
-        if (time_retract && end - begin < wanted && begin > 0.)
-            begin = std::max(0., end - wanted);
-        if (time_unretract && end - begin < wanted && end < travel)
-            end = std::min(travel, begin + wanted);
-        const double room = end - begin;
+
+        const double retract_length   = time_retract ? m_retraction.wipe_length : 0.;
+        const double unretract_length = time_unretract ? m_retraction.unretract_length : 0.;
+        const double wanted           = retract_length + unretract_length;
+        const double last             = time_unretract ? travel + m_retraction.unretract_limit(next_length) : travel;
+        // Too little room: first give up an offset into the travel, then shorten both windows alike.
+        if (time_retract && begin > 0.)
+            begin = std::max(0., std::min({begin, last - wanted, travel - retract_length}));
+        const double room = last - begin;
         if (room <= snap_length)
             return;
-        const double share = std::min(1., room / wanted);
 
         Window retraction, unretraction;
-        if (time_retract)
-            retraction = {begin, begin + retract_length * share};
-        if (time_unretract)
-            unretraction = {end - unretract_length * share, end};
+        if (time_retract) {
+            retraction = {begin, std::min(begin + retract_length * std::min(1., room / wanted), travel)};
+            if (std::abs(retraction.end - leaves_level) < level_snap)
+                retraction.end = leaves_level;
+        }
+        if (time_unretract) {
+            // It lies at the height of the line, so never in the descent.
+            unretraction.begin = std::max({travel + m_retraction.unretract_begin(next_length), reaches_level,
+                                           time_retract ? retraction.end : begin});
+            unretraction.end   = std::min(unretraction.begin + unretract_length, last);
+        }
         snap(retraction, line_length);
         snap(unretraction, line_length);
         if (retraction.valid() != time_retract || unretraction.valid() != time_unretract)
             return;
+        m_next_unretracted = std::max(0., unretraction.end - travel);
 
         std::vector<double> positions;
         for (const Window &window : {retraction, unretraction})
@@ -428,7 +443,7 @@ private:
 
         const double retract_f   = feedrate(retraction, m_retraction.retract_time);
         const double unretract_f = feedrate(unretraction, m_retraction.unretract_time);
-        double       position    = -line_length;
+        position                 = -line_length;
         double       unretraction_displaced = 0.;
         Move        *last_retracting = nullptr, *last_unretracting = nullptr;
         for (std::vector<Move> *moves : {&m_line, &m_travel, &m_next_line})
@@ -456,8 +471,10 @@ private:
                     move.f            = unretract_f;
                     last_unretracting = &move;
                 }
-                // The rest of a wipe and of a line whose end the retraction began before is a plain travel.
-                else if (time_retract && (moves == &m_travel ? is_retraction(move) : moves == &m_line && middle > retraction.end)) {
+                // The rest of a wipe, the rest of a line whose end the retraction began before, and the start of a line in
+                // front of the unretraction are plain travels.
+                else if ((time_retract && (moves == &m_travel ? is_retraction(move) : moves == &m_line && middle > retraction.end)) ||
+                         (time_unretract && moves == &m_next_line && middle < unretraction.begin)) {
                     m_displaced += on_line;
                     move.has_e = false;
                     move.e     = 0.;
@@ -639,6 +656,10 @@ private:
     bool              m_in_travel { true };
     double            m_displaced { 0 }; // filament of the line ends that retractions took, not yet extruded again
 
+    // How much of the start of m_line and m_next_line an unretraction took, in mm
+    double            m_line_unretracted { 0 };
+    double            m_next_unretracted { 0 };
+
     // Output
     bool                  m_write_absolute { true };
     double                m_e_written { 0 };
@@ -650,6 +671,30 @@ BeckhoffRetractionFilter::~BeckhoffRetractionFilter() = default;
 
 std::string BeckhoffRetractionFilter::process(std::string_view gcode) { return m_impl->process(gcode); }
 std::string BeckhoffRetractionFilter::flush() { return m_impl->flush(); }
+
+double BeckhoffRetraction::wipe_distance() const
+{
+    return retract_time > 0. ? std::max(0., wipe_length + retract_offset) : 0.;
+}
+
+double BeckhoffRetraction::wipe_distance(double line_length) const
+{
+    if (retract_time <= 0.)
+        return 0.;
+    const double unretracted = unretracts_moving() ? std::max(0., unretract_begin(line_length) + unretract_length) : 0.;
+    return std::max(0., wipe_length + std::max(retract_offset, -std::max(0., std::min(line_length / 2., line_length - unretracted))));
+}
+
+double BeckhoffRetraction::unretract_limit(double line_length) const
+{
+    const double retracted_end = retract_time > 0. ? std::max(0., -retract_offset) : 0.;
+    return std::max(line_length - retracted_end, line_length / 2.);
+}
+
+double BeckhoffRetraction::unretract_begin(double line_length) const
+{
+    return std::min(unretract_offset, unretract_limit(line_length) - unretract_length);
+}
 
 BeckhoffRetraction BeckhoffRetraction::from_config(const ConfigBase &config)
 {
@@ -675,11 +720,9 @@ void BeckhoffRetraction::replace_retraction_options(DynamicPrintConfig &config)
     if (flavor == nullptr || flavor->value != gcfBeckhoffcode)
         return;
     const BeckhoffRetraction retraction = from_config(config);
-    // Without a time the retraction stands still and does not wipe.
-    const double wipe_distance = retraction.retract_time > 0. ? retraction.wipe_length : 0.;
     for (const auto &[key, value] : std::initializer_list<std::pair<const char *, double>> {
              {"retraction_length", amount}, {"retract_restart_extra", 0.}, {"retraction_speed", standing_speed},
-             {"deretraction_speed", standing_speed}, {"wipe_distance", wipe_distance}, {"retract_before_wipe", 0.},
+             {"deretraction_speed", standing_speed}, {"wipe_distance", retraction.wipe_distance()}, {"retract_before_wipe", 0.},
              {"retract_after_wipe", 0.}}) {
         if (auto *option = dynamic_cast<ConfigOptionVector<double> *>(config.option(key)); option != nullptr)
             std::fill(option->values.begin(), option->values.end(), value);
@@ -688,6 +731,11 @@ void BeckhoffRetraction::replace_retraction_options(DynamicPrintConfig &config)
         else if (auto *override_percent = dynamic_cast<ConfigOptionPercentsNullable *>(config.option(std::string("filament_") + key)); override_percent != nullptr)
             std::fill(override_percent->values.begin(), override_percent->values.end(), ConfigOptionPercentsNullable::nil_value());
     }
+    // A retraction that moves always follows the printed line, one that stands still does not wipe.
+    if (auto *wipe = config.option<ConfigOptionBools>("wipe"); wipe != nullptr)
+        std::fill(wipe->values.begin(), wipe->values.end(), retraction.retract_time > 0.);
+    if (auto *wipe = config.option<ConfigOptionBoolsNullable>("filament_wipe"); wipe != nullptr)
+        std::fill(wipe->values.begin(), wipe->values.end(), ConfigOptionBoolsNullable::nil_value());
     // Firmware retraction has no word in Beckhoffcode.
     if (auto *firmware = config.option<ConfigOptionBool>("use_firmware_retraction"); firmware != nullptr)
         firmware->value = false;

@@ -14,11 +14,13 @@
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
 #include "PrintConfig.hpp"
+#include "BeckhoffRetraction.hpp"
 #include "GCode/AvoidCrossingPerimeters.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/HeightShift.hpp"
 #include "GCode/ExclusionVolumeTravelAvoidance.hpp"
 #include "GCode/FanMover.hpp"
+#include "GCode/NozzleTrack.hpp"
 #include "GCode/RetractWhenCrossingPerimeters.hpp"
 #include "GCode/SpiralVase.hpp"
 #include "GCode/ToolOrdering.hpp"
@@ -809,6 +811,23 @@ protected:
 
     OozePrevention                      m_ooze_prevention;
     Wipe                                m_wipe;
+    // 3DKG: the moving retraction of Beckhoffcode; no time is set for any other flavor
+    BeckhoffRetraction                  m_beckhoff_retraction;
+    // 3DKG: the start of the line that _extrude() prints next, for the travel to it
+    struct LineStart {
+        NozzleTrack track;
+        double      line_length { 0. }; // mm
+        bool        closed { false };
+    };
+    LineStart                           m_line_start;
+    // 3DKG: length of the line printed last or now, for a moving retraction, in mm
+    double                              m_line_length { 0. };
+    // The distance to wipe behind this line, in mm.
+    double                              wipe_distance() const;
+    // 3DKG: the entities printed after the current one, which can be the next pieces of its line
+    std::pair<ExtrusionEntity *const *, ExtrusionEntity *const *> m_following_entities { nullptr, nullptr };
+    // Sets m_line_start for the paths of the next line, where the travel to it has a use for the track.
+    void                                set_line_start(const ExtrusionPaths &paths, bool closed);
     AvoidCrossingPerimeters             m_avoid_crossing_perimeters;
     ExclusionVolumeTravelAvoidance      m_exclusion_volume_travel_avoidance;
     RetractWhenCrossingPerimeters       m_retract_when_crossing_perimeters;

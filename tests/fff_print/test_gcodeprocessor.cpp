@@ -16,6 +16,7 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Line.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
@@ -33,6 +34,7 @@
 #include <initializer_list>
 #include <ios>
 #include <iterator>
+#include <limits>
 #include <map>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Point.hpp"
@@ -1492,6 +1494,106 @@ TEST_CASE("A Beckhoffcode print retracts and unretracts in the set time", "[GCod
     CHECK_THAT(used_volume(moving), Catch::Matchers::WithinRel(used_volume(standing), 1e-4));
 }
 
+// A retraction or unretraction that moves, as the points the nozzle passes.
+struct MovingRetraction {
+    std::vector<Vec3d> points;
+    double length() const
+    {
+        double sum = 0.;
+        for (size_t i = 1; i < points.size(); ++i)
+            sum += (points[i] - points[i - 1]).norm();
+        return sum;
+    }
+};
+
+struct BeckhoffPath {
+    std::vector<MovingRetraction>        retractions, unretractions;
+    std::vector<std::pair<Vec3d, Vec3d>> lines; // every extruding move
+};
+
+static BeckhoffPath beckhoff_path(const std::string &gcode)
+{
+    BeckhoffPath                   path;
+    std::vector<MovingRetraction> *window = nullptr;
+    GCodeReader                    reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const Vec3d from(self.x(), self.y(), self.z());
+        if (line.raw().find("BECKHOFF_RETRACT_START") != std::string::npos) {
+            window = &path.retractions;
+            window->push_back({ { from } });
+        } else if (line.raw().find("BECKHOFF_UNRETRACT:") != std::string::npos) {
+            if (window != &path.unretractions) {
+                window = &path.unretractions;
+                window->push_back({ { from } });
+            }
+        } else if (line.raw().find("RETRACT_END") != std::string::npos)
+            window = nullptr;
+        else if (line.cmd_is("G1")) {
+            const Vec3d to(line.new_X(self), line.new_Y(self), line.new_Z(self));
+            if (window != nullptr)
+                window->back().points.push_back(to);
+            if (line.extruding(self) && line.dist_XY(self) > 0.)
+                path.lines.emplace_back(from, to);
+        }
+    });
+    return path;
+}
+
+TEST_CASE("A moving retraction keeps its length on the printed line at every offset", "[GCodeProcessor][Beckhoff]")
+{
+    // Walls only: every line is long enough for both.
+    const auto slice = [](double retract_offset, double unretract_offset) {
+        GCodeProcessorResult result;
+        return beckhoff_path(beckhoff_slice({{"beckhoff_retract_time", 60}, {"beckhoff_wipe_length", 0.5}, {"beckhoff_unretract_time", 60},
+                                             {"beckhoff_unretract_length", 4}, {"beckhoff_retract_offset", retract_offset},
+                                             {"beckhoff_unretract_offset", unretract_offset}, {"wipe", 0}, {"wall_loops", 2},
+                                             {"top_shell_layers", 0}, {"bottom_shell_layers", 0}, {"sparse_infill_density", "0%"},
+                                             {"seam_position", "back"}, {"skirt_loops", 0}, {"wipe_before_external_loop", 1}}, result));
+    };
+    const auto [retract_offset, unretract_offset] = GENERATE(table<double, double>({ { -0.5, -1. }, { 0., 0. }, { 0.5, 1. } }));
+    CAPTURE(retract_offset, unretract_offset);
+    const BeckhoffPath path = slice(retract_offset, unretract_offset), centred = slice(0., 0.);
+    // Without offsets no line gives up a part of its end or start.
+    const auto distance_to_lines = [&centred](const Vec3d &point) {
+        double nearest = std::numeric_limits<double>::max();
+        for (const auto &[a, b] : centred.lines)
+            if (std::abs(a.z() - point.z()) < 1e-3)
+                nearest = std::min(nearest, line_alg::distance_to(Linef(to_2d(a), to_2d(b)), Vec2d(to_2d(point))));
+        return nearest;
+    };
+    // At a seam on a corner the wipe cuts the corner by the seam gap.
+    constexpr double on_line = 0.05;
+    // The first retraction has no line in front of it, the last one no travel behind it, and nothing was retracted in front of
+    // the first line.
+    REQUIRE(path.retractions.size() == centred.retractions.size());
+    REQUIRE(path.unretractions.size() == centred.unretractions.size());
+    REQUIRE(path.retractions.size() > 10);
+    for (size_t i = 1; i + 1 < path.retractions.size(); ++i) {
+        const MovingRetraction &retraction = path.retractions[i];
+        CAPTURE(i, retraction.points.front(), retraction.points.back());
+        CHECK_THAT(retraction.length(), Catch::Matchers::WithinAbs(0.5, 0.005));
+        for (const Vec3d &point : retraction.points) {
+            CHECK_THAT(point.z(), Catch::Matchers::WithinAbs(retraction.points.front().z(), 1e-6));
+            CHECK(distance_to_lines(point) < on_line);
+        }
+        CHECK_THAT((retraction.points.front() - centred.retractions[i].points.front()).norm(), Catch::Matchers::WithinAbs(std::abs(retract_offset), 0.005));
+    }
+    for (size_t i = 1; i < path.unretractions.size(); ++i) {
+        const MovingRetraction &unretraction = path.unretractions[i];
+        const Vec3d             line_start   = centred.unretractions[i].points.front();
+        CAPTURE(i, unretraction.points.front(), unretraction.points.back(), line_start);
+        CHECK_THAT(unretraction.length(), Catch::Matchers::WithinAbs(4., 0.005));
+        for (const Vec3d &point : unretraction.points) {
+            CHECK_THAT(point.z(), Catch::Matchers::WithinAbs(line_start.z(), 1e-6));
+            CHECK(distance_to_lines(point) < on_line);
+        }
+        CHECK_THAT((unretraction.points.front() - line_start).norm(), Catch::Matchers::WithinAbs(std::abs(unretract_offset), 0.005));
+        const bool passes_line_start = std::any_of(unretraction.points.begin(), unretraction.points.end(),
+                                                   [&line_start](const Vec3d &point) { return (point - line_start).norm() < 0.005; });
+        CHECK(passes_line_start == (unretract_offset <= 0.));
+    }
+}
+
 TEST_CASE("The general retraction options change nothing in a Beckhoffcode print", "[GCodeProcessor][Beckhoff]")
 {
     const int time = GENERATE(0, 120);
@@ -1503,5 +1605,5 @@ TEST_CASE("The general retraction options change nothing in a Beckhoffcode print
           without_header(beckhoff_slice({{"beckhoff_retract_time", time}, {"beckhoff_unretract_time", time},
                                          {"retraction_length", 0}, {"retract_restart_extra", 0.3}, {"retraction_speed", 17},
                                          {"deretraction_speed", 18}, {"wipe_distance", 3}, {"retract_before_wipe", "70%"},
-                                         {"filament_retraction_length", "4"}, {"filament_wipe_distance", "2"}}, result)));
+                                         {"filament_retraction_length", "4"}, {"filament_wipe_distance", "2"}, {"wipe", 0}}, result)));
 }

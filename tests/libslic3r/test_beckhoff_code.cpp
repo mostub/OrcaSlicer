@@ -103,8 +103,8 @@ static const std::string two_lines = "M83\n;TYPE:Outer wall\nG1 X0 Y50 F156000\n
 TEST_CASE("Beckhoffcode retracts and unretracts in a move of the set time", "[BeckhoffCode]")
 {
     CHECK(convert(two_lines, timed_retraction()) ==
-          "G90\nM82\nG1 X0 Y50 F156000\nG1 X100 E0.00001 F7200\nG1 X101.2 E0 F600\nG1 X148.8 F156000\n"
-          "G1 X150 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
+          "G90\nM82\nG1 X0 Y50 F156000\nG1 X100 E0.00001 F7200\nG1 X101.2 E0 F600\nG1 X150 F156000\n"
+          "G1 Y51.2 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
 }
 
 TEST_CASE("Beckhoffcode moves only the part whose time is set", "[BeckhoffCode]")
@@ -117,8 +117,8 @@ TEST_CASE("Beckhoffcode moves only the part whose time is set", "[BeckhoffCode]"
     retraction                = timed_retraction();
     retraction.retract_time   = 0.;
     CHECK(convert(two_lines, retraction) ==
-          "G90\nM82\nG1 X0 Y50 F156000\nG1 X100 E0.00001 F7200\nG1 E0 F2700\nG1 X148.8 F156000\n"
-          "G1 X150 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
+          "G90\nM82\nG1 X0 Y50 F156000\nG1 X100 E0.00001 F7200\nG1 E0 F2700\nG1 X150 F156000\n"
+          "G1 Y51.2 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
 }
 
 TEST_CASE("Beckhoffcode stays the same while the retraction times are 0", "[BeckhoffCode]")
@@ -136,7 +136,7 @@ TEST_CASE("Beckhoffcode stays the same while the retraction times are 0", "[Beck
     CHECK(convert(two_lines, retraction) == convert(two_lines));
 }
 
-TEST_CASE("Beckhoffcode offsets the retraction onto the line or into the travel", "[BeckhoffCode]")
+TEST_CASE("Beckhoffcode offsets the retraction and the unretraction along the path", "[BeckhoffCode]")
 {
     BeckhoffRetraction retraction = timed_retraction();
     SECTION("negative, across the end of the line") {
@@ -144,20 +144,20 @@ TEST_CASE("Beckhoffcode offsets the retraction onto the line or into the travel"
         retraction.unretract_offset = -0.5;
         CHECK(convert(two_lines, retraction) ==
               "G90\nM82\nG1 X0 Y50 F156000\nG1 X99.5 E0.00001 F7200\nG1 X100 E0 F600\nG1 X100.7 E-0.00001\n"
-              "G1 X148.3 F156000\nG1 X149.5 E0 F600\nG1 X150 F156000\nG1 Y80 E0.00001 F7200\nM30\n");
+              "G1 X149.5 F156000\nG1 X150 E0 F600\nG1 Y50.7 E0.00001\nG1 Y80 E0.00002 F7200\nM30\n");
     }
     SECTION("negative, complete before the end of the line") {
         retraction.retract_offset = -3.;
         CHECK(convert(two_lines, retraction) ==
               "G90\nM82\nG1 X0 Y50 F156000\nG1 X97 E0.00001 F7200\nG1 X98.2 E0 F600\nG1 X100 F7200\n"
-              "G1 X148.8 F156000\nG1 X150 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
+              "G1 X150 F156000\nG1 Y51.2 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
     }
     SECTION("positive") {
         retraction.retract_offset   = 2.;
         retraction.unretract_offset = 0.4;
         CHECK(convert(two_lines, retraction) ==
               "G90\nM82\nG1 X0 Y50 F156000\nG1 X100 E0.00001 F7200\nG1 X102 F156000\nG1 X103.2 E0 F600\n"
-              "G1 X149.2 F156000\nG1 X150 E0.00001 F600\nG1 Y50.4 E0.00002\nG1 Y80 E0.00003 F7200\nM30\n");
+              "G1 X150 F156000\nG1 Y50.4 F7200\nG1 Y51.6 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
     }
 }
 
@@ -170,10 +170,21 @@ TEST_CASE("Beckhoffcode keeps the time of a retraction on a short line and a sho
         CHECK(convert("M83\nG1 X0 Y0 F6000\nG1 X1 E1 F1200\nG1 E-1\nG1 X21 F6000\nG1 E1\n", retraction) ==
               "G90\nM82\nG1 X0 Y0 F6000\nG1 X0.5 E0.00001 F1200\nG1 X1 E0 F600\nG1 X1.7 E-0.00001\nG1 X21 F6000\nG1 E0\nM30\n");
     }
-    SECTION("both windows share a short travel") {
-        // 0.6 mm each in 120 ms
-        CHECK(convert("M83\nG1 X0 Y0 F6000\nG1 X10 E1\nG1 E-1\nG1 X11.2\nG1 E1\nG1 X20 E1\n", retraction) ==
-              "G90\nM82\nG1 X0 Y0 F6000\nG1 X10 E0.00001\nG1 X10.6 E0 F300\nG1 X11.2 E0.00001\nG1 X20 E0.00002 F6000\nM30\n");
+    SECTION("both share a short travel and a short line") {
+        // 0.9 mm each in 120 ms
+        CHECK(convert("M83\nG1 X0 Y0 F6000\nG1 X10 E1\nG1 E-1\nG1 X11.2\nG1 E1\nG1 X11.8 E1\n", retraction) ==
+              "G90\nM82\nG1 X0 Y0 F6000\nG1 X10 E0.00001\nG1 X10.9 E0 F450\nG1 X11.2 E0.00001\nG1 X11.8 E0.00002\nM30\n");
+    }
+    SECTION("the unretraction starts in front of a line that is too short for it") {
+        CHECK(convert("M83\nG1 X0 Y0 F6000\nG1 X10 E1\nG1 E-1\nG1 X20\nG1 E1\nG1 X21 E1\n", retraction) ==
+              "G90\nM82\nG1 X0 Y0 F6000\nG1 X10 E0.00001\nG1 X11.2 E0 F600\nG1 X19.8 F6000\nG1 X20 E0.00001 F600\nG1 X21 E0.00002\nM30\n");
+    }
+    SECTION("the retraction leaves out what the unretraction at the start of its line took") {
+        // The unretraction covers 0.7 of the 1 mm line, the retraction the rest.
+        retraction.unretract_length = 0.7;
+        retraction.retract_offset   = -0.3;
+        CHECK(convert("M83\nG1 X-9 Y0 F6000\nG1 X0 E1\nG1 E-1\nG1 X20\nG1 E1\nG1 X21 E1\nG1 E-1\nG1 X40\nG1 E1\n", retraction)
+                  .find("G1 X20.7 E0 F350\nG1 X21 E-0.00001 F600\nG1 X21.9 E-0.00002\n") != std::string::npos);
     }
     SECTION("no travel at all keeps the standing retraction") {
         const std::string gcode = "M83\nG1 X0 Y0 F6000\nG1 X10 E1\nG1 E-1\nG1 E1\nG1 X20 E1\n";
@@ -196,14 +207,24 @@ TEST_CASE("Beckhoffcode limits the speed of a timed retraction", "[BeckhoffCode]
     }
 }
 
-TEST_CASE("Beckhoffcode retracts along the wipe and unretracts in the descent", "[BeckhoffCode]")
+TEST_CASE("Beckhoffcode retracts along the wipe and never unretracts in the descent", "[BeckhoffCode]")
 {
     // The nozzle wipes 1.2 mm back, hops 0.3 mm up over 0.4 mm and comes down at the next line.
-    const std::string gcode = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\nG1 E-.6 F2700\n;WIPE_START\nG1 F9600\nG1 X8.8 Y0 E-.2\n;WIPE_END\n"
-                              "G1 X9.2 Y0 Z1.3 F60000\nG1 X30 Y0\nG1 Z1\nG1 E.8 F2100\nG1 X40 E1 F1200\n";
-    CHECK(convert(gcode, timed_retraction()) ==
-          "G90\nM82\nG1 X0 Y0 Z1 F6000\nG1 X10 E0.00001 F1200\nG1 X8.8 Y0 E0 F600\n"
-          "G1 X9.2 Y0 Z1.3 F60000\nG1 X29.1 Y0\nG1 X30 Y0 E0.00001 F600\nG1 Z1 E0.00002\nG1 X40 E0.00003 F1200\nM30\n");
+    const std::string line = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1 F1200\nG1 E-.6 F2700\n;WIPE_START\nG1 F9600\nG1 X8.8 Y0 E-.2\n;WIPE_END\n"
+                             "G1 X9.2 Y0 Z1.3 F60000\n";
+    const std::string converted = "G90\nM82\nG1 X0 Y0 Z1 F6000\nG1 X10 E0.00001 F1200\nG1 X8.8 Y0 E0 F600\nG1 X9.2 Y0 Z1.3 F60000\n";
+    BeckhoffRetraction retraction = timed_retraction();
+    SECTION("down at the start of the line") {
+        // An unretraction in front of the line would lie in the descent.
+        retraction.unretract_offset = GENERATE(0., -1.);
+        CHECK(convert(line + "G1 X30 Y0\nG1 Z1\nG1 E.8 F2100\nG1 X40 E1 F1200\n", retraction) ==
+              converted + "G1 X30 Y0\nG1 Z1\nG1 X31.2 E0.00001 F600\nG1 X40 E0.00002 F1200\nM30\n");
+    }
+    SECTION("down on the track of the line") {
+        retraction.unretract_offset = -1.;
+        CHECK(convert(line + "G1 X30 Y1\nG1 Z1\nG1 X30 Y0\nG1 E.8 F2100\nG1 X40 E1 F1200\n", retraction) ==
+              converted + "G1 X30 Y1\nG1 Z1\nG1 X30 Y0 E0.00001 F600\nG1 X30.2 E0.00002\nG1 X40 E0.00003 F1200\nM30\n");
+    }
 }
 
 TEST_CASE("Beckhoffcode continues into the travel where no line is left to wipe over", "[BeckhoffCode]")
@@ -281,11 +302,10 @@ TEST_CASE("Beckhoffcode puts no line without a move into a timed retraction", "[
     BeckhoffRetraction retraction = timed_retraction();
     retraction.wipe_length        = 2.4;
     retraction.retract_offset     = -2.;
-    retraction.unretract_offset   = 0.6;
     CHECK(convert("M83\nG1 X0 Y0 F6000\nG1 X9 E1 F1200\nG1 F1800\nG1 X10 E1\nG1 E-1 F2700\nG1 X50 F6000\nG1 E1 F2100\nG1 F1500\nG1 X60 E1\n",
                   retraction) ==
-          "G90\nM82\nG1 X0 Y0 F6000\nG1 X8 E0.00001 F1200\nG1 X9 E0\nG1 X10 E-0.00001\nG1 X10.4 E-0.00002\nG1 X49.4 F6000\n"
-          "G1 X50 E-0.00001 F600\nG1 X50.6 E0\nG1 X60 E0.00001 F1500\nM30\n");
+          "G90\nM82\nG1 X0 Y0 F6000\nG1 X8 E0.00001 F1200\nG1 X9 E0\nG1 X10 E-0.00001\nG1 X10.4 E-0.00002\nG1 X50 F6000\n"
+          "G1 X51.2 E-0.00001 F600\nG1 X60 E0 F1500\nM30\n");
 }
 
 TEST_CASE("The Beckhoff retraction passes every other line on in its place and marks its moves", "[BeckhoffCode]")
@@ -298,8 +318,8 @@ TEST_CASE("The Beckhoff retraction passes every other line on in its place and m
         CHECK(retract_moving(gcode, timed_retraction(), block) ==
               "; header\nM83\n;TYPE:Outer wall\n;WIDTH:0.4\nG1 X0 Y0 F6000\nG1 X10 E1 F1200 ; line\nM107\n"
               ";WIPE_START\n;BECKHOFF_RETRACT_START\nG1 X8.8 Y0 E-1 F600\n;BECKHOFF_RETRACT_END\n;WIPE_END\n"
-              ";LAYER_CHANGE\n;Z:1\nM204 S500\nG1 X28.8 Y0 F60000\n"
-              ";BECKHOFF_UNRETRACT:1,0\nG1 X30 Y0 E1 F600\n;BECKHOFF_UNRETRACT_END\n;TYPE:Inner wall\nG1 X40 E1 F1500\n; end\nM2");
+              ";LAYER_CHANGE\n;Z:1\nM204 S500\nG1 X30 Y0 F60000\n"
+              ";TYPE:Inner wall\n;BECKHOFF_UNRETRACT:0.892857143,0\nG1 X31.2 E1.12 F600\n;BECKHOFF_UNRETRACT_END\nG1 X40 E0.88 F1500\n; end\nM2");
     }
 }
 
@@ -309,17 +329,23 @@ TEST_CASE("The filament of a line whose end retracts comes with the next unretra
     BeckhoffRetraction retraction = timed_retraction();
     retraction.retract_offset     = -1.;
     const std::string gcode = "M83\nG1 X0 Y0 F6000\nG1 X10 E2 F1200\nG1 E-1 F6000\nG1 X30\nG1 E1\nG1 X40 E2 F1200\n";
-    SECTION("moving") {
-        CHECK(retract_moving(gcode, retraction).find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E1.2 F600\n") != std::string::npos);
+    SECTION("moving on the line, which keeps its own filament") {
+        CHECK(retract_moving(gcode, retraction).find("G1 X30 F6000\n;BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X31.2 E1.44 F600\n"
+                                                     ";BECKHOFF_UNRETRACT_END\nG1 X40 E1.76 F1200\n") != std::string::npos);
+    }
+    SECTION("moving behind the start of the line, whose filament comes with it too") {
+        retraction.unretract_offset = 0.5;
+        CHECK(retract_moving(gcode, retraction).find("G1 X30.5 F1200\n;BECKHOFF_UNRETRACT:0.649350649,0.194805195\nG1 X31.7 E1.54 F600\n"
+                                                     ";BECKHOFF_UNRETRACT_END\nG1 X40 E1.66 F1200\n") != std::string::npos);
     }
     SECTION("standing") {
         retraction.unretract_time = 0.;
         CHECK(retract_moving(gcode, retraction).find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 E1.2\n;BECKHOFF_UNRETRACT_END\n") !=
               std::string::npos);
     }
-    SECTION("moving on the next line, which keeps its own filament") {
+    SECTION("moving across the start of the line") {
         // 0.6 mm in the travel and 0.6 mm on the line, which has 0.12 mm of filament there.
-        retraction.unretract_offset = 0.6;
+        retraction.unretract_offset = -0.6;
         const std::string out       = retract_moving(gcode, retraction);
         CHECK(out.find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E0.6 F600\n") != std::string::npos);
         CHECK(out.find(";BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X30.6 E0.72\n;BECKHOFF_UNRETRACT_END\nG1 X40 E1.88 F1200\n") !=
@@ -329,7 +355,7 @@ TEST_CASE("The filament of a line whose end retracts comes with the next unretra
         const std::string absolute = "M82\nG1 X0 Y0 F6000\nG1 X10 E2 F1200\nG1 E1 F6000\nG1 X30\nG1 E2\nG1 X40 E4 F1200\nG92 E0\nG1 X50 E2\n";
         const std::string out      = retract_moving(absolute, retraction);
         CHECK(out == "M82\nG1 X0 Y0 F6000\nG1 X9 E1.8 F1200\n;BECKHOFF_RETRACT_START\nG1 X10 E0.96666667 F600\nG1 X10.2 E0.8\n;BECKHOFF_RETRACT_END\n"
-                     "G1 X28.8 F6000\n;BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E2 F600\n;BECKHOFF_UNRETRACT_END\n"
+                     "G1 X30 F6000\n;BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X31.2 E2.24 F600\n;BECKHOFF_UNRETRACT_END\n"
                      "G1 X40 E4 F1200\nG92 E0\nG1 X50 E2\n");
     }
 }
@@ -341,6 +367,7 @@ TEST_CASE("The general retraction options have no effect on Beckhoffcode and sta
     CAPTURE(flavor, time);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"gcode_flavor", flavor}, {"beckhoff_retract_time", std::to_string(time)}, {"beckhoff_wipe_length", "1.5"},
+                                   {"beckhoff_retract_offset", "-0.5"}, {"wipe", time > 0. ? "0" : "1"}, {"filament_wipe", time > 0. ? "0" : "1"},
                                    {"retraction_length", "0"}, {"retract_restart_extra", "0.3"}, {"retraction_speed", "17"},
                                    {"deretraction_speed", "18"}, {"wipe_distance", "2"}, {"retract_before_wipe", "70%"},
                                    {"retract_after_wipe", "20%"}, {"filament_retraction_length", "4"}, {"filament_wipe_distance", "3"},
@@ -368,7 +395,10 @@ TEST_CASE("The general retraction options have no effect on Beckhoffcode and sta
     check("retract_restart_extra", 0.);
     check("retraction_speed", BeckhoffRetraction::standing_speed);
     check("deretraction_speed", BeckhoffRetraction::standing_speed);
-    check("wipe_distance", time > 0. ? 1.5 : 0.);
+    // The nozzle follows the line up to the end of the retraction, whatever the wipe option says.
+    check("wipe_distance", time > 0. ? 1. : 0.);
+    CHECK(config.option<ConfigOptionBools>("wipe")->get_at(0) == (time > 0.));
+    CHECK(config.option<ConfigOptionBoolsNullable>("filament_wipe")->is_nil(0));
     check("retract_before_wipe", 0.);
     check("retract_after_wipe", 0.);
     // The Z hop is no part of the retraction.
