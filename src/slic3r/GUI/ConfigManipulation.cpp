@@ -1295,6 +1295,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");
     toggle_field("wipe_speed",!is_role_based_wipe_speed, -1, _L("Disable role-based wipe speed to edit wipe speed manually."));
 
+    // 3DKG: only a slope has a path to lay along the line
+    const auto *z_hop_types = config->option<ConfigOptionEnumsGeneric>("z_hop_types");
+    const auto *z_hop       = config->option<ConfigOptionFloats>("z_hop");
+    const bool  slope_lift  = z_hop_types != nullptr && !z_hop_types->values.empty() && z_hop_types->values.front() == int(ZHopType::zhtSlope) &&
+                             z_hop != nullptr && !z_hop->values.empty() && z_hop->values.front() > 0.;
+    toggle_field("z_hop_follow_path", slope_lift, -1, _L("Select the Z-hop type Slope and a Z-hop height above zero to edit this setting."));
+
     // 3DKG: retraction of the Beckhoffcode export
     const bool     is_beckhoff     = gcflavor == GCodeFlavor::gcfBeckhoffcode;
     const wxString beckhoff_reason = _L("Only available for the Beckhoffcode G-code flavor.");

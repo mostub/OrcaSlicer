@@ -372,6 +372,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "retract_length_toolchange",
         "z_hop",
         "travel_slope",
+        "z_hop_follow_path",
         "retract_lift_above",
         "retract_lift_below", 
         "retract_lift_enforce",

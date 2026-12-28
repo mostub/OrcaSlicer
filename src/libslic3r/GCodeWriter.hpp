@@ -125,6 +125,11 @@ public:
     // record a lift request, do realy lift in next travel
     std::string lazy_lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     std::string unlift();
+    // The height a slope lift still has to rise from the known position of the nozzle, 0 for any other lift and without one.
+    double      pending_slope_lift() const;
+    // Makes a pending slope lift along the path, given from the position of the nozzle on, at the travel slope. Behind a layer
+    // change the distance between the layers follows. What a path too short for the lift leaves stays pending for the travel.
+    std::string lift_along(const std::vector<Vec2d> &path, const std::string &comment = std::string());
     const Vec3d& get_position() const { return m_pos; }
     Vec3d&       get_position() { return m_pos; }
     void        set_position(const Vec3d& in) { m_pos = in; m_untraveled_layer_distance = 0.; }

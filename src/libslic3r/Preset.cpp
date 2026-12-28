@@ -1468,6 +1468,7 @@ static std::vector<std::string> s_Preset_print_options{
     "gcode_add_line_number",
     "beckhoff_retract_time", "beckhoff_wipe_length", "beckhoff_retract_offset",
     "beckhoff_unretract_time", "beckhoff_unretract_length", "beckhoff_unretract_offset",
+    "z_hop_follow_path",
     "enable_arc_fitting",
     "precise_z_height",
     "shrinkage_compensation_xy", "shrinkage_compensation_z",

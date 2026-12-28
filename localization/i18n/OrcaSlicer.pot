@@ -12391,6 +12391,11 @@ msgstr ""
 msgid "Select a Z hop type other than Normal to edit travel slope."
 msgstr ""
 
+msgid ""
+"Select the Z-hop type Slope and a Z-hop height above zero to edit this "
+"setting."
+msgstr ""
+
 msgid "Travel acceleration limits are unavailable for the Marlin legacy and Klipper G-code flavors."
 msgstr ""
 
@@ -17587,6 +17592,18 @@ msgid "Traveling angle"
 msgstr ""
 
 msgid "Traveling angle for Slope and Spiral Z-hop type. Setting it to 90° results in Normal Lift."
+msgstr ""
+
+msgid "Lift along the printed line"
+msgstr ""
+
+msgid ""
+"Only for the Z-hop type Slope. The nozzle rises at the traveling angle along "
+"the line it has just printed and only then travels to its destination: along "
+"a closed wall beyond its start, along any other line back the way it came. "
+"It starts to rise where the wipe ends.\n\n"
+"Where the line is too short, the nozzle rises on straight towards the "
+"destination."
 msgstr ""
 
 msgid "Only lift Z above"

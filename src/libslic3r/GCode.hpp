@@ -826,6 +826,14 @@ protected:
     double                              wipe_distance() const;
     // 3DKG: the entities printed after the current one, which can be the next pieces of its line
     std::pair<ExtrusionEntity *const *, ExtrusionEntity *const *> m_following_entities { nullptr, nullptr };
+    // 3DKG: the line printed last, from its end on, for a lift along it. It is dropped where the wipe path is.
+    NozzleTrack                         m_line_end;
+    // Whether a lift rises along the printed line.
+    bool                                lifts_along_line() const;
+    // Sets m_line_end after the paths of a line are printed.
+    void                                set_line_end(const ExtrusionPaths &paths, bool closed, coord_t flat_z = 0);
+    // Makes a pending lift along m_line_end, as far as that goes.
+    std::string                         lift_along_line();
     // Sets m_line_start for the paths of the next line, where the travel to it has a use for the track.
     void                                set_line_start(const ExtrusionPaths &paths, bool closed);
     AvoidCrossingPerimeters             m_avoid_crossing_perimeters;

@@ -6879,6 +6879,17 @@ void PrintConfigDef::init_fff_params()
     def->max = 90;
     def->set_default_value(new ConfigOptionFloats { 3 });
 
+    // 3DKG: one value for the process, see docs/HLSD/nozzle-track.md
+    def = this->add("z_hop_follow_path", coBool);
+    def->label = L("Lift along the printed line");
+    def->category = L("Extruder");
+    def->tooltip = L("Only for the Z-hop type Slope. The nozzle rises at the traveling angle along the line it has just printed and only then travels "
+                     "to its destination: along a closed wall beyond its start, along any other line back the way it came. It starts to rise where the "
+                     "wipe ends.\n\n"
+                     "Where the line is too short, the nozzle rises on straight towards the destination.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("retract_lift_above", coFloats);
     def->label = L("Only lift Z above");
     def->tooltip = L("If you set this to a positive value, Z lift will only take place above the specified absolute Z.");

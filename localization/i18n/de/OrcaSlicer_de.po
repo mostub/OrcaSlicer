@@ -13811,6 +13811,14 @@ msgid "Select a Z hop type other than Normal to edit travel slope."
 msgstr "Wählen Sie einen anderen „Z-Hub Typ“ als „Normal“, um „Bewegungswinkel“ zu bearbeiten."
 
 # AI Translated
+msgid ""
+"Select the Z-hop type Slope and a Z-hop height above zero to edit this "
+"setting."
+msgstr ""
+"Wähle den Z-Hub-Typ „Steigung“ und eine Z-Hub-Höhe über 0, um diese "
+"Einstellung zu bearbeiten."
+
+# AI Translated
 msgid "Travel acceleration limits are unavailable for the Marlin legacy and Klipper G-code flavors."
 msgstr "Beschleunigungsgrenzen für Eilgänge sind für die G-Code Typen „Marlin (veraltet)“ und „Klipper“ nicht verfügbar."
 
@@ -19924,6 +19932,25 @@ msgstr "Bewegungswinkel"
 
 msgid "Traveling angle for Slope and Spiral Z-hop type. Setting it to 90° results in Normal Lift."
 msgstr "Bewegungswinkel für den Z-Hub-Typ \"Steigung\" und \"Spirale\". Wenn Sie es auf 90° einstellen, erhalten Sie eine normale Anhebung."
+
+# AI Translated
+msgid "Lift along the printed line"
+msgstr "Abheben folgt der Spur"
+
+# AI Translated
+msgid ""
+"Only for the Z-hop type Slope. The nozzle rises at the traveling angle along "
+"the line it has just printed and only then travels to its destination: along "
+"a closed wall beyond its start, along any other line back the way it came. "
+"It starts to rise where the wipe ends.\n\n"
+"Where the line is too short, the nozzle rises on straight towards the "
+"destination."
+msgstr ""
+"Nur für den Z-Hub-Typ „Steigung“. Die Düse steigt im Bewegungswinkel entlang "
+"der gerade gedruckten Linie an und fährt erst danach zum Ziel: bei einer "
+"geschlossenen Wand über deren Anfang hinaus, bei jeder anderen Linie auf "
+"demselben Weg zurück. Sie beginnt dort zu steigen, wo das Wischen endet.\n\n"
+"Ist die Linie zu kurz, steigt die Düse geradeaus in Richtung Ziel weiter."
 
 msgid "Only lift Z above"
 msgstr "Nur Z anheben über"

@@ -979,6 +979,51 @@ std::string GCodeWriter::eager_lift(const LiftType type) {
     return lift_move;
 }
 
+double GCodeWriter::pending_slope_lift() const
+{
+    // At 90 degrees the lift is vertical and has no path.
+    return m_to_lift > EPSILON && m_to_lift_type == LiftType::SlopeLift && this->is_current_position_clear() &&
+           this->filament()->travel_slope() < 0.5 * PI - 0.01 ? m_to_lift : 0.;
+}
+
+std::string GCodeWriter::lift_along(const std::vector<Vec2d> &path, const std::string &comment)
+{
+    std::string out;
+    if (this->pending_slope_lift() == 0.)
+        return out;
+    const double slope    = std::tan(this->filament()->travel_slope());
+    const double lift     = m_to_lift;
+    const double nozzle_z = m_pos.z() - (this->lift_starts_below_layer() ? m_untraveled_layer_distance : 0.);
+    const double speed    = this->point_on_first_layer(Vec3d(m_pos.x() - m_x_offset, m_pos.y() - m_y_offset, m_pos.z())) ?
+                                this->config.get_abs_value_at("initial_layer_travel_speed", m_cached_extruder_idx) :
+                                this->config.travel_speed.get_at(m_cached_extruder_idx);
+    double       length   = 0.;
+    double       risen    = 0.;
+    for (const Vec2d &point : path) {
+        length += (point - to_2d(m_pos)).norm();
+        risen = std::min(lift, length * slope);
+        const Vec3d      target(point.x() - m_x_offset, point.y() - m_y_offset, nozzle_z + risen);
+        GCodeG1Formatter w(config.high_precision_gcode.value);
+        w.emit_xyz(has_axis_remap() ? apply_axis_remap(target) : target);
+        w.emit_f(speed * 60.0);
+        w.emit_comment(GCodeWriter::full_gcode_comment, comment);
+        out += w.string();
+        m_pos.x() = point.x();
+        m_pos.y() = point.y();
+    }
+    m_pos.z() += risen;
+    m_to_lift -= risen;
+    // Less than the resolution of the G-code is the rounding of the path.
+    if (m_to_lift < 1e-3) {
+        m_to_lift = 0.;
+        m_lifted  = risen;
+        if (nozzle_z + risen < m_pos.z() - EPSILON)
+            out += _travel_to_z(m_pos.z(), "travel to the next layer");
+        m_untraveled_layer_distance = 0.;
+    }
+    return out;
+}
+
 std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &comment, bool force_z)
 {
     // FIXME: This function was not being used when travel_speed_z was separated (bd6badf).

@@ -4166,8 +4166,12 @@ void TabPrint::build()
             optgroup->append_single_option_line(key);
 
         optgroup = page->new_optgroup(L("Z-Hop"), L"param_extruder_lift_enforcement");
-        for (const PublishablePrinterOption& opt : publishable_printer_z_hop_options())
+        for (const PublishablePrinterOption& opt : publishable_printer_z_hop_options()) {
             optgroup->append_single_option_line(opt.key, opt.icon, 0);
+            // 3DKG: what goes with the angle
+            if (std::string_view(opt.key) == "travel_slope")
+                optgroup->append_single_option_line("z_hop_follow_path");
+        }
 
         optgroup = page->new_optgroup(L("Retraction when switching material"), L"param_retraction_material_change");
         optgroup->append_single_option_line("retract_length_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", 0);

@@ -2352,3 +2352,62 @@ TEST_CASE("Two layer changes without a travel between them add up to one layer d
     writer.lazy_lift(LiftType::SlopeLift);
     CHECK_THAT(writer.planned_travel_z(Vec3d(20., 20., 1.4)).first, Catch::Matchers::WithinAbs(1.4, EPSILON));
 }
+
+TEST_CASE("A lift along a path that is too short goes on towards the target at the same angle", "[GCodeWriter]")
+{
+    const double layer_distance = GENERATE(0., 0.2);
+    const Vec2d  plate_offset   = GENERATE(Vec2d(0., 0.), Vec2d(300., 0.));
+    CAPTURE(layer_distance, plate_offset.x());
+    GCodeWriter writer;
+    configure_lift_writer(writer);
+    writer.config.travel_slope.values = { 10. };
+    writer.set_xy_offset(plate_offset.x(), plate_offset.y());
+    const Vec2d  start(20. + plate_offset.x(), 20.);
+    std::string  gcode          = writer.travel_to_xyz(Vec3d(start.x(), start.y(), 1.));
+    const size_t moves_to_start = xy_and_z_of_moves(gcode).size();
+    writer.lazy_lift(LiftType::SlopeLift);
+    writer.set_layer_z(1. + layer_distance, true);
+    CHECK_THAT(writer.pending_slope_lift(), Catch::Matchers::WithinAbs(0.4, EPSILON));
+
+    // 1 mm round a corner, of the 2.27 mm that 0.4 mm take at 10 degrees.
+    gcode += writer.lift_along({ start + Vec2d(0.5, 0.), start + Vec2d(0.5, 0.5) });
+    CHECK_THAT(writer.pending_slope_lift(), Catch::Matchers::WithinAbs(0.4 - std::tan(Geometry::deg2rad(10.)), 1e-6));
+    gcode += writer.travel_to_xyz(Vec3d(start.x() + 0.5, start.y() + 50., 1. + layer_distance), "", true);
+    INFO(gcode);
+    CHECK_THAT(writer.get_zhop(), Catch::Matchers::WithinAbs(0.4, EPSILON));
+    CHECK_THAT(writer.get_position().z(), Catch::Matchers::WithinAbs(1.4 + layer_distance, EPSILON));
+
+    std::vector<std::pair<double, double>> moves = xy_and_z_of_moves(gcode);
+    moves.erase(moves.begin(), moves.begin() + moves_to_start);
+    // Two along the path, one towards the target, the layer distance and the level travel.
+    REQUIRE(moves.size() == (layer_distance > 0. ? 5 : 4));
+    double xy = 0., z = 0.;
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK_THAT(Geometry::rad2deg(std::atan2(moves[i].second, moves[i].first)), Catch::Matchers::WithinAbs(10., 0.1));
+        xy += moves[i].first;
+        z += moves[i].second;
+    }
+    CHECK_THAT(xy, Catch::Matchers::WithinAbs(0.4 / std::tan(Geometry::deg2rad(10.)), 0.005));
+    CHECK_THAT(z, Catch::Matchers::WithinAbs(0.4, 0.002));
+    if (layer_distance > 0.) {
+        CHECK_THAT(moves[3].first, Catch::Matchers::WithinAbs(0., 1e-3));
+        CHECK_THAT(moves[3].second, Catch::Matchers::WithinAbs(layer_distance, 1e-3));
+    }
+    CHECK_THAT(moves.back().second, Catch::Matchers::WithinAbs(0., 1e-3));
+}
+
+TEST_CASE("Only a pending slope lift from a known position rises along a path", "[GCodeWriter]")
+{
+    const std::string what = GENERATE(as<std::string>{}, "slope", "normal lift", "spiral lift", "no lift", "position unclear", "vertical");
+    CAPTURE(what);
+    GCodeWriter writer;
+    configure_lift_writer(writer);
+    writer.config.travel_slope.values = { what == "vertical" ? 90. : 10. };
+    writer.travel_to_xyz(Vec3d(20., 20., 1.));
+    if (what != "no lift")
+        writer.lazy_lift(what == "normal lift" ? LiftType::NormalLift : what == "spiral lift" ? LiftType::SpiralLift : LiftType::SlopeLift);
+    if (what == "position unclear")
+        writer.set_current_position_clear(false);
+    CHECK((writer.pending_slope_lift() > 0.) == (what == "slope"));
+    CHECK(writer.lift_along({ Vec2d(30., 20.) }).empty() == (what != "slope"));
+}

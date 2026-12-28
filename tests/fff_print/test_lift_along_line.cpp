@@ -1,0 +1,213 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <initializer_list>
+#include <limits>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "libslic3r/BeckhoffCode.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Geometry.hpp"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+
+#include "test_helpers.hpp"
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr double hop          = 0.4; // mm
+constexpr double layer_height = 0.2; // mm
+constexpr double on_line      = 0.05; // mm, at a seam on a corner the nozzle cuts the corner by the seam gap
+
+std::string slice_lifts(std::initializer_list<ConfigBase::SetDeserializeItem> items, const TriangleMesh &mesh = make_cube(20, 20, 2))
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "marlin2" }, { "use_relative_e_distances", 1 }, { "layer_height", layer_height },
+                                    { "initial_layer_print_height", layer_height }, { "wall_loops", 2 }, { "top_shell_layers", 0 },
+                                    { "bottom_shell_layers", 0 }, { "sparse_infill_density", "0%" }, { "skirt_loops", 0 }, { "seam_position", "back" },
+                                    { "seam_slope_type", "none" }, { "retraction_length", 0.8 }, { "retraction_minimum_travel", 0 },
+                                    { "retract_when_changing_layer", 1 }, { "wipe", 1 }, { "wipe_distance", 1 }, { "z_hop", hop },
+                                    { "z_hop_types", "Slope Lift" }, { "travel_slope", 10 }, { "travel_speed", 150 }, { "outer_wall_speed", 30 },
+                                    { "initial_layer_speed", 30 }, { "machine_max_speed_z", "10,10" }, { "travel_speed_z", 0 },
+                                    { "reduce_crossing_wall", 0 }, { "machine_start_gcode", "" }, { "machine_end_gcode", "" } });
+    config.set_deserialize_strict(items);
+    const std::string gcode = Test::slice({ mesh }, config);
+    // The header names the time and the options at the end every value.
+    const size_t begin = gcode.find("HEADER_BLOCK_END");
+    return gcode.substr(begin == std::string::npos ? 0 : begin, gcode.find("; CONFIG_BLOCK_START") - (begin == std::string::npos ? 0 : begin));
+}
+
+struct NozzleMove
+{
+    Vec3d  from, to;
+    double f;       // mm/s
+    bool   extrudes;
+    double xy() const { return (to_2d(to) - to_2d(from)).norm(); }
+    double z() const { return to.z() - from.z(); }
+    double angle() const { return Geometry::rad2deg(std::atan2(std::abs(this->z()), this->xy())); }
+};
+
+std::vector<NozzleMove> steps_of(const std::string &gcode)
+{
+    std::vector<NozzleMove> steps;
+    GCodeReader       reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G1") && (line.has_x() || line.has_y() || line.has_z()))
+            steps.push_back({ Vec3d(self.x(), self.y(), self.z()), Vec3d(line.new_X(self), line.new_Y(self), line.new_Z(self)), line.new_F(self) / 60.,
+                              line.extruding(self) && line.dist_XY(self) > 0. });
+    });
+    return steps;
+}
+
+// Consecutive moves that rise or, with `sign` -1, sink along a slope.
+std::vector<std::vector<NozzleMove>> slopes_of(const std::vector<NozzleMove> &steps, int sign)
+{
+    std::vector<std::vector<NozzleMove>> slopes;
+    bool                           on_slope = false;
+    // The first moves reach the print.
+    const size_t first = std::find_if(steps.begin(), steps.end(), [](const NozzleMove &step) { return step.extrudes; }) - steps.begin();
+    for (size_t i = first; i < steps.size(); ++i) {
+        const bool slope = !steps[i].extrudes && steps[i].xy() > 1e-3 && sign * steps[i].z() > 1e-4;
+        if (slope && !on_slope)
+            slopes.emplace_back();
+        if (slope)
+            slopes.back().push_back(steps[i]);
+        on_slope = slope;
+    }
+    return slopes;
+}
+
+double height_of(const std::vector<NozzleMove> &slope) { return std::abs(slope.back().to.z() - slope.front().from.z()); }
+double length_of(const std::vector<NozzleMove> &slope)
+{
+    double length = 0.;
+    for (const NozzleMove &step : slope)
+        length += step.xy();
+    return length;
+}
+
+// Distance from a point to the lines printed at a height.
+double distance_to_lines(const std::vector<NozzleMove> &steps, const Vec3d &point, double z)
+{
+    double nearest = std::numeric_limits<double>::max();
+    for (const NozzleMove &step : steps)
+        if (step.extrudes && std::abs(step.to.z() - z) < 1e-3)
+            nearest = std::min(nearest, line_alg::distance_to(Linef(to_2d(step.from), to_2d(step.to)), Vec2d(to_2d(point))));
+    return nearest;
+}
+
+} // namespace
+
+TEST_CASE("A slope lift along the printed line keeps its angle and stays on the line", "[LiftAlongLine]")
+{
+    const int    wipe  = GENERATE(0, 1);
+    const double angle = GENERATE(3., 10., 45.);
+    // A lift at 3 degrees goes round the corners of the small part.
+    const double size  = GENERATE(20., 4.);
+    CAPTURE(wipe, angle, size);
+    const std::vector<NozzleMove> steps  = steps_of(slice_lifts({ { "z_hop_follow_path", 1 }, { "wipe", wipe }, { "travel_slope", angle } }, make_cube(size, size, 2)));
+    const auto              slopes = slopes_of(steps, 1);
+    REQUIRE(slopes.size() > 10);
+    size_t corners = 0;
+    for (const std::vector<NozzleMove> &slope : slopes) {
+        CAPTURE(slope.front().from, slope.back().to);
+        CHECK_THAT(height_of(slope), WithinAbs(hop, 0.002));
+        CHECK_THAT(length_of(slope), WithinAbs(hop / std::tan(Geometry::deg2rad(angle)), 0.02));
+        CHECK_THAT(Geometry::rad2deg(std::atan2(height_of(slope), length_of(slope))), WithinAbs(angle, 0.2));
+        for (const NozzleMove &step : slope)
+            CHECK(distance_to_lines(steps, step.to, slope.front().from.z()) < on_line);
+        for (size_t i = 1; i < slope.size(); ++i) {
+            const Vec2d a = to_2d(slope[i - 1].to) - to_2d(slope[i - 1].from), b = to_2d(slope[i].to) - to_2d(slope[i].from);
+            corners += a.normalized().dot(b.normalized()) < 0.5;
+        }
+    }
+    if (size < 10. && angle < 5.)
+        CHECK(corners > 0);
+}
+
+TEST_CASE("The layer distance follows a lift along the printed line vertically", "[LiftAlongLine]")
+{
+    const std::vector<NozzleMove> steps = steps_of(slice_lifts({ { "z_hop_follow_path", 1 } }));
+    size_t                  layer_changes = 0;
+    for (size_t i = 1; i < steps.size(); ++i)
+        if (steps[i].xy() < 1e-3 && steps[i].z() > 1e-3 && steps[i - 1].z() > 1e-4 && steps[i - 1].xy() > 1e-3) {
+            CHECK_THAT(steps[i].z(), WithinAbs(layer_height, 1e-3));
+            ++layer_changes;
+        }
+    // 10 layers
+    CHECK(layer_changes == 9);
+}
+
+TEST_CASE("Lifting along the printed line changes only slope lifts", "[LiftAlongLine]")
+{
+    const std::string type = GENERATE("Normal Lift", "Spiral Lift", "Auto Lift", "Slope Lift");
+    const int         wipe = GENERATE(0, 1);
+    CAPTURE(type, wipe);
+    const std::string off = slice_lifts({ { "z_hop_types", type }, { "wipe", wipe }, { "z_hop_follow_path", 0 } });
+    const std::string on  = slice_lifts({ { "z_hop_types", type }, { "wipe", wipe }, { "z_hop_follow_path", 1 } });
+    CHECK((off == on) == (type != "Slope Lift"));
+}
+
+TEST_CASE("Lifting along the printed line leaves a spiral vase as it is", "[LiftAlongLine]")
+{
+    const std::string off = slice_lifts({ { "spiral_mode", 1 }, { "wall_loops", 1 }, { "z_hop_follow_path", 0 } });
+    CHECK(off == slice_lifts({ { "spiral_mode", 1 }, { "wall_loops", 1 }, { "z_hop_follow_path", 1 } }));
+}
+
+TEST_CASE("A lift along the printed line starts where the moving retraction ends", "[LiftAlongLine][Beckhoff]")
+{
+    const double offset = GENERATE(-0.5, 0., 0.5);
+    CAPTURE(offset);
+    const std::string gcode = slice_lifts({ { "gcode_flavor", "beckhoffcode" }, { "z_hop_follow_path", 1 }, { "beckhoff_retract_time", 60 },
+                                            { "beckhoff_wipe_length", 0.5 }, { "beckhoff_retract_offset", offset }, { "beckhoff_unretract_time", 60 },
+                                            { "beckhoff_unretract_length", 4 }, { "beckhoff_unretract_offset", -1 } });
+    const std::vector<NozzleMove> steps = steps_of(gcode);
+    std::vector<Vec3d>      ends;
+    GCodeReader             reader;
+    reader.parse_buffer(gcode, [&ends](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().find("BECKHOFF_RETRACT_END") != std::string::npos)
+            ends.emplace_back(self.x(), self.y(), self.z());
+    });
+    const auto slopes = slopes_of(steps, 1);
+    REQUIRE(slopes.size() > 10);
+    REQUIRE(ends.size() >= slopes.size());
+    for (size_t i = 0; i < slopes.size(); ++i) {
+        const Vec3d start = slopes[i].front().from;
+        CAPTURE(i, start);
+        const bool starts_at_end = std::any_of(ends.begin(), ends.end(), [&start](const Vec3d &end) { return (end - start).norm() < 0.005; });
+        CHECK(starts_at_end);
+        CHECK_THAT(length_of(slopes[i]), WithinAbs(hop / std::tan(Geometry::deg2rad(10.)), 0.02));
+        for (const NozzleMove &step : slopes[i])
+            CHECK(distance_to_lines(steps, step.to, slopes[i].front().from.z()) < on_line);
+    }
+
+    // The exported file keeps its format.
+    std::istringstream in(gcode);
+    std::ostringstream out;
+    beckhoff_code_convert(in, out);
+    std::istringstream exported(out.str());
+    size_t             lines = 0;
+    for (std::string line; std::getline(exported, line); ++lines) {
+        const std::string command = line.substr(0, line.find(' '));
+        CAPTURE(line);
+        const bool known = command == "G90" || command == "M82" || command == "G1" || command == "G2" || command == "G3" || command == "M30";
+        CHECK(known);
+    }
+    CHECK(lines > 100);
+}
