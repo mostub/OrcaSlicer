@@ -125,6 +125,14 @@ public:
     // record a lift request, do realy lift in next travel
     std::string lazy_lift(LiftType lift_type = LiftType::NormalLift, bool spiral_vase = false);
     std::string unlift();
+    // Speed limits in mm/s of the moves that change Z: of Z alone and of XY alone. The slower of the two sets the speed along
+    // a slope. 0 is no limit.
+    struct SlopeSpeedLimits {
+        double z { 0. };
+        double xy { 0. };
+    };
+    SlopeSpeedLimits set_slope_speed_limits(const SlopeSpeedLimits &limits) { return std::exchange(m_slope_speed_limits, limits); }
+
     // The height a slope lift still has to rise from the known position of the nozzle, 0 for any other lift and without one.
     double      pending_slope_lift() const;
     // Makes a pending slope lift along the path, given from the position of the nozzle on, at the travel slope. Behind a layer
@@ -221,11 +229,14 @@ protected:
     double          m_to_lift;
     LiftType        m_to_lift_type;
     double          m_untraveled_layer_distance = 0.;
+    SlopeSpeedLimits m_slope_speed_limits;
     bool            m_is_first_layer = true;
     bool            m_is_current_pos_clear = false;
     double          m_current_speed;
 
     std::string _travel_to_z(double z, const std::string &comment);
+    // The given speed within m_slope_speed_limits for a move of these distances.
+    double limited_slope_speed(double speed, double xy, double z) const;
     // Whether the pending lift is a slope or spiral that starts at the layer before m_pos, see set_layer_z().
     bool lift_starts_below_layer() const;
 

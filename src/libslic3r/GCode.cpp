@@ -9066,6 +9066,19 @@ void GCode::set_line_end(const ExtrusionPaths &paths, bool closed, coord_t flat_
         m_line_end.continue_with(previous);
 }
 
+GCodeWriter::SlopeSpeedLimits GCode::slope_speed_limits() const
+{
+    GCodeWriter::SlopeSpeedLimits limits;
+    // Machine limits have two values per extruder, for the normal and the silent mode.
+    limits.z = m_config.machine_max_speed_z.get_at(2 * size_t(m_writer.filament()->extruder_id()));
+    if (const double travel_speed_z = NOZZLE_CONFIG(travel_speed_z); travel_speed_z > 0.)
+        limits.z = limits.z > 0. ? std::min(limits.z, travel_speed_z) : travel_speed_z;
+    limits.xy = NOZZLE_CONFIG(outer_wall_speed);
+    if (this->on_first_layer())
+        limits.xy = std::min(limits.xy, NOZZLE_CONFIG(initial_layer_speed));
+    return limits;
+}
+
 std::string GCode::lift_along_line()
 {
     NozzleTrack  track = std::exchange(m_line_end, {});
@@ -11099,6 +11112,11 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
     // The line behind the nozzle ends with this travel, whether a lift follows it or not.
     ScopeGuard forget_line_end([this] { m_line_end = {}; });
+    // All of a lift that follows the line keeps to the speed limits, also its part in the travel.
+    const bool limits_speed = m_belt_travel_target != nullptr && this->lifts_along_line();
+    if (limits_speed)
+        m_writer.set_slope_speed_limits(this->slope_speed_limits());
+    ScopeGuard reset_speed_limits([this] { m_writer.set_slope_speed_limits({}); });
 
     // generate G-code for the travel move
     if (needs_retraction) {
@@ -11203,6 +11221,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         this->set_last_pos(travel.points.back());
     }
 
+    // The descent keeps its speed.
+    m_writer.set_slope_speed_limits({});
     // A line on which the nozzle turns can end its track where it starts.
     if (!line_start.empty()) {
         gcode += m_writer.unlift();

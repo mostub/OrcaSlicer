@@ -35,3 +35,15 @@ track all of the lift is made so.
 
 At a layer change the lift starts at the height of the previous layer and the distance between the layers follows vertically, once
 the whole hop is made.
+
+## Speed
+
+A flat angle turns a low Z speed into a high XY speed, so two limits hold for a lift that follows the line, its part in the travel
+and the vertical move at a layer change:
+
+    F = min(Z limit / sin(angle), outer wall speed / cos(angle))
+
+The Z limit is the machine limit `machine_max_speed_z` in normal mode, or `travel_speed_z` where that is set and lower. It holds for
+Beckhoffcode too, although the file does not state it. In XY the speed is that of `outer_wall_speed`, and on the first layer not more
+than `initial_layer_speed`. The travel speed remains the upper limit. `GCodeWriter::set_slope_speed_limits()` applies them; other
+lifts have no such limit.

@@ -211,3 +211,38 @@ TEST_CASE("A lift along the printed line starts where the moving retraction ends
     }
     CHECK(lines > 100);
 }
+
+TEST_CASE("A lift along the printed line keeps to the Z speed of the machine and the speed of the outer wall", "[LiftAlongLine]")
+{
+    // Z speed 10 mm/s and outer wall 30 mm/s: the wall limits the flat angles, Z the steep one.
+    const double angle = GENERATE(3., 10., 45.);
+    CAPTURE(angle);
+    const double            rad      = Geometry::deg2rad(angle);
+    const double            expected = std::min(10. / std::sin(rad), 30. / std::cos(rad));
+    const std::vector<NozzleMove> steps    = steps_of(slice_lifts({ { "z_hop_follow_path", 1 }, { "travel_slope", angle } }));
+    const auto              slopes   = slopes_of(steps, 1);
+    REQUIRE(slopes.size() > 10);
+    for (const std::vector<NozzleMove> &slope : slopes)
+        for (const NozzleMove &step : slope)
+            CHECK_THAT(step.f, WithinAbs(expected, 0.02));
+    // The distance between the layers behind the lift.
+    size_t layer_changes = 0;
+    for (size_t i = 1; i < steps.size(); ++i)
+        if (steps[i].xy() < 1e-3 && steps[i].z() > 1e-3 && steps[i - 1].z() > 1e-4 && steps[i - 1].xy() > 1e-3) {
+            CHECK_THAT(steps[i].f, WithinAbs(10., 0.02));
+            ++layer_changes;
+        }
+    CHECK(layer_changes == 9);
+}
+
+TEST_CASE("The Z speed of a lift along the printed line is that of travel_speed_z where that is lower", "[LiftAlongLine]")
+{
+    const double travel_speed_z = GENERATE(0., 5., 20.);
+    CAPTURE(travel_speed_z);
+    const double expected = (travel_speed_z == 5. ? 5. : 10.) / std::sin(Geometry::deg2rad(45.));
+    const auto   slopes   = slopes_of(steps_of(slice_lifts({ { "z_hop_follow_path", 1 }, { "travel_slope", 45 }, { "travel_speed_z", travel_speed_z } })), 1);
+    REQUIRE(slopes.size() > 10);
+    for (const std::vector<NozzleMove> &slope : slopes)
+        for (const NozzleMove &step : slope)
+            CHECK_THAT(step.f, WithinAbs(expected, 0.02));
+}

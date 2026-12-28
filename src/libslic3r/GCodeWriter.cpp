@@ -986,6 +986,18 @@ double GCodeWriter::pending_slope_lift() const
            this->filament()->travel_slope() < 0.5 * PI - 0.01 ? m_to_lift : 0.;
 }
 
+double GCodeWriter::limited_slope_speed(double speed, double xy, double z) const
+{
+    const double length = std::hypot(xy, z);
+    if (std::abs(z) < EPSILON || length < EPSILON)
+        return speed;
+    if (m_slope_speed_limits.z > 0.)
+        speed = std::min(speed, m_slope_speed_limits.z * length / std::abs(z));
+    if (m_slope_speed_limits.xy > 0. && xy > EPSILON)
+        speed = std::min(speed, m_slope_speed_limits.xy * length / xy);
+    return speed;
+}
+
 std::string GCodeWriter::lift_along(const std::vector<Vec2d> &path, const std::string &comment)
 {
     std::string out;
@@ -994,9 +1006,10 @@ std::string GCodeWriter::lift_along(const std::vector<Vec2d> &path, const std::s
     const double slope    = std::tan(this->filament()->travel_slope());
     const double lift     = m_to_lift;
     const double nozzle_z = m_pos.z() - (this->lift_starts_below_layer() ? m_untraveled_layer_distance : 0.);
-    const double speed    = this->point_on_first_layer(Vec3d(m_pos.x() - m_x_offset, m_pos.y() - m_y_offset, m_pos.z())) ?
-                                this->config.get_abs_value_at("initial_layer_travel_speed", m_cached_extruder_idx) :
-                                this->config.travel_speed.get_at(m_cached_extruder_idx);
+    const double travel_speed = this->point_on_first_layer(Vec3d(m_pos.x() - m_x_offset, m_pos.y() - m_y_offset, m_pos.z())) ?
+                                    this->config.get_abs_value_at("initial_layer_travel_speed", m_cached_extruder_idx) :
+                                    this->config.travel_speed.get_at(m_cached_extruder_idx);
+    const double speed    = this->limited_slope_speed(travel_speed, 1., slope);
     double       length   = 0.;
     double       risen    = 0.;
     for (const Vec2d &point : path) {
@@ -1104,7 +1117,7 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
                 // endpoint is exact. Route the destination through apply_axis_remap()
                 // when a remap is active (no-op at identity).
                 w0.emit_xyz(has_axis_remap() ? apply_axis_remap(slope_top_point) : slope_top_point);
-                w0.emit_f(travel_speed * 60.0);
+                w0.emit_f(this->limited_slope_speed(travel_speed, temp.norm(), delta(2)) * 60.0);
                 //BBS
                 w0.emit_comment(GCodeWriter::full_gcode_comment, comment);
                 slop_move = w0.string();
@@ -1131,6 +1144,9 @@ std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &co
             target.z() -= layer_distance;
 
         std::string xy_z_move;
+        // A lift that is not made yet spreads over this move.
+        if (slop_move.empty() && delta(2) > 0. && this->is_current_position_clear())
+            travel_speed = this->limited_slope_speed(travel_speed, delta_no_z.norm(), delta(2));
         {
             GCodeG1Formatter w0(config.high_precision_gcode.value);
             if (has_axis_remap()) {
@@ -1274,6 +1290,8 @@ std::string GCodeWriter::_travel_to_z(double z, const std::string &comment)
                     ? this->config.get_abs_value_at("initial_layer_travel_speed", m_cached_extruder_idx)
                     : this->config.travel_speed.get_at(m_cached_extruder_idx);
     }
+
+    speed = this->limited_slope_speed(speed, 0., 1.);
 
     GCodeG1Formatter w(config.high_precision_gcode.value);
     if (has_axis_remap()) {

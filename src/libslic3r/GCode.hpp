@@ -832,6 +832,8 @@ protected:
     bool                                lifts_along_line() const;
     // Sets m_line_end after the paths of a line are printed.
     void                                set_line_end(const ExtrusionPaths &paths, bool closed, coord_t flat_z = 0);
+    // The speed limits of such a lift: the Z speed of the machine, and the speed of the outer wall in XY.
+    GCodeWriter::SlopeSpeedLimits       slope_speed_limits() const;
     // Makes a pending lift along m_line_end, as far as that goes.
     std::string                         lift_along_line();
     // Sets m_line_start for the paths of the next line, where the travel to it has a use for the track.
