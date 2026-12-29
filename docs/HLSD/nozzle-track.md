@@ -1,4 +1,4 @@
-# Lifting along the printed line
+# Lifting and lowering along the printed line
 
 A Z hop of the type Slope rises at the traveling angle straight towards the destination of the travel. Seen from above that
 often leads across the part, next to the line just printed. With `z_hop_follow_path` ("Lift along the printed line") the nozzle
@@ -47,3 +47,20 @@ The Z limit is the machine limit `machine_max_speed_z` in normal mode, or `trave
 Beckhoffcode too, although the file does not state it. In XY the speed is that of `outer_wall_speed`, and on the first layer not more
 than `initial_layer_speed`. The travel speed remains the upper limit. `GCodeWriter::set_slope_speed_limits()` applies them; other
 lifts have no such limit.
+
+## Lowering
+
+With `z_lower_follow_path` ("Lower along the printed line") the nozzle comes down the same way, mirrored: along the line it prints
+next, at the traveling angle, to the start of that line. Without it the nozzle comes down vertically at the start. The two options
+are independent of each other.
+
+    travel ── straight descent (only for a track that is too short) ── descent on the track ── [approach at line height] ── line
+
+The track is the one of the approach of a moving Beckhoff unretraction ([beckhoff-retraction.md](beckhoff-retraction.md)): the end
+of a closed wall, which is not printed yet, or the line itself. `GCode::set_line_start()` builds it before the line and
+`travel_to()` uses it. The descent ends where that unretraction begins, if it begins in front of the line, and at the start of the
+line otherwise. The nozzle does not dip into the line: the track ends where the line rises above the descent.
+
+The travel keeps the height of the lift up to the descent. What the track is too short for comes off the last straight part of
+the travel, at the same angle. If that part is too short as well, the nozzle goes down vertically by the rest first and then
+follows the track. `GCodeWriter::lower_along()` writes the descent, with the speed limits of the lift.

@@ -4170,7 +4170,8 @@ void TabPrint::build()
             optgroup->append_single_option_line(opt.key, opt.icon, 0);
             // 3DKG: what goes with the angle
             if (std::string_view(opt.key) == "travel_slope")
-                optgroup->append_single_option_line("z_hop_follow_path");
+                for (const char *key : {"z_hop_follow_path", "z_lower_follow_path"})
+                    optgroup->append_single_option_line(key);
         }
 
         optgroup = page->new_optgroup(L("Retraction when switching material"), L"param_retraction_material_change");

@@ -246,3 +246,79 @@ TEST_CASE("The Z speed of a lift along the printed line is that of travel_speed_
         for (const NozzleMove &step : slope)
             CHECK_THAT(step.f, WithinAbs(expected, 0.02));
 }
+
+TEST_CASE("A descent along the printed line reaches its start at the angle of the slope", "[LiftAlongLine]")
+{
+    const double angle = GENERATE(3., 10., 45.);
+    const int    lift  = GENERATE(0, 1);
+    CAPTURE(angle, lift);
+    const double            rad      = Geometry::deg2rad(angle);
+    const double            expected = std::min(10. / std::sin(rad), 30. / std::cos(rad));
+    const std::vector<NozzleMove> steps    = steps_of(slice_lifts({ { "z_lower_follow_path", 1 }, { "z_hop_follow_path", lift }, { "travel_slope", angle } }));
+    const auto              slopes   = slopes_of(steps, -1);
+    REQUIRE(slopes.size() > 10);
+    for (const std::vector<NozzleMove> &slope : slopes) {
+        const Vec3d end = slope.back().to;
+        CAPTURE(slope.front().from, end);
+        CHECK_THAT(height_of(slope), WithinAbs(hop, 0.002));
+        CHECK_THAT(length_of(slope), WithinAbs(hop / std::tan(rad), 0.02));
+        for (const NozzleMove &step : slope) {
+            CHECK(distance_to_lines(steps, step.from, end.z()) < on_line);
+            CHECK_THAT(step.f, WithinAbs(expected, 0.02));
+        }
+        const bool starts_line = std::any_of(steps.begin(), steps.end(), [&end](const NozzleMove &step) { return step.extrudes && (step.from - end).norm() < 0.002; });
+        CHECK(starts_line);
+    }
+}
+
+TEST_CASE("Without the option the nozzle comes down vertically", "[LiftAlongLine]")
+{
+    const int lift = GENERATE(0, 1);
+    CAPTURE(lift);
+    CHECK(slopes_of(steps_of(slice_lifts({ { "z_lower_follow_path", 0 }, { "z_hop_follow_path", lift } })), -1).empty());
+}
+
+TEST_CASE("Lowering along the printed line changes only slope lifts", "[LiftAlongLine]")
+{
+    const std::string type = GENERATE("Normal Lift", "Spiral Lift", "Auto Lift", "Slope Lift");
+    CAPTURE(type);
+    const std::string off = slice_lifts({ { "z_hop_types", type }, { "z_lower_follow_path", 0 } });
+    const std::string on  = slice_lifts({ { "z_hop_types", type }, { "z_lower_follow_path", 1 } });
+    CHECK((off == on) == (type != "Slope Lift"));
+}
+
+TEST_CASE("A moving unretraction starts at the height of the line behind a descent along it", "[LiftAlongLine][Beckhoff]")
+{
+    const double      offset = GENERATE(-1., 0., 1.);
+    CAPTURE(offset);
+    const std::string gcode  = slice_lifts({ { "gcode_flavor", "beckhoffcode" }, { "z_hop_follow_path", 1 }, { "z_lower_follow_path", 1 },
+                                             { "beckhoff_retract_time", 60 }, { "beckhoff_wipe_length", 0.5 }, { "beckhoff_retract_offset", 0 },
+                                             { "beckhoff_unretract_time", 60 }, { "beckhoff_unretract_length", 4 }, { "beckhoff_unretract_offset", offset } });
+    const auto  slopes = slopes_of(steps_of(gcode), -1);
+    REQUIRE(slopes.size() > 10);
+    std::vector<double> distances; // mm the nozzle moves from the end of the descent to the unretraction, around corners too
+    double              moved = 0.;
+    bool                in_window = false;
+    GCodeReader         reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().find("BECKHOFF_UNRETRACT:") != std::string::npos) {
+            if (!in_window)
+                distances.push_back(moved);
+            in_window = true;
+        } else if (line.raw().find("BECKHOFF_UNRETRACT_END") != std::string::npos)
+            in_window = false;
+        if (line.dist_XY(self) > 0.)
+            moved = line.dist_Z(self) < -1e-4 ? 0. : moved + line.dist_XY(self);
+    });
+    for (const std::vector<NozzleMove> &slope : slopes) {
+        CAPTURE(slope.back().to);
+        CHECK_THAT(height_of(slope), WithinAbs(hop, 0.002));
+    }
+    // In front of the line or at its start the descent ends where the unretraction begins, else at the start of the line.
+    size_t behind = 0;
+    for (const double distance : distances)
+        if (std::abs(distance - std::max(0., offset)) < 0.005)
+            ++behind;
+    CAPTURE(distances);
+    CHECK(behind == slopes.size());
+}

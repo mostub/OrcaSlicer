@@ -19952,6 +19952,28 @@ msgstr ""
 "demselben Weg zurück. Sie beginnt dort zu steigen, wo das Wischen endet.\n\n"
 "Ist die Linie zu kurz, steigt die Düse geradeaus in Richtung Ziel weiter."
 
+# AI Translated
+msgid "Lower along the printed line"
+msgstr "Absenken folgt der Spur"
+
+# AI Translated
+msgid ""
+"Only for the Z-hop type Slope. After a Z-hop the nozzle comes down at the "
+"traveling angle along the line it prints next, and reaches the height of the "
+"line at its start: over the end of a closed wall, over any other line "
+"against the direction of print.\n\n"
+"Where the line is too short, the nozzle comes down straight from the travel "
+"first.\n\n"
+"Disabled, it comes down vertically at the start of the line."
+msgstr ""
+"Nur für den Z-Hub-Typ „Steigung“. Nach einem Z-Hub senkt sich die Düse im "
+"Bewegungswinkel entlang der Linie ab, die sie als Nächstes druckt, und "
+"erreicht deren Höhe am Linienanfang: bei einer geschlossenen Wand über deren "
+"Ende, bei jeder anderen Linie entgegen der Druckrichtung.\n\n"
+"Ist die Linie zu kurz, senkt sich die Düse vorher geradeaus aus der Fahrt "
+"ab.\n\n"
+"Ist die Option ausgeschaltet, senkt sie sich senkrecht am Linienanfang ab."
+
 msgid "Only lift Z above"
 msgstr "Nur Z anheben über"
 

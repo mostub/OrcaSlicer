@@ -53,7 +53,7 @@ Both lie on the printed line and at its height, so the slicer leads the nozzle a
   before its path (`continue_wipe_path()` in `GCode.cpp`). On a line shorter than the wipe the nozzle turns once at its start.
   The Z hop starts at RE. Where RE lies in front of the end of the line, the nozzle first travels to that end.
 - **In front of a line** the travel ends on the line's own track, a `NozzleTrack` ([nozzle-track.md](nozzle-track.md)), as far away as EA lies in front of the start. The
-  nozzle descends there and follows the track to the start. The track of a closed wall is its end, which is not printed yet, so
+  nozzle descends there, or along the track in front of it with "Lower along the printed line", and follows the track to the start. The track of a closed wall is its end, which is not printed yet, so
   the nozzle moves in the direction of print. That of any other line is the line itself, against the direction of print:
   behind its start there is mostly another wall. On a line that is too short the nozzle turns once here too. The track ends
   where the line changes its height.

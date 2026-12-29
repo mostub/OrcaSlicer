@@ -9040,9 +9040,12 @@ double GCode::wipe_distance() const
     return m_beckhoff_retraction.retract_time > 0. ? m_beckhoff_retraction.wipe_distance(m_line_length) : FILAMENT_CONFIG(wipe_distance);
 }
 
-bool GCode::lifts_along_line() const
+bool GCode::lifts_along_line() const { return m_config.z_hop_follow_path.value && this->has_slope_lift(); }
+bool GCode::lowers_along_line() const { return m_config.z_lower_follow_path.value && this->has_slope_lift(); }
+
+bool GCode::has_slope_lift() const
 {
-    return m_config.z_hop_follow_path.value && m_spiral_vase == nullptr && !m_spiral_vase_layer && m_writer.filament() != nullptr &&
+    return m_spiral_vase == nullptr && !m_spiral_vase_layer && m_writer.filament() != nullptr &&
            ZHopType(FILAMENT_CONFIG(z_hop_types)) == ZHopType::zhtSlope && FILAMENT_CONFIG(z_hop) > 0.;
 }
 
@@ -9107,7 +9110,7 @@ void GCode::set_line_start(const ExtrusionPaths &paths, bool closed)
 {
     m_line_start        = {};
     m_line_start.closed = closed;
-    if (!m_beckhoff_retraction.enabled())
+    if (!m_beckhoff_retraction.enabled() && !this->lowers_along_line())
         return;
     ExtrusionPaths line = paths;
     if (!closed) {
@@ -9123,7 +9126,7 @@ void GCode::set_line_start(const ExtrusionPaths &paths, bool closed)
     }
     for (const ExtrusionPath &path : line)
         m_line_start.line_length += unscaled<double>(path.length());
-    if (!m_beckhoff_retraction.unretracts_moving())
+    if (!m_beckhoff_retraction.unretracts_moving() && !this->lowers_along_line())
         return;
     // Without a height of its own a path of a shifted wall lies at the walls' level, see _extrude_piece().
     m_line_start.track = NozzleTrack::from_line_start(line, closed, m_height_shift_ramped ? coord_t(scale_(-m_height_shift.walls)) : 0);
@@ -11078,22 +11081,45 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // Re-allow reduce_crossing_wall for the next travel moves
     m_avoid_crossing_perimeters.reset_once_modifiers();
 
-    // 3DKG: where a line starts with a moving unretraction in front of it, the travel ends on the track of the line and the
-    // nozzle then follows the track to the start at the height of the line.
+    // 3DKG: where a line starts with a moving unretraction in front of it, or the nozzle comes down along the line, the travel
+    // ends on the track of the line and the nozzle then follows the track to the start.
     NozzleTrack line_start = std::exchange(m_line_start.track, {});
     Point       destination = point;
+    // The end of the track the nozzle follows at the height of the line, in mm from the start, and how high above the line the
+    // nozzle is where the travel meets the track.
+    double      level = 0., lowers = 0.;
+    const double line_z = z == DBL_MAX ? m_nominal_z : z;
     const auto  find_line_start = [&]() {
-        const double level = m_writer.filament() != nullptr && m_writer.filament()->retracted() > 0. && m_last_pos_defined ?
-            std::max(0., -m_beckhoff_retraction.unretract_begin(m_line_start.line_length)) : 0.;
-        if (level < EPSILON || line_start.empty()) {
+        const bool known = m_writer.filament() != nullptr && m_last_pos_defined && m_writer.is_current_position_clear();
+        if (known && m_beckhoff_retraction.unretracts_moving() && m_writer.filament()->retracted() > 0.)
+            level = std::max(0., -m_beckhoff_retraction.unretract_begin(m_line_start.line_length));
+        const double height = known && m_belt_travel_target != nullptr && this->lowers_along_line() && !m_writer.has_axis_remap() ?
+            m_writer.get_position().z() + m_writer.pending_lift() - line_z : 0.;
+        if ((level < EPSILON && height < EPSILON) || line_start.empty()) {
             line_start = {};
             return;
         }
-        line_start.clip_below_line(level, 0.);
         // As the wipe does, the nozzle turns once on a line that is too short.
-        if (!m_line_start.closed && line_start.length() < level)
-            line_start.turn_back();
-        line_start.clip(level);
+        NozzleTrack flat = line_start;
+        flat.clip_below_line(level, 0.);
+        if (!m_line_start.closed && flat.length() < level) {
+            flat.turn_back();
+            line_start = std::move(flat);
+        }
+        double length = level;
+        if (height > EPSILON) {
+            const double slope = std::tan(m_writer.filament()->travel_slope());
+            line_start.clip_below_line(level, slope);
+            line_start.clip(level + height / slope);
+            length = line_start.length();
+            lowers = std::clamp((length - level) * slope, 0., height);
+            // Less than the resolution of the G-code is the rounding of the track.
+            if (height - lowers < 1e-3)
+                lowers = height;
+        } else
+            line_start.clip_below_line(level, 0.);
+        line_start.clip(length);
+        level = std::min(level, line_start.length());
         if (!line_start.empty())
             destination = line_start.end();
     };
@@ -11113,8 +11139,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // The line behind the nozzle ends with this travel, whether a lift follows it or not.
     ScopeGuard forget_line_end([this] { m_line_end = {}; });
     // All of a lift that follows the line keeps to the speed limits, also its part in the travel.
-    const bool limits_speed = m_belt_travel_target != nullptr && this->lifts_along_line();
-    if (limits_speed)
+    if (m_belt_travel_target != nullptr && this->lifts_along_line())
         m_writer.set_slope_speed_limits(this->slope_speed_limits());
     ScopeGuard reset_speed_limits([this] { m_writer.set_slope_speed_limits({}); });
 
@@ -11165,6 +11190,21 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // if needed, write the gcode_label_objects_end then gcode_label_objects_start
     m_writer.add_object_change_labels(gcode);
 
+    // What the track is too short for, the nozzle comes down straight in the travel, where its last part is long enough.
+    const bool lowers_nozzle = !line_start.empty() && m_belt_travel_target != nullptr && this->lowers_along_line() &&
+        m_writer.get_position().z() + m_writer.pending_lift() > line_z + EPSILON;
+    const Point travel_end = travel.points.back();
+    if (lowers_nozzle && travel.size() >= 2) {
+        const double slope    = std::tan(m_writer.filament()->travel_slope());
+        const double height   = m_writer.get_position().z() + m_writer.pending_lift() - line_z;
+        const double straight = (height - lowers) / slope;
+        const Point  from     = travel.points[travel.size() - 2];
+        const double leg      = unscaled<double>((travel_end - from).cast<double>().norm());
+        const double rises    = travel.size() == 2 ? m_writer.pending_lift() / slope : 0.;
+        if (straight > EPSILON && leg > straight + rises)
+            travel.points.back() = travel_end - Point(((travel_end - from).cast<double>() * (straight / leg)).cast<coord_t>());
+    }
+
     // use G1 because we rely on paths being straight (G0 may make round paths)
     if (travel.size() >= 2) {
         // Orca: use `travel_to_xyz` to ensure we start at the correct z, in case we moved z in custom/filament change gcode
@@ -11174,7 +11214,10 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
                 gcode += m_writer.travel_to_xy(this->point_to_gcode(travel.points[i]), comment);
             }
         } else {
-            const double target_z = z == DBL_MAX ? m_nominal_z : z;
+            // A nozzle that comes down along the line stays lifted up to there.
+            const double target_z = lowers_nozzle && m_writer.pending_lift() < EPSILON ? m_writer.get_position().z() : line_z;
+            if (lowers_nozzle && m_writer.pending_lift() < EPSILON)
+                m_need_change_layer_lift_z = false;
             // A lifted nozzle keeps its height over the whole detour and descends only at the last
             // point, so it never sinks over the print.
             const bool stay_lifted = m_writer.get_zhop() > EPSILON && m_writer.get_position().z() > target_z + EPSILON;
@@ -11221,7 +11264,33 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         this->set_last_pos(travel.points.back());
     }
 
-    // The descent keeps its speed.
+    if (lowers_nozzle) {
+        m_writer.set_slope_speed_limits(this->slope_speed_limits());
+        const double      slope = std::tan(m_writer.filament()->travel_slope());
+        std::vector<Vec3d> path;
+        const auto        add = [this, &path, line_z](const Vec2d &local, double height) {
+            const Vec2d xy = this->point_to_gcode(Point(local.cast<coord_t>()));
+            path.emplace_back(xy.x(), xy.y(), line_z + height);
+        };
+        // Down to the track, first vertically where there was no room in the travel.
+        if (travel.points.back() == travel_end)
+            path.emplace_back(m_writer.get_position().x(), m_writer.get_position().y(), line_z + lowers);
+        else
+            add(travel_end.cast<double>(), lowers);
+        const Points3 &track    = line_start.points();
+        double         position = line_start.length();
+        for (size_t i = track.size() - 1; i > 0 && position > level; --i) {
+            const Vec2d  a = track[i].to_point().cast<double>(), b = track[i - 1].to_point().cast<double>();
+            const double length = unscaled<double>((b - a).norm());
+            const double next   = std::max(level, position - length);
+            add(length > 0. ? Vec2d(a + (b - a) * ((position - next) / length)) : b, (next - level) * slope);
+            position -= length;
+        }
+        gcode += m_writer.lower_along(path, "lower along the line");
+        line_start.clip(level);
+        this->set_last_pos(line_start.empty() ? point : line_start.end());
+    }
+    // Any other descent keeps its speed.
     m_writer.set_slope_speed_limits({});
     // A line on which the nozzle turns can end its track where it starts.
     if (!line_start.empty()) {

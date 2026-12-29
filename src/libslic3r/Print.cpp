@@ -373,6 +373,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "z_hop",
         "travel_slope",
         "z_hop_follow_path",
+        "z_lower_follow_path",
         "retract_lift_above",
         "retract_lift_below", 
         "retract_lift_enforce",

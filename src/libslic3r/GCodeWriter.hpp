@@ -135,6 +135,10 @@ public:
 
     // The height a slope lift still has to rise from the known position of the nozzle, 0 for any other lift and without one.
     double      pending_slope_lift() const;
+    // The height a lift still has to rise, whatever its type.
+    double      pending_lift() const { return m_to_lift; }
+    // Lowers a lifted nozzle along the path of points with their Z, at the speed of a slope. The nozzle is not lifted after it.
+    std::string lower_along(const std::vector<Vec3d> &path, const std::string &comment = std::string());
     // Makes a pending slope lift along the path, given from the position of the nozzle on, at the travel slope. Behind a layer
     // change the distance between the layers follows. What a path too short for the lift leaves stays pending for the travel.
     std::string lift_along(const std::vector<Vec2d> &path, const std::string &comment = std::string());

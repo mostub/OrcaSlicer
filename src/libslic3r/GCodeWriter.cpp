@@ -1037,6 +1037,31 @@ std::string GCodeWriter::lift_along(const std::vector<Vec2d> &path, const std::s
     return out;
 }
 
+std::string GCodeWriter::lower_along(const std::vector<Vec3d> &path, const std::string &comment)
+{
+    std::string out;
+    for (const Vec3d &point : path) {
+        const double xy = (to_2d(point) - to_2d(m_pos)).norm();
+        if (xy < EPSILON) {
+            if (std::abs(point.z() - m_pos.z()) > EPSILON)
+                out += this->_travel_to_z(point.z(), comment);
+            continue;
+        }
+        const Vec3d      target(point.x() - m_x_offset, point.y() - m_y_offset, point.z());
+        const double     travel_speed = this->point_on_first_layer(target) ? this->config.get_abs_value_at("initial_layer_travel_speed", m_cached_extruder_idx) :
+                                                                             this->config.travel_speed.get_at(m_cached_extruder_idx);
+        GCodeG1Formatter w(config.high_precision_gcode.value);
+        w.emit_xyz(has_axis_remap() ? apply_axis_remap(target) : target);
+        w.emit_f(this->limited_slope_speed(travel_speed, xy, point.z() - m_pos.z()) * 60.0);
+        w.emit_comment(GCodeWriter::full_gcode_comment, comment);
+        out += w.string();
+        m_pos = point;
+    }
+    m_lifted  = 0.;
+    m_to_lift = 0.;
+    return out;
+}
+
 std::string GCodeWriter::travel_to_xyz(const Vec3d &point, const std::string &comment, bool force_z)
 {
     // FIXME: This function was not being used when travel_speed_z was separated (bd6badf).

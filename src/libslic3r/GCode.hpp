@@ -830,6 +830,10 @@ protected:
     NozzleTrack                         m_line_end;
     // Whether a lift rises along the printed line.
     bool                                lifts_along_line() const;
+    // Whether a lifted nozzle comes down along the line it prints next.
+    bool                                lowers_along_line() const;
+    // Whether the lift of the active filament is a slope of some height.
+    bool                                has_slope_lift() const;
     // Sets m_line_end after the paths of a line are printed.
     void                                set_line_end(const ExtrusionPaths &paths, bool closed, coord_t flat_z = 0);
     // The speed limits of such a lift: the Z speed of the machine, and the speed of the outer wall in XY.

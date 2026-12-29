@@ -17606,6 +17606,19 @@ msgid ""
 "destination."
 msgstr ""
 
+msgid "Lower along the printed line"
+msgstr ""
+
+msgid ""
+"Only for the Z-hop type Slope. After a Z-hop the nozzle comes down at the "
+"traveling angle along the line it prints next, and reaches the height of the "
+"line at its start: over the end of a closed wall, over any other line "
+"against the direction of print.\n\n"
+"Where the line is too short, the nozzle comes down straight from the travel "
+"first.\n\n"
+"Disabled, it comes down vertically at the start of the line."
+msgstr ""
+
 msgid "Only lift Z above"
 msgstr ""
 
