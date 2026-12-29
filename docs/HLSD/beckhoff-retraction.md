@@ -56,7 +56,8 @@ Both lie on the printed line and at its height, so the slicer leads the nozzle a
   nozzle descends there, or along the track in front of it with "Lower along the printed line", and follows the track to the start. The track of a closed wall is its end, which is not printed yet, so
   the nozzle moves in the direction of print. That of any other line is the line itself, against the direction of print:
   behind its start there is mostly another wall. On a line that is too short the nozzle goes back and forth, or around the wall
-  again.
+  again. The first line of the print has this approach too, but comes down vertically, as the start G-code decides where the nozzle
+  comes from.
 
 This applies to a travel with a retraction. "Wipe before external loop" has no effect with an unretraction time, as it would
 lead the nozzle to another place.
@@ -95,7 +96,10 @@ The moves of a window stand between tags, which `GCodeProcessor` reads and the c
 The two shares split the E of the next move: what only refills the nozzle, and what belongs to a line whose end the
 retraction took. The rest is the line itself. It alone decides the drawn width, and the refill does not count as used.
 
-A retracting move is a wipe, an unretracting one a travel, or its line where it lies on one. A marker shows the start of the
+A retracting move is a wipe, and nothing else is one: the way from the end of the line to RA, where the offset moves the
+retraction away from it, is a travel. It stands between the wipe tags too, so `GCodeProcessor` tells it from the retraction by its
+missing E. It keeps the acceleration of a wipe, so the marking has no effect on the time. The legend therefore states the number of
+retractions times the wipe length. An unretracting move is a travel, or its line where it lies on one. A marker shows the start of the
 retraction and the end of the unretraction. The time estimate takes length / F for these moves, without ramps or machine limits.
 
 An unretracting move keeps that type, as the time, the filament and the seam depend on it, and carries the flag

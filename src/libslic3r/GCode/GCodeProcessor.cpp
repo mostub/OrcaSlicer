@@ -5394,13 +5394,18 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     float filament_radius = 0.5f * filament_diameter;
     float area_filament_cross_section = static_cast<float>(M_PI) * sqr(filament_radius);
 
-    auto move_type = [this](const AxisCoords& delta_pos) {
+    // 3DKG: the wipe of Beckhoffcode is the retraction alone, whose moves all retract. The way to its start is a travel, which
+    // keeps the acceleration of the wipe.
+    auto is_wipe_approach = [this](const AxisCoords& delta_pos) {
+        return m_wiping && m_flavor == gcfBeckhoffcode && delta_pos[E] == 0.0f;
+    };
+    auto move_type = [this, &is_wipe_approach](const AxisCoords& delta_pos) {
         const bool moves = delta_pos[X] != 0.0f || delta_pos[Y] != 0.0f || delta_pos[Z] != 0.0f;
         if (m_timed_retraction.type == EMoveType::Retract && moves)
             return EMoveType::Wipe;
         else if (m_timed_retraction.type == EMoveType::Unretract && moves)
             return m_timed_retraction.on_line() ? EMoveType::Extrude : EMoveType::Travel;
-        else if (m_wiping)
+        else if (m_wiping && !is_wipe_approach(delta_pos))
             return EMoveType::Wipe;
         else if (delta_pos[E] < 0.0f)
             return (delta_pos[X] != 0.0f || delta_pos[Y] != 0.0f || delta_pos[Z] != 0.0f) ? EMoveType::Travel : EMoveType::Retract;
@@ -5729,7 +5734,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         } else
             acceleration =
                 (m_flavor == gcfKlipper) ? get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
-                (type == EMoveType::Travel) ? get_travel_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
+                (type == EMoveType::Travel && !is_wipe_approach(delta_pos)) ? get_travel_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
                 (is_extrusion_only_move(delta_pos) ?
                     get_retract_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)) :
                     get_acceleration(static_cast<PrintEstimatedStatistics::ETimeMode>(i)));
