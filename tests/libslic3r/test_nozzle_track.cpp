@@ -40,7 +40,7 @@ TEST_CASE("A track leads back over a printed line and on over the start of a clo
     check_points(NozzleTrack::from_line_end(line, false), { { 10, 5, 0 }, { 10, 0, 0 }, { 0, 0, 0 } });
     // The wall ends 0.1 mm in front of its start.
     const ExtrusionPaths wall { path_through({ { 0, 0, 0 }, { 10, 0, 0 }, { 10, 10, 0 }, { 0, 10, 0 }, { 0, 0.1, 0 } }) };
-    check_points(NozzleTrack::from_line_end(wall, true), { { 0, 0.1, 0 }, { 10, 0, 0 }, { 10, 10, 0 }, { 0, 10, 0 }, { 0, 0.1, 0 } });
+    check_points(NozzleTrack::from_line_end(wall, true), { { 0, 0.1, 0 }, { 0, 0, 0 }, { 10, 0, 0 }, { 10, 10, 0 }, { 0, 10, 0 }, { 0, 0.1, 0 } });
 }
 
 TEST_CASE("The track in front of a line lies on the line and on the end of a closed wall", "[NozzleTrack]")
@@ -67,8 +67,6 @@ TEST_CASE("A track is cut along its corners", "[NozzleTrack]")
     SECTION("at its end") {
         track.clip(6.);
         check_points(track, { { 3, 5, 0 }, { 3, 0, 0 }, { 2, 0, 0 } });
-        track.turn_back();
-        check_points(track, { { 3, 5, 0 }, { 3, 0, 0 }, { 2, 0, 0 }, { 3, 0, 0 }, { 3, 5, 0 } });
     }
     SECTION("at its start") {
         track.advance(6.);
@@ -82,6 +80,27 @@ TEST_CASE("A track is cut along its corners", "[NozzleTrack]")
     }
 }
 
+TEST_CASE("A track longer than its line stays on the line", "[NozzleTrack]")
+{
+    SECTION("back and forth on an open line") {
+        NozzleTrack track = NozzleTrack::from_line_end({ path_through({ { 0, 0, 0 }, { 2, 0, 0 }, { 2, 1, 0 } }) }, false);
+        track.extend(7.);
+        check_points(track, { { 2, 1, 0 }, { 2, 0, 0 }, { 0, 0, 0 }, { 2, 0, 0 }, { 2, 1, 0 }, { 2, 0, 0 }, { 0, 0, 0 } });
+        track.clip(7.);
+        check_points(track, { { 2, 1, 0 }, { 2, 0, 0 }, { 0, 0, 0 }, { 2, 0, 0 }, { 2, 1, 0 } , { 2, 0, 0 } });
+    }
+    SECTION("around a closed wall") {
+        NozzleTrack track = NozzleTrack::from_line_end({ path_through({ { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 0 } }) }, true);
+        track.extend(4.);
+        check_points(track, { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 0 } });
+    }
+    SECTION("but not on one that is hardly there") {
+        NozzleTrack track = NozzleTrack::from_line_end({ path_through({ { 0, 0, 0 }, { 0.05, 0, 0 } }) }, false);
+        track.extend(4.);
+        check_points(track, { { 0.05, 0, 0 }, { 0, 0, 0 } });
+    }
+}
+
 TEST_CASE("A track goes on over the piece of the line printed before", "[NozzleTrack]")
 {
     NozzleTrack       last     = NozzleTrack::from_line_end({ path_through({ { 5, 0, 0 }, { 6, 0, 0 } }) }, false);
@@ -91,6 +110,18 @@ TEST_CASE("A track goes on over the piece of the line printed before", "[NozzleT
     check_points(last, { { 6, 0, 0 }, { 5, 0, 0 } });
     last.continue_with(previous);
     check_points(last, { { 6, 0, 0 }, { 5, 0, 0 }, { 0, 0, 0 } });
+}
+
+TEST_CASE("A track crosses a small gap to the line printed before", "[NozzleTrack]")
+{
+    const double      max_gap  = GENERATE(0.1, 0.3);
+    NozzleTrack       last     = NozzleTrack::from_line_end({ path_through({ { 5.2, 0, 0 }, { 6, 0, 0 } }) }, false);
+    const NozzleTrack previous = NozzleTrack::from_line_end({ path_through({ { 0, 0, 0 }, { 5, 0, 0 } }) }, false);
+    last.continue_with(previous, max_gap);
+    if (max_gap < 0.2)
+        check_points(last, { { 6, 0, 0 }, { 5.2, 0, 0 } });
+    else
+        check_points(last, { { 6, 0, 0 }, { 5.2, 0, 0 }, { 5, 0, 0 }, { 0, 0, 0 } });
 }
 
 TEST_CASE("A track ends where the line rises above the nozzle", "[NozzleTrack]")

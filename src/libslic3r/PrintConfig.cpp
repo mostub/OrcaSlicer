@@ -5019,7 +5019,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Extruder");
     def->tooltip = L("Length of the move that retracts, when the retraction time is above 0. The nozzle follows the printed line: a "
                      "closed wall beyond its start, any other line back the way it came.\n\n"
-                     "Where the path is shorter, the move is slower and takes the same time.");
+                     "On a line that is too short, the nozzle goes on over the line printed before, or back and forth.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 1000;
@@ -5057,8 +5057,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Extruder");
     def->tooltip = L("Length of the move that unretracts, when the unretraction time is above 0. It lies at the height of the line, on its "
                      "path.\n\n"
-                     "On a line that is too short for it, the unretraction starts before the line. Where there is no room for that either, the "
-                     "move is slower and takes the same time.");
+                     "On a line that is too short for it, the unretraction starts before the line.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 1000;
@@ -6886,7 +6885,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Only for the Z-hop type Slope. The nozzle rises at the traveling angle along the line it has just printed and only then travels "
                      "to its destination: along a closed wall beyond its start, along any other line back the way it came. It starts to rise where the "
                      "wipe ends.\n\n"
-                     "Where the line is too short, the nozzle rises on straight towards the destination.");
+                     "On a line that is too short, the nozzle goes on over the line printed before, or back and forth.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -6896,7 +6895,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Extruder");
     def->tooltip = L("Only for the Z-hop type Slope. After a Z-hop the nozzle comes down at the traveling angle along the line it prints next, and "
                      "reaches the height of the line at its start: over the end of a closed wall, over any other line against the direction of print.\n\n"
-                     "Where the line is too short, the nozzle comes down straight from the travel first.\n\n"
+                     "On a line that is too short, the nozzle moves back and forth.\n\n"
                      "Disabled, it comes down vertically at the start of the line.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));

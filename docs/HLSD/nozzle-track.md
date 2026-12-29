@@ -14,12 +14,21 @@ the Z-hop type Slope. Auto, Normal and Spiral, a spiral vase, tool changes and t
 `NozzleTrack` is a printed line as a path for the nozzle, from one of its ends on. It is built from the extrusion paths as they
 are printed, so it exists with wiping disabled too:
 
-- Of a closed wall it goes over the start of the wall and on in the direction of print, once around at most.
-- Of any other line it goes back the way the nozzle came, and on over a piece of the line printed right before.
+- Of a closed wall it goes over the start of the wall and on in the direction of print.
+- Of any other line it goes back the way the nozzle came. A loop with parts left out is such a line.
 
-These are the directions of the wipe, so the lift continues it; `Wipe::wipe()` takes the length it covers off the track. The track
-ends at a gap between two paths, at a path that does not extrude, and where a wall with height shift rises faster than the
-nozzle does. A loop with parts left out has no track.
+These are the directions of the wipe, so the lift continues it; `Wipe::wipe()` takes the length it covers off the track.
+
+The wipe, the lift, the descent and the approach never get shorter for want of track. Where a line is shorter than they need, the
+nozzle stays on what is printed:
+
+- An open line goes on over the line printed before it, backwards, if that line has the same height and ends within half a line
+  width of its start (`NozzleTrack::continue_with()`). `GCode::m_printed_line` keeps that track behind the travel. A larger gap is
+  not crossed, as the way over it would lie off the lines.
+- What is still missing, `NozzleTrack::extend()` adds: once more around a closed wall, back and forth on any other line.
+
+The track ends at a gap within a line, at a path that does not extrude, and where a wall with height shift rises faster than the
+nozzle does; it is extended from there too. A line shorter than 0.1 mm is no track to move back and forth on.
 
 `GCode` keeps the track of the last line in `m_line_end`. A travel uses it up, whether it lifts or not, so a nozzle never follows a
 line it has left. Only a travel to an extrusion path lifts along it.
@@ -29,9 +38,8 @@ line it has left. Only a travel to an extrusion path lifts along it.
 `GCode::lift_along_line()` cuts the track to the length of the lift, and `GCodeWriter::lift_along()` writes it. The travel is planned
 from the end of the lift afterwards, including crossing walls and exclusion volumes.
 
-Where the track is too short, the rest of the lift stays pending in the writer. `travel_to_xyz()` then makes it as it makes every
-slope lift: at the same angle straight towards the destination, or spread over a travel that is too short for that. Without a
-track all of the lift is made so.
+Without a track the lift stays pending in the writer. `travel_to_xyz()` then makes it as it makes every slope lift: at the same
+angle straight towards the destination, or spread over a travel that is too short for that.
 
 At a layer change the lift starts at the height of the previous layer and the distance between the layers follows vertically, once
 the whole hop is made.
@@ -54,13 +62,13 @@ With `z_lower_follow_path` ("Lower along the printed line") the nozzle comes dow
 next, at the traveling angle, to the start of that line. Without it the nozzle comes down vertically at the start. The two options
 are independent of each other.
 
-    travel ── straight descent (only for a track that is too short) ── descent on the track ── [approach at line height] ── line
+    travel ── descent on the track ── [approach at line height] ── line
 
 The track is the one of the approach of a moving Beckhoff unretraction ([beckhoff-retraction.md](beckhoff-retraction.md)): the end
 of a closed wall, which is not printed yet, or the line itself. `GCode::set_line_start()` builds it before the line and
 `travel_to()` uses it. The descent ends where that unretraction begins, if it begins in front of the line, and at the start of the
 line otherwise. The nozzle does not dip into the line: the track ends where the line rises above the descent.
 
-The travel keeps the height of the lift up to the descent. What the track is too short for comes off the last straight part of
-the travel, at the same angle. If that part is too short as well, the nozzle goes down vertically by the rest first and then
-follows the track. `GCodeWriter::lower_along()` writes the descent, with the speed limits of the lift.
+The travel keeps the height of the lift up to the descent. Without a track the descent comes off the last straight part of the
+travel, at the same angle. If that part is too short, the nozzle goes down vertically by the rest first.
+`GCodeWriter::lower_along()` writes the descent, with the speed limits of the lift.

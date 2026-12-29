@@ -817,7 +817,6 @@ protected:
     struct LineStart {
         NozzleTrack track;
         double      line_length { 0. }; // mm
-        bool        closed { false };
     };
     LineStart                           m_line_start;
     // 3DKG: length of the line printed last or now, for a moving retraction, in mm
@@ -828,8 +827,16 @@ protected:
     std::pair<ExtrusionEntity *const *, ExtrusionEntity *const *> m_following_entities { nullptr, nullptr };
     // 3DKG: the fills printed after these; the pieces of the gap fill of the walls are fills of their own
     std::pair<const ExtrusionEntity *const *, const ExtrusionEntity *const *> m_following_fills { nullptr, nullptr };
-    // 3DKG: the line printed last, from its end on, for a lift along it. It is dropped where the wipe path is.
+    // 3DKG: the line printed last, from its end on, for a moving retraction and a lift along it. A travel drops it.
     NozzleTrack                         m_line_end;
+    // 3DKG: the same with the height of its end, kept behind the travel: the track of a short line goes on over it.
+    struct PrintedLine {
+        NozzleTrack track;
+        double      z { 0. }; // mm
+    };
+    PrintedLine                         m_printed_line;
+    // Length of a lift that rises along the printed line, in mm of XY; 0 for any other.
+    double                              lift_length() const;
     // Whether a lift rises along the printed line.
     bool                                lifts_along_line() const;
     // Whether a lifted nozzle comes down along the line it prints next.

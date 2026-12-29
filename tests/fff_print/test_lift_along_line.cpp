@@ -33,7 +33,7 @@ namespace {
 
 constexpr double hop          = 0.4; // mm
 constexpr double layer_height = 0.2; // mm
-constexpr double on_line      = 0.05; // mm, at a seam on a corner the nozzle cuts the corner by the seam gap
+constexpr double on_line      = 0.01; // mm, the rounding of the coordinates
 
 std::string slice_lifts(std::initializer_list<ConfigBase::SetDeserializeItem> items, const TriangleMesh &mesh = make_cube(20, 20, 2))
 {
@@ -343,6 +343,65 @@ TEST_CASE("A descent along a gap fill uses all pieces of the line", "[LiftAlongL
             CHECK(distance_to_lines(steps, step.from, end.z()) < on_line);
     }
     CHECK(lines > 5);
+}
+
+TEST_CASE("Retraction, lift, descent and unretraction keep their lengths on lines shorter than they are", "[LiftAlongLine][Beckhoff]")
+{
+    // Two parts of one short line each: a small wall, or a line with two ends.
+    const bool   closed = GENERATE(true, false);
+    const double offset = GENERATE(-0.5, 0., 0.5);
+    CAPTURE(closed, offset);
+    TriangleMesh parts = make_cube(1.4, closed ? 1.4 : 0.5, 2);
+    TriangleMesh other = parts;
+    other.translate(10.f, 0.f, 0.f);
+    parts.merge(other);
+    const std::string gcode = slice_lifts({ { "gcode_flavor", "beckhoffcode" }, { "wall_generator", "arachne" }, { "wall_loops", 1 }, { "z_hop_follow_path", 1 },
+                                            { "z_lower_follow_path", 1 }, { "beckhoff_retract_time", 12 }, { "beckhoff_wipe_length", 5 },
+                                            { "beckhoff_retract_offset", offset }, { "beckhoff_unretract_time", 120 }, { "beckhoff_unretract_length", 5 },
+                                            { "beckhoff_unretract_offset", offset } }, parts);
+    const std::vector<NozzleMove> steps = steps_of(gcode);
+    // The first travel of the print comes from no line, and the way to its first line is not the track of that line.
+    for (const int sign : { 1, -1 }) {
+        const auto slopes = slopes_of(steps, sign);
+        REQUIRE(slopes.size() > 10);
+        for (size_t i = 1; i < slopes.size(); ++i) {
+            const std::vector<NozzleMove> &slope = slopes[i];
+            const double line_z = sign > 0 ? slope.front().from.z() : slope.back().to.z();
+            CAPTURE(sign, slope.front().from, slope.back().to);
+            CHECK_THAT(height_of(slope), WithinAbs(hop, 0.002));
+            CHECK_THAT(length_of(slope), WithinAbs(hop / std::tan(Geometry::deg2rad(10.)), 0.02));
+            for (const NozzleMove &step : slope) {
+                CHECK(distance_to_lines(steps, step.from, line_z) < on_line);
+                CHECK(distance_to_lines(steps, step.to, line_z) < on_line);
+            }
+        }
+    }
+    std::vector<double> lengths[2]; // mm of the retractions and of the unretractions
+    int                 window = -1;
+    GCodeReader         reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string &raw    = line.raw();
+        const auto         begins = [&](int which) {
+            if (window != which)
+                lengths[which].push_back(0.);
+            window = which;
+        };
+        if (raw.find("BECKHOFF_RETRACT_START") != std::string::npos)
+            begins(0);
+        else if (raw.find("BECKHOFF_UNRETRACT:") != std::string::npos)
+            begins(1);
+        else if (raw.find("RETRACT_END") != std::string::npos)
+            window = -1;
+        else if (window >= 0 && line.dist_XY(self) > 0.) {
+            lengths[window].back() += line.dist_XY(self);
+            CHECK(line.dist_Z(self) == 0.);
+        }
+    });
+    for (const std::vector<double> &windows : lengths) {
+        REQUIRE(windows.size() > 10);
+        for (size_t i = 1; i < windows.size(); ++i)
+            CHECK_THAT(windows[i], WithinAbs(5., 0.02));
+    }
 }
 
 TEST_CASE("Without the option the nozzle comes down vertically", "[LiftAlongLine]")

@@ -1576,7 +1576,7 @@ TEST_CASE("A moving retraction keeps its length on the printed line at every off
             CHECK_THAT(point.z(), Catch::Matchers::WithinAbs(retraction.points.front().z(), 1e-6));
             CHECK(distance_to_lines(point) < on_line);
         }
-        CHECK_THAT((retraction.points.front() - centred.retractions[i].points.front()).norm(), Catch::Matchers::WithinAbs(std::abs(retract_offset), 0.005));
+        CHECK_THAT((retraction.points.front() - centred.retractions[i].points.front()).lpNorm<1>(), Catch::Matchers::WithinAbs(std::abs(retract_offset), 0.005));
     }
     for (size_t i = 1; i < path.unretractions.size(); ++i) {
         const MovingRetraction &unretraction = path.unretractions[i];

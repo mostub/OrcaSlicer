@@ -9,6 +9,14 @@ namespace Slic3r {
 
 static double segment_length(const Point3 &a, const Point3 &b) { return unscaled((b.to_point() - a.to_point()).cast<double>().norm()); }
 
+NozzleTrack::NozzleTrack(const Polyline &path)
+{
+    m_points.reserve(path.size());
+    for (const Point &point : path.points)
+        if (m_points.empty() || this->end() != point)
+            m_points.emplace_back(point);
+}
+
 NozzleTrack NozzleTrack::from_line_start(const ExtrusionPaths &paths, bool closed, coord_t flat_z)
 {
     NozzleTrack track;
@@ -51,13 +59,16 @@ void NozzleTrack::translate(const Point &by)
     }
 }
 
-void NozzleTrack::continue_with(const NozzleTrack &previous)
+void NozzleTrack::continue_with(const NozzleTrack &previous, double max_gap)
 {
-    if (this->empty() || previous.empty() || previous.m_points.front().to_point() != this->end())
+    if (this->empty() || previous.empty() || segment_length(m_points.back(), previous.m_points.front()) > max_gap)
         return;
     const coord_t up = m_points.back().z() - previous.m_points.front().z();
-    for (auto it = previous.m_points.begin() + 1; it != previous.m_points.end(); ++it)
-        m_points.emplace_back(it->x(), it->y(), it->z() + up);
+    for (const Point3 &point : previous.m_points) {
+        const Point3 next(point.x(), point.y(), point.z() + up);
+        if (next != m_points.back())
+            m_points.push_back(next);
+    }
 }
 
 void NozzleTrack::append(const ExtrusionPaths &paths, bool reverse, coord_t flat_z)
@@ -90,19 +101,31 @@ double NozzleTrack::length() const
     return length;
 }
 
-void NozzleTrack::turn_back()
+void NozzleTrack::extend(double length)
 {
-    m_points.reserve(2 * m_points.size());
-    for (size_t i = m_points.size(); i > 1; --i)
-        m_points.push_back(m_points[i - 2]);
+    const double once = this->length();
+    if (once < min_length)
+        return;
+    const bool around = m_points.size() > 2 && m_points.front() == m_points.back();
+    Points3    pass   = m_points;
+    for (double total = once; total < length; total += once) {
+        if (!around)
+            std::reverse(pass.begin(), pass.end());
+        m_points.insert(m_points.end(), pass.begin() + 1, pass.end());
+    }
 }
 
 void NozzleTrack::start_at(const Point &point)
 {
     if (m_points.empty())
         return;
-    m_points.front().x() = point.x();
-    m_points.front().y() = point.y();
+    const Point3 start(point.x(), point.y());
+    // Less than the resolution of the G-code is the rounding of the track.
+    if (segment_length(start, m_points.front()) < 0.001) {
+        m_points.front().x() = point.x();
+        m_points.front().y() = point.y();
+    } else
+        m_points.insert(m_points.begin(), start);
 }
 
 // Ends the track at `t` of the given segment.
