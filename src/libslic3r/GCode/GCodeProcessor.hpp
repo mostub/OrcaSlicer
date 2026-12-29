@@ -1292,13 +1292,16 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         struct TimedRetraction
         {
             EMoveType type { EMoveType::Noop }; // Retract, Unretract or Noop
-            // Shares of the filament of an unretracting move, see BeckhoffRetractionFilter::unretract_tag.
+            // Share of the filament of an unretracting move, see BeckhoffRetractionFilter::unretract_tag.
             double refill { 0. };
-            double displaced { 0. };
-            double line_share() const { return std::max(0., 1. - refill - displaced); }
+            double line_share() const { return std::max(0., 1. - refill); }
             bool   on_line() const { return line_share() > 1e-6; }
         };
         TimedRetraction m_timed_retraction;
+        // Where the next line would start without the offset of the unretraction, see BeckhoffRetractionFilter::line_start_tag.
+        std::optional<Vec2f> m_seam_start;
+        // Whether the line goes on behind its own end, see BeckhoffRetractionFilter::line_end_tag.
+        bool m_behind_line_end { false };
         bool m_flushing; // mark a section with real flush
         bool m_virtual_flushing; // mark a section with virtual flush, only for statistics
         bool m_wipe_tower;
@@ -1564,6 +1567,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool process_beckhoff_retraction_tag(const std::string_view comment);
         // Stores a vertex that marks a retraction or unretraction at the current position.
         void store_retraction_marker(EMoveType type);
+        // Stores the seam of a wall, if it ends where it starts.
+        bool store_seam(const Vec3f &end, const Vec3f &start);
         bool process_producers_tags(const std::string_view comment);
         bool process_bambuslicer_tags(const std::string_view comment);
         bool process_cura_tags(const std::string_view comment);

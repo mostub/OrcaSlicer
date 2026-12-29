@@ -4753,7 +4753,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                         file.write(this->set_extruder(initial_extruder_id, initial_layer_print_height, true));
                         prime_extruder = true;
                     } else {
-                        file.write(this->retract());
+                        file.write(m_beckhoff_retraction.retract_time > 0. ? this->retract_behind_last_line(false) : this->retract());
                     }
                     double travel_z = m_max_layer_z + m_writer.config.z_hop.get_at(get_filament_config_index((int)initial_extruder_id));
                     // Travel no lower than the change filament G-code left the nozzle, so purge on it doesn't hit the finished objects.
@@ -4892,7 +4892,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     }
     //BBS: the last retraction
     // Write end commands to file.
-    file.write(this->retract(false, true));
+    // The end G-code gets the height of the print, whatever lift follows the retraction.
+    const double end_layer_z = m_writer.get_position()(2) - m_config.z_offset.value;
+    file.write(m_beckhoff_retraction.retract_time > 0. ? this->retract_behind_last_line(true) : this->retract(false, true));
 
     // if needed, write the gcode_label_objects_end
     {
@@ -4926,7 +4928,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
         //BBS
-        config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position()(2) - m_config.z_offset.value));
+        config.set_key_value("layer_z",   new ConfigOptionFloat(end_layer_z));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
         config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
         config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
@@ -8621,6 +8623,7 @@ void GCode::set_origin(const Vec2d &pointf)
     m_last_pos += translate;
     m_wipe.path.translate(translate.to_point());
     m_line_end.translate(translate.to_point());
+    m_line_back.translate(translate.to_point());
     m_printed_line.track.translate(translate.to_point());
     m_origin = pointf;
 }
@@ -9043,7 +9046,9 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
 
 double GCode::wipe_distance() const
 {
-    return m_beckhoff_retraction.retract_time > 0. ? m_beckhoff_retraction.wipe_distance(m_line_length) : FILAMENT_CONFIG(wipe_distance);
+    return m_beckhoff_retraction.retract_time > 0. ?
+               std::max(0., m_beckhoff_retraction.wipe_length + m_beckhoff_retraction.retract_begin(m_line_length, m_line_unretracted)) :
+               FILAMENT_CONFIG(wipe_distance);
 }
 
 bool GCode::lifts_along_line() const { return m_config.z_hop_follow_path.value && this->has_slope_lift(); }
@@ -9070,14 +9075,16 @@ static bool is_closed_line(const ExtrusionPaths &paths, double seam_gap)
 void GCode::set_line_end(const ExtrusionPaths &paths, bool closed, coord_t flat_z)
 {
     m_line_end = {};
+    m_line_back = {};
     const PrintedLine previous = std::exchange(m_printed_line, {});
     if (paths.empty() || (!this->lifts_along_line() && m_beckhoff_retraction.retract_time <= 0.))
         return;
     closed     = closed && is_closed_line(paths, m_config.seam_gap.get_abs_value(EXTRUDER_CONFIG(nozzle_diameter)));
+    m_line_closed = closed;
     m_line_end = NozzleTrack::from_line_end(paths, closed, flat_z);
     if (m_line_end.empty())
         return;
-    const double wipe   = m_beckhoff_retraction.retract_time > 0. ? m_beckhoff_retraction.wipe_length + std::max(0., m_beckhoff_retraction.retract_offset) :
+    const double wipe   = m_beckhoff_retraction.retract_time > 0. ? m_beckhoff_retraction.wipe_length + std::abs(m_beckhoff_retraction.retract_offset) :
                                                                     std::max(0., FILAMENT_CONFIG(wipe_distance));
     const double needed = wipe + this->lift_length();
     const double end_z  = m_writer.get_position().z();
@@ -9085,6 +9092,8 @@ void GCode::set_line_end(const ExtrusionPaths &paths, bool closed, coord_t flat_
     // the two are within half a line width the nozzle stays on what is printed.
     if (!closed && m_line_end.length() < needed && std::abs(end_z + unscaled<double>(m_line_end.points().back().z()) - previous.z) < 0.005)
         m_line_end.continue_with(previous.track, 0.5 * paths.front().width);
+    if (m_beckhoff_retraction.retract_time > 0. && m_beckhoff_retraction.wipe_length + m_beckhoff_retraction.retract_offset < 0.)
+        m_line_back = closed ? NozzleTrack::from_line_end(paths, false, flat_z) : m_line_end;
     m_printed_line = { m_line_end, end_z };
     m_printed_line.track.clip(needed);
 }
@@ -9127,6 +9136,68 @@ std::string GCode::lift_along_line()
     return gcode;
 }
 
+std::string GCode::retract_behind_last_line(bool end_of_print)
+{
+    if (m_writer.filament() == nullptr || !this->lifts_along_line())
+        return this->retract(false, end_of_print);
+    std::string gcode = this->retract(false, end_of_print, LiftType::SlopeLift);
+    m_writer.set_slope_speed_limits(this->slope_speed_limits());
+    ScopeGuard reset_speed_limits([this] { m_writer.set_slope_speed_limits({}); });
+    gcode += this->lift_along_line();
+    return gcode;
+}
+
+// mm by which an offset has to move the end of a line for a move of its own.
+static constexpr double min_line_offset = 0.01;
+
+std::string GCode::offset_line_end()
+{
+    const BeckhoffRetraction &retraction = m_beckhoff_retraction;
+    if (retraction.retract_time <= 0. || retraction.wipe_length <= 0. || !FILAMENT_CONFIG(wipe) || !m_wipe.has_path() || m_line_end.empty() ||
+        !m_last_pos_defined || m_writer.filament()->retracted() > EPSILON)
+        return {};
+    std::string gcode;
+    const auto  move = [this, &gcode](const Point3 &point, BeckhoffRetractionFilter::LineOffset offset, double cut = 0.) {
+        gcode += BeckhoffRetractionFilter::offset_tag(offset, cut);
+        gcode += m_writer.travel_to_xy(this->point_to_gcode(point.to_point()), "offset of the retraction");
+        this->set_last_pos(point.to_point());
+    };
+    const double lift  = this->lift_length();
+    const double begin = retraction.retract_begin(m_line_length, m_line_unretracted);
+    double       extended = std::max(begin, -retraction.wipe_length);
+    // A wipe led off the line on purpose starts at its end, and a spiral has no level track behind it.
+    if (!m_config.wipe_inward && !m_config.wipe_on_loops && m_spiral_vase == nullptr && !m_spiral_vase_layer) {
+        if (retraction.retract_offset > 0. && m_line_closed) {
+            // At most once around. Behind any other line there is no track to print on.
+            m_line_end.start_at(this->last_pos());
+            NozzleTrack longer = m_line_end;
+            const double length = std::min(retraction.retract_offset, longer.level_length());
+            if (length > min_line_offset) {
+                longer.clip(length);
+                m_line_end.extend(length + retraction.wipe_length + lift);
+                m_line_end.advance(length);
+                for (auto it = longer.points().begin() + 1; it != longer.points().end(); ++it)
+                    move(*it, BeckhoffRetractionFilter::LineOffset::ExtendEnd);
+                extended = length;
+            }
+        } else if (const double cut = std::min(-(retraction.wipe_length + begin), m_line_back.level_length()); cut > min_line_offset) {
+            // The retraction ends on the line, which then ends there too: no move without material leads on to its end.
+            NozzleTrack left_out = m_line_back;
+            left_out.clip(cut);
+            if (m_line_closed)
+                m_line_end.lead_in(left_out);
+            else
+                m_line_end.advance(cut);
+            move(left_out.points().back(), BeckhoffRetractionFilter::LineOffset::CutEnd, cut);
+            extended -= cut;
+            // Nothing is left to wipe.
+            m_wipe.reset_path();
+        }
+    }
+    m_writer.filament()->count_filament(extended * m_line_flow);
+    return gcode;
+}
+
 void GCode::set_line_start(const ExtrusionPaths &paths, bool closed)
 {
     m_line_start = {};
@@ -9156,7 +9227,11 @@ void GCode::set_line_start(const ExtrusionPaths &paths, bool closed)
         return;
     // Without a height of its own a path of a shifted wall lies at the walls' level, see _extrude_piece().
     closed = closed && is_closed_line(line, m_config.seam_gap.get_abs_value(EXTRUDER_CONFIG(nozzle_diameter)));
-    m_line_start.track = NozzleTrack::from_line_start(line, closed, m_height_shift_ramped ? coord_t(scale_(-m_height_shift.walls)) : 0);
+    const coord_t flat_z = m_height_shift_ramped ? coord_t(scale_(-m_height_shift.walls)) : 0;
+    m_line_start.closed  = closed;
+    m_line_start.track   = NozzleTrack::from_line_start(line, closed, flat_z);
+    if (m_beckhoff_retraction.unretracts_moving() && m_beckhoff_retraction.unretract_offset > 0.)
+        m_line_start.ahead = NozzleTrack::from_line_start(line, false, flat_z);
 }
 
 std::string GCode::extrude_multi_path(const ExtrusionMultiPath& multipath, const std::string& description, double speed)
@@ -9947,8 +10022,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         m_need_change_layer_lift_z = false;
     }
     // The retraction in that travel belonged to the line before.
-    if (m_line_start.line_length > 0.)
-        m_line_length = m_line_start.line_length;
+    if (m_line_start.line_length > 0.) {
+        m_line_length      = m_line_start.line_length + m_line_start.extended;
+        m_line_unretracted = m_line_start.unretracted;
+    }
+    const double line_extended = m_line_start.extended;
     m_line_start = {};
     // Orca: the travel off the last wall is done; extrude_perimeters() sets this again after an outer wall.
     m_retract_after_last_path = false;
@@ -10022,6 +10100,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // _mm3_per_mm already includes the filament flow ratio, so convert it with the bare cross-section
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
+    m_line_flow = e_per_mm;
+    if (line_extended != 0.)
+        m_writer.filament()->count_filament(line_extended * e_per_mm);
 
     // set speed
     if (speed == -1) {
@@ -11117,6 +11198,8 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // The end of the track the nozzle follows at the height of the line, in mm from the start, and how high above the line the
     // nozzle is where the travel meets the track.
     double      level = 0., lowers = 0.;
+    // How far the start of the line moves: the part of the approach that is printed, or the part of the line that is left out.
+    double      printed = 0., left_out = 0.;
     const double line_z = z == DBL_MAX ? m_nominal_z : z;
     // The writer and m_last_pos do not know where the nozzle is.
     const bool   first_travel = !m_last_pos_defined;
@@ -11124,8 +11207,27 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
         const bool known = m_writer.filament() != nullptr && m_last_pos_defined && m_writer.is_current_position_clear();
         // The approach at the height of the line needs its track only, so the first line of the print has one too.
         const bool first = m_writer.filament() != nullptr && first_travel && m_belt_travel_target != nullptr;
-        if ((known || first) && m_beckhoff_retraction.unretracts_moving() && m_writer.filament()->retracted() > 0.)
-            level = std::max(0., -m_beckhoff_retraction.unretract_begin(m_line_start.line_length));
+        if ((known || first) && m_beckhoff_retraction.unretracts_moving() && m_writer.filament()->retracted() > 0.) {
+            const double begin  = m_beckhoff_retraction.unretract_begin(m_line_start.line_length);
+            const double length = m_beckhoff_retraction.unretract_length;
+            // In front of a closed wall lies its own end. Any other line has nothing in front of it that it could go on over.
+            level    = std::max(0., m_line_start.closed && m_spiral_vase == nullptr && !m_spiral_vase_layer ? -begin : std::min(-begin, length));
+            left_out = std::min(begin, m_line_start.ahead.level_length());
+            if (left_out < min_line_offset)
+                left_out = 0.;
+            m_line_start.unretracted = std::max(0., length + std::min(begin, 0.));
+            m_line_start.extended    = -left_out;
+        }
+        if (left_out > 0.) {
+            // The nozzle comes down to the line where it starts now.
+            NozzleTrack start = m_line_start.ahead;
+            start.clip(left_out);
+            destination = start.end();
+            if (m_line_start.closed)
+                line_start.lead_in(start);
+            else
+                line_start.advance(left_out);
+        }
         const double height = known && m_belt_travel_target != nullptr && this->lowers_along_line() && !m_writer.has_axis_remap() ?
             m_writer.get_position().z() + m_writer.pending_lift() - line_z : 0.;
         if ((level < EPSILON && height < EPSILON) || line_start.empty()) {
@@ -11145,6 +11247,11 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             if (height - lowers < 1e-3)
                 lowers = height;
         }
+        // What lies further in front of the line than the unretraction is long would be a travel, so the line starts there.
+        printed = std::max(0., level - m_beckhoff_retraction.unretract_length);
+        if (printed < min_line_offset)
+            printed = 0.;
+        m_line_start.extended += printed;
         if (!line_start.empty())
             destination = line_start.end();
     };
@@ -11322,12 +11429,28 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     }
     // Any other descent keeps its speed.
     m_writer.set_slope_speed_limits({});
-    if (!line_start.empty()) {
+    if (!line_start.empty() || left_out > 0.) {
         // The writer does not know the height behind the start G-code, so it states that of the line.
         gcode += first_travel ? m_writer.travel_to_z(line_z, "ensure Z matches planned layer height", true) : m_writer.unlift();
         m_line_start.approached = true;
-        for (auto it = line_start.points().rbegin() + 1; it != line_start.points().rend(); ++it)
-            gcode += m_writer.travel_to_xy(this->point_to_gcode(it->to_point()), comment);
+        const auto follow = [&](const NozzleTrack &track, bool prints) {
+            for (size_t i = track.points().size(); i-- > 1;) {
+                if (prints)
+                    gcode += BeckhoffRetractionFilter::offset_tag(BeckhoffRetractionFilter::LineOffset::ExtendStart);
+                gcode += m_writer.travel_to_xy(this->point_to_gcode(track.points()[i - 1].to_point()), comment);
+            }
+        };
+        if (printed > 0.) {
+            NozzleTrack unretracts = line_start;
+            unretracts.advance(printed);
+            line_start.clip(printed);
+            follow(unretracts, false);
+        }
+        follow(line_start, printed > 0.);
+        if (left_out > 0.) {
+            gcode += BeckhoffRetractionFilter::offset_tag(BeckhoffRetractionFilter::LineOffset::CutStart, left_out);
+            gcode += m_writer.travel_to_xy(this->point_to_gcode(point), comment);
+        }
         this->set_last_pos(point);
     }
 
@@ -11489,6 +11612,8 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
     if (m_writer.filament() == nullptr)
         return gcode;
 
+    // 3DKG: the line ends where the moving retraction starts, or where that ends on it.
+    gcode += this->offset_line_end();
     // wipe (if it's enabled for this extruder and we have a stored wipe path and no-zero wipe distance)
     const bool wiped = FILAMENT_CONFIG(wipe) && m_wipe.has_path() && scale_(this->wipe_distance()) > SCALED_EPSILON;
     if (wiped) {
@@ -11510,6 +11635,9 @@ std::string GCode::retract(bool toolchange, bool is_last_retraction, LiftType li
         ((!this->on_first_layer()  || this->config().bottom_surface_pattern != InfillPattern::ipHilbertCurve) &&
 	     (role != erTopSolidInfill || this->config().top_surface_pattern    != InfillPattern::ipHilbertCurve)))
         gcode += toolchange ? m_writer.retract_for_toolchange() : m_writer.retract();
+    // 3DKG: this retraction moves too, but not what the filament change G-code retracts behind it.
+    if (toolchange && m_beckhoff_retraction.retract_time > 0.)
+        gcode += BeckhoffRetractionFilter::tool_change_tag();
 
     gcode += m_writer.reset_e();
     // Orca: check if should + can lift (roughly from SuperSlicer)

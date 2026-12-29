@@ -31,7 +31,8 @@ The track ends at a gap within a line, at a path that does not extrude, and wher
 nozzle does; it is extended from there too. A line shorter than 0.1 mm is no track to move back and forth on.
 
 `GCode` keeps the track of the last line in `m_line_end`. A travel uses it up, whether it lifts or not, so a nozzle never follows a
-line it has left. Only a travel to an extrusion path lifts along it.
+line it has left. Only a travel to an extrusion path lifts along it, and a moving Beckhoff retraction behind the last line of the print
+or of an object, which no such travel follows.
 
 ## The lift
 
@@ -66,8 +67,7 @@ are independent of each other.
 
 The track is the one of the approach of a moving Beckhoff unretraction ([beckhoff-retraction.md](beckhoff-retraction.md)): the end
 of a closed wall, which is not printed yet, or the line itself. `GCode::set_line_start()` builds it before the line and
-`travel_to()` uses it. The descent ends where that unretraction begins, if it begins in front of the line, and at the start of the
-line otherwise. The nozzle does not dip into the line: the track ends where the line rises above the descent.
+`travel_to()` uses it. The descent ends where that unretraction begins, and at the start of the line without one. The nozzle does not dip into the line: the track ends where the line rises above the descent.
 
 The travel keeps the height of the lift up to the descent. Without a track the descent comes off the last straight part of the
 travel, at the same angle. If that part is too short, the nozzle goes down vertically by the rest first.

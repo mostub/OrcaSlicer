@@ -146,19 +146,58 @@ TEST_CASE("Beckhoffcode offsets the retraction and the unretraction along the pa
               "G90\nM82\nG1 X0 Y50 F156000\nG1 X99.5 E0.00001 F7200\nG1 X100 E0 F600\nG1 X100.7 E-0.00001\n"
               "G1 X149.5 F156000\nG1 X150 E0 F600\nG1 Y50.7 E0.00001\nG1 Y80 E0.00002 F7200\nM30\n");
     }
-    SECTION("negative, complete before the end of the line") {
+    SECTION("no further from the line than they are long, where the slicer does not change the line") {
+        retraction.retract_offset   = GENERATE(-3., -1.2);
+        retraction.unretract_offset = -3.;
+        CHECK(convert(two_lines, retraction) ==
+              "G90\nM82\nG1 X0 Y50 F156000\nG1 X98.8 E0.00001 F7200\nG1 X100 E0 F600\nG1 X148.8 F156000\n"
+              "G1 X150 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
+    }
+}
+
+TEST_CASE("Beckhoffcode makes a line longer or shorter where the slicer marks it", "[BeckhoffCode]")
+{
+    BeckhoffRetraction retraction = timed_retraction();
+    const std::string  before     = "M83\n;TYPE:Outer wall\nG1 X0 Y50 F156000\nG1 X100 E5 F7200\n";
+    const std::string  after      = "G1 E.8 F2100\n;WIDTH:0.4\nG1 Y80 E3 F7200\n";
+    const std::string  retract    = "G1 E-.8 F2700\n";
+    const std::string  first_line = "M83\n;TYPE:Outer wall\nG1 X0 Y50 F156000\n";
+    SECTION("longer at its end, also around a corner") {
+        retraction.retract_offset = 3.;
+        CHECK(retract_moving(before + ";BECKHOFF_OFFSET:EXTEND_END\nG1 X102 F156000\n;BECKHOFF_OFFSET:EXTEND_END\nG1 Y51\n" + retract +
+                                 "G1 X150 Y50\n" + after, retraction).find(
+                  first_line + "G1 X100 E5 F7200\n;BECKHOFF_LINE_END:100,50\nG1 X102 E0.1\nG1 Y51 E0.05\n;BECKHOFF_RETRACT_START\n") == 0);
+    }
+    SECTION("shorter at its end") {
         retraction.retract_offset = -3.;
-        CHECK(convert(two_lines, retraction) ==
-              "G90\nM82\nG1 X0 Y50 F156000\nG1 X97 E0.00001 F7200\nG1 X98.2 E0 F600\nG1 X100 F7200\n"
-              "G1 X150 F156000\nG1 Y51.2 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
+        CHECK(retract_moving(before + ";BECKHOFF_OFFSET:CUT_END:1.8\nG1 X98.2 F156000\n" + retract + "G1 X150 Y50\n" + after, retraction).find(
+                  first_line + "G1 X97 E4.85 F7200\n;BECKHOFF_RETRACT_START\nG1 X98.2 E-0.8 F600\n;BECKHOFF_RETRACT_END\n"
+                               ";BECKHOFF_LINE_END:100,50\nG1 X150 Y50 F2700\n") == 0);
     }
-    SECTION("positive") {
-        retraction.retract_offset   = 2.;
-        retraction.unretract_offset = 0.4;
-        CHECK(convert(two_lines, retraction) ==
-              "G90\nM82\nG1 X0 Y50 F156000\nG1 X100 E0.00001 F7200\nG1 X102 F156000\nG1 X103.2 E0 F600\n"
-              "G1 X150 F156000\nG1 Y50.4 F7200\nG1 Y51.6 E0.00001 F600\nG1 Y80 E0.00002 F7200\nM30\n");
+    SECTION("longer at its start") {
+        retraction.unretract_offset = -3.;
+        CHECK(retract_moving(before + retract + "G1 X147 Y50 F156000\nG1 X148.2\n;BECKHOFF_OFFSET:EXTEND_START\nG1 X150\n" + after, retraction)
+                  .find("G1 X147 Y50 F156000\n;BECKHOFF_UNRETRACT:1\nG1 X148.2 E0.8 F600\n;BECKHOFF_UNRETRACT_END\n;WIDTH:0.4\n"
+                        ";BECKHOFF_LINE_START:150,50\nG1 X150 E0.18 F7200\nG1 Y80 E3 F7200\n") != std::string::npos);
     }
+    SECTION("shorter at its start") {
+        retraction.unretract_offset = 3.;
+        CHECK(retract_moving(before + retract + "G1 X150 Y53 F156000\n;BECKHOFF_OFFSET:CUT_START:3\nG1 X150 Y50\n" + after, retraction)
+                  .find("G1 X150 Y53 F156000\n;WIDTH:0.4\n;BECKHOFF_LINE_START:150,50\n;BECKHOFF_UNRETRACT:0.869565217\nG1 Y54.2 E0.92 F600\n"
+                        ";BECKHOFF_UNRETRACT_END\nG1 Y80 E2.58 F7200\n") != std::string::npos);
+    }
+    SECTION("not at all where nothing would be left of it") {
+        const std::string out = retract_moving(before + retract + "G1 X150 Y80 F156000\n;BECKHOFF_OFFSET:CUT_START:30\nG1 X150 Y50\n" + after, retraction);
+        CHECK(out.find("G1 X150 Y80 F156000\nG1 X150 Y50\n") != std::string::npos);
+    }
+}
+
+TEST_CASE("Beckhoffcode moves the retraction in front of a tool change", "[BeckhoffCode]")
+{
+    // The unretraction behind it and what the filament change G-code does stay as they are.
+    const std::string change = "G1 E-2 F2700\nT1\nG1 X50 F6000\nG1 E3 F2100\nG1 X60 E1 F1200\n";
+    CHECK(retract_moving("M83\nG1 X10 E1 F1200\n;WIPE_START\nG1 X8.8 E-1 F9000\n;WIPE_END\n;BECKHOFF_OFFSET:TOOL_CHANGE\n" + change, timed_retraction()) ==
+          "M83\nG1 X10 E1 F1200\n;WIPE_START\n;BECKHOFF_RETRACT_START\nG1 X8.8 E-1 F600\n;BECKHOFF_RETRACT_END\n;WIPE_END\n" + change);
 }
 
 TEST_CASE("Beckhoffcode keeps the time of a retraction on a short line and a short travel", "[BeckhoffCode]")
@@ -319,44 +358,39 @@ TEST_CASE("The Beckhoff retraction passes every other line on in its place and m
               "; header\nM83\n;TYPE:Outer wall\n;WIDTH:0.4\nG1 X0 Y0 F6000\nG1 X10 E1 F1200 ; line\nM107\n"
               ";WIPE_START\n;BECKHOFF_RETRACT_START\nG1 X8.8 Y0 E-1 F600\n;BECKHOFF_RETRACT_END\n;WIPE_END\n"
               ";LAYER_CHANGE\n;Z:1\nM204 S500\nG1 X30 Y0 F60000\n"
-              ";TYPE:Inner wall\n;BECKHOFF_UNRETRACT:0.892857143,0\nG1 X31.2 E1.12 F600\n;BECKHOFF_UNRETRACT_END\nG1 X40 E0.88 F1500\n; end\nM2");
+              ";TYPE:Inner wall\n;BECKHOFF_UNRETRACT:0.892857143\nG1 X31.2 E1.12 F600\n;BECKHOFF_UNRETRACT_END\nG1 X40 E0.88 F1500\n; end\nM2");
     }
 }
 
-TEST_CASE("The filament of a line whose end retracts comes with the next unretraction", "[BeckhoffCode]")
+TEST_CASE("A line whose end retracts has less filament and the next one its own", "[BeckhoffCode]")
 {
     // The retraction takes the last 1 of 10 mm, 0.2 mm of filament.
     BeckhoffRetraction retraction = timed_retraction();
     retraction.retract_offset     = -1.;
     const std::string gcode = "M83\nG1 X0 Y0 F6000\nG1 X10 E2 F1200\nG1 E-1 F6000\nG1 X30\nG1 E1\nG1 X40 E2 F1200\n";
-    SECTION("moving on the line, which keeps its own filament") {
-        CHECK(retract_moving(gcode, retraction).find("G1 X30 F6000\n;BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X31.2 E1.44 F600\n"
-                                                     ";BECKHOFF_UNRETRACT_END\nG1 X40 E1.76 F1200\n") != std::string::npos);
-    }
-    SECTION("moving behind the start of the line, whose filament comes with it too") {
-        retraction.unretract_offset = 0.5;
-        CHECK(retract_moving(gcode, retraction).find("G1 X30.5 F1200\n;BECKHOFF_UNRETRACT:0.649350649,0.194805195\nG1 X31.7 E1.54 F600\n"
-                                                     ";BECKHOFF_UNRETRACT_END\nG1 X40 E1.66 F1200\n") != std::string::npos);
+    SECTION("moving on the line") {
+        CHECK(retract_moving(gcode, retraction) ==
+              "M83\nG1 X0 Y0 F6000\nG1 X9 E1.8 F1200\n;BECKHOFF_RETRACT_START\nG1 X10 E-0.83333333 F600\nG1 X10.2 E-0.16666667\n"
+              ";BECKHOFF_RETRACT_END\nG1 X30 F6000\n;BECKHOFF_UNRETRACT:0.806451613\nG1 X31.2 E1.24 F600\n;BECKHOFF_UNRETRACT_END\n"
+              "G1 X40 E1.76 F1200\n");
     }
     SECTION("standing") {
         retraction.unretract_time = 0.;
-        CHECK(retract_moving(gcode, retraction).find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 E1.2\n;BECKHOFF_UNRETRACT_END\n") !=
-              std::string::npos);
+        CHECK(retract_moving(gcode, retraction).find("G1 X30 F6000\nG1 E1\nG1 X40 E2 F1200\n") != std::string::npos);
     }
     SECTION("moving across the start of the line") {
         // 0.6 mm in the travel and 0.6 mm on the line, which has 0.12 mm of filament there.
         retraction.unretract_offset = -0.6;
         const std::string out       = retract_moving(gcode, retraction);
-        CHECK(out.find(";BECKHOFF_UNRETRACT:0.833333333,0.166666667\nG1 X30 E0.6 F600\n") != std::string::npos);
-        CHECK(out.find(";BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X30.6 E0.72\n;BECKHOFF_UNRETRACT_END\nG1 X40 E1.88 F1200\n") !=
-              std::string::npos);
+        CHECK(out.find(";BECKHOFF_UNRETRACT:1\nG1 X30 E0.5 F600\n;BECKHOFF_UNRETRACT:0.806451613\nG1 X30.6 E0.62\n;BECKHOFF_UNRETRACT_END\n"
+                       "G1 X40 E1.88 F1200\n") != std::string::npos);
     }
-    SECTION("absolute E ends where the G-code has it") {
+    SECTION("absolute E follows until it is set again") {
         const std::string absolute = "M82\nG1 X0 Y0 F6000\nG1 X10 E2 F1200\nG1 E1 F6000\nG1 X30\nG1 E2\nG1 X40 E4 F1200\nG92 E0\nG1 X50 E2\n";
-        const std::string out      = retract_moving(absolute, retraction);
-        CHECK(out == "M82\nG1 X0 Y0 F6000\nG1 X9 E1.8 F1200\n;BECKHOFF_RETRACT_START\nG1 X10 E0.96666667 F600\nG1 X10.2 E0.8\n;BECKHOFF_RETRACT_END\n"
-                     "G1 X30 F6000\n;BECKHOFF_UNRETRACT:0.694444444,0.138888889\nG1 X31.2 E2.24 F600\n;BECKHOFF_UNRETRACT_END\n"
-                     "G1 X40 E4 F1200\nG92 E0\nG1 X50 E2\n");
+        CHECK(retract_moving(absolute, retraction) ==
+              "M82\nG1 X0 Y0 F6000\nG1 X9 E1.8 F1200\n;BECKHOFF_RETRACT_START\nG1 X10 E0.96666667 F600\nG1 X10.2 E0.8\n;BECKHOFF_RETRACT_END\n"
+              "G1 X30 F6000\n;BECKHOFF_UNRETRACT:0.806451613\nG1 X31.2 E2.04 F600\n;BECKHOFF_UNRETRACT_END\n"
+              "G1 X40 E3.8 F1200\nG92 E0\nG1 X50 E2\n");
     }
 }
 

@@ -1,11 +1,15 @@
 #include "NozzleTrack.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 #include "../libslic3r.h"
 
 namespace Slic3r {
+
+// Rounding of heights that are the same, in mm.
+static constexpr double height_tolerance = 0.005;
 
 static double segment_length(const Point3 &a, const Point3 &b) { return unscaled((b.to_point() - a.to_point()).cast<double>().norm()); }
 
@@ -69,6 +73,24 @@ void NozzleTrack::continue_with(const NozzleTrack &previous, double max_gap)
         if (next != m_points.back())
             m_points.push_back(next);
     }
+}
+
+void NozzleTrack::lead_in(const NozzleTrack &ahead)
+{
+    if (ahead.empty())
+        return;
+    Points3 points(ahead.m_points.rbegin(), ahead.m_points.rend());
+    if (!m_points.empty())
+        points.insert(points.end(), m_points.begin() + (points.back().to_point() == m_points.front().to_point() ? 1 : 0), m_points.end());
+    m_points = std::move(points);
+}
+
+double NozzleTrack::level_length() const
+{
+    double length = 0.;
+    for (size_t i = 0; i + 1 < m_points.size() && std::abs(unscaled<double>(m_points[i + 1].z())) <= height_tolerance; ++i)
+        length += segment_length(m_points[i], m_points[i + 1]);
+    return length;
 }
 
 void NozzleTrack::append(const ExtrusionPaths &paths, bool reverse, coord_t flat_z)
@@ -167,17 +189,15 @@ void NozzleTrack::advance(double length)
 
 void NozzleTrack::clip_below_line(double level, double slope)
 {
-    // Rounding of heights that are the same.
-    constexpr double tolerance = 0.005;
-    double           position  = 0.;
-    if (!m_points.empty() && unscaled<double>(m_points.front().z()) > tolerance)
+    double position = 0.;
+    if (!m_points.empty() && unscaled<double>(m_points.front().z()) > height_tolerance)
         m_points.clear();
     for (size_t i = 0; i + 1 < m_points.size(); ++i) {
         const double segment = segment_length(m_points[i], m_points[i + 1]);
         const double from_z = unscaled<double>(m_points[i].z()), to_z = unscaled<double>(m_points[i + 1].z());
         // The line is straight and the nozzle's path only bends up, so the line crosses it once.
         const auto   above = [&](double t) {
-            return from_z + t * (to_z - from_z) > std::max(0., position + t * segment - level) * slope + tolerance;
+            return from_z + t * (to_z - from_z) > std::max(0., position + t * segment - level) * slope + height_tolerance;
         };
         if (above(1.)) {
             double lo = 0., hi = 1.;

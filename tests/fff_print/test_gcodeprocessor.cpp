@@ -1403,11 +1403,10 @@ TEST_CASE("A retraction that travels takes exactly its length over F and uses no
     processor.initialize("stream.gcode");
     processor.initialize_result_moves();
     processor.apply_config(config);
-    // 1.2 mm in 120 ms each. The retraction took the last 0.2 mm of filament of the line in front of it, and the
-    // unretraction ends on the next line with 0.1 mm of filament that is the line's own.
+    // 1.2 mm in 120 ms each. The unretraction ends on the next line with 0.25 mm of filament that is the line's own.
     processor.process_buffer("M83\nG90\n;TYPE:Inner wall\n;HEIGHT:0.2\nG1 X10 Y10 Z0.2 F12000\nG1 X50 E2 F3000\n;BECKHOFF_RETRACT_START\n"
                              "G1 X50 Y11.2 E-1 F600\n;BECKHOFF_RETRACT_END\nG1 X50 Y48.8 F12000\n"
-                             ";BECKHOFF_UNRETRACT:0.75,0.15\nG1 X50 Y50 E1 F600\n;BECKHOFF_UNRETRACT_END\nG1 X10 E2 F3000\n");
+                             ";BECKHOFF_UNRETRACT:0.75\nG1 X50 Y50 E1 F600\n;BECKHOFF_UNRETRACT_END\nG1 X10 E2 F3000\n");
     processor.finalize(false);
     const std::vector<GCodeProcessorResult::MoveVertex> &moves = processor.result().moves;
 
@@ -1427,7 +1426,7 @@ TEST_CASE("A retraction that travels takes exactly its length over F and uses no
     CHECK_THAT(retraction.time[0], Catch::Matchers::WithinAbs(0.12, 1e-4));
     CHECK_THAT(unretraction.time[0], Catch::Matchers::WithinAbs(0.12, 1e-4));
 
-    // 2 + 2 mm of the lines, 0.15 + 0.1 mm of the unretraction.
+    // 2 + 2 mm of the lines and what the unretraction brings of its own.
     double used = 0.;
     for (const auto &[extruder, volume] : processor.result().print_statistics.total_volumes_per_extruder)
         used += volume;
@@ -1478,8 +1477,9 @@ static std::string beckhoff_slice(std::initializer_list<ConfigBase::SetDeseriali
     Model model;
     Test::init_print({ make_cube(20, 20, 2) }, print, model, config);
     const std::string gcode = Test::gcode(print, &result);
-    // The options at the end of the file name every value.
-    return gcode.substr(0, gcode.find("; CONFIG_BLOCK_START"));
+    // Without the options, which name every value.
+    const size_t options_end = gcode.find("; CONFIG_BLOCK_END");
+    return gcode.substr(0, gcode.find("; CONFIG_BLOCK_START")) + (options_end == std::string::npos ? std::string() : gcode.substr(options_end));
 }
 
 static double used_volume(const GCodeProcessorResult &result)
@@ -1523,7 +1523,13 @@ TEST_CASE("A Beckhoffcode print retracts and unretracts in the set time", "[GCod
     CHECK(std::count_if(retractions.begin(), retractions.end(), [](double ms) { return std::abs(ms - 120.) < 0.3; }) >= int(retractions.size()) - 1);
     CHECK(std::count_if(unretractions.begin(), unretractions.end(), [](double ms) { return std::abs(ms - 120.) < 0.3; }) >= int(unretractions.size()) - 1);
 
-    CHECK_THAT(used_volume(moving), Catch::Matchers::WithinRel(used_volume(standing), 1e-4));
+    if (offset == 0.)
+        CHECK_THAT(used_volume(moving), Catch::Matchers::WithinRel(used_volume(standing), 1e-4));
+    // An offset makes the lines longer or shorter. The file states the same amount as the preview.
+    const std::string stated = "; filament used [mm] = ";
+    const size_t      at     = gcode.find(stated);
+    REQUIRE(at != std::string::npos);
+    CHECK_THAT(std::stod(gcode.substr(at + stated.size())) * PI * 0.25 * 1.75 * 1.75, Catch::Matchers::WithinRel(used_volume(moving), 2e-4));
 
     // The preview shows each unretraction as a path of its own, as long as the option says.
     CHECK(std::none_of(standing.moves.begin(), standing.moves.end(), [](const auto &move) { return move.unretracts; }));
@@ -1663,6 +1669,54 @@ TEST_CASE("A moving retraction keeps its length on the printed line at every off
                                                    [&line_start](const Vec3d &point) { return (point - line_start).norm() < 0.005; });
         CHECK(passes_line_start == (unretract_offset <= 0.));
     }
+}
+
+TEST_CASE("The offsets of a moving retraction change the lines and add no travel", "[GCodeProcessor][Beckhoff]")
+{
+    struct Measured { double wall { 0. }, travel { 0. }; size_t seams { 0 }, retractions { 0 }, unretractions { 0 }; };
+    const auto measure = [](double retract_offset, double unretract_offset) {
+        GCodeProcessorResult result;
+        const std::string    gcode = beckhoff_slice({{"beckhoff_retract_time", 120}, {"beckhoff_wipe_length", 1}, {"beckhoff_unretract_time", 120},
+                                                     {"beckhoff_unretract_length", 1}, {"beckhoff_retract_offset", retract_offset},
+                                                     {"beckhoff_unretract_offset", unretract_offset}, {"wall_loops", 1}, {"top_shell_layers", 0},
+                                                     {"bottom_shell_layers", 0}, {"sparse_infill_density", "0%"}, {"skirt_loops", 0},
+                                                     {"z_hop", 0}, {"seam_position", "back"}}, result);
+        CHECK(gcode.find("BECKHOFF_OFFSET") == std::string::npos);
+        Measured measured;
+        double   travels = 0.;
+        for (const GCodeProcessorResult::MoveVertex &move : result.moves) {
+            if (move.internal_only)
+                continue;
+            if (move.type == EMoveType::Travel && !move.unretracts)
+                travels += move.travel_dist;
+            if (move.type == EMoveType::Extrude && move.extrusion_role == erExternalPerimeter)
+                measured.wall += move.travel_dist;
+            // The first travel comes from wherever the start G-code left the nozzle.
+            else if (move.type == EMoveType::Travel && !move.unretracts && measured.retractions > 0)
+                measured.travel += move.travel_dist;
+            measured.seams += move.type == EMoveType::Seam;
+            // The marker does not count the line it stands on.
+            CHECK((move.type != EMoveType::Seam || move.travel_dist < 1.01f));
+            measured.retractions += move.type == EMoveType::Retract;
+            measured.unretractions += move.type == EMoveType::Unretract;
+        }
+        // The legend counts an unretraction in front of a line once, and not as a travel.
+        CHECK_THAT(double(result.print_statistics.total_travel_distance), Catch::Matchers::WithinRel(travels, 1e-3));
+        return measured;
+    };
+    const Measured centred = measure(0., 0.);
+    REQUIRE(centred.seams == 10);
+    const auto [retract_offset, unretract_offset] = GENERATE(table<double, double>({ { 2., 0. }, { -0.5, 0. }, { -3., 0. }, { 0., 2. }, { 0., -0.5 }, { 0., -3. }, { 2., 2. }, { 2., -3. } }));
+    CAPTURE(retract_offset, unretract_offset);
+    const Measured moved = measure(retract_offset, unretract_offset);
+    CHECK(moved.seams == centred.seams);
+    CHECK(moved.retractions == centred.retractions);
+    CHECK(moved.unretractions == centred.unretractions);
+    // An unretraction in front of a line is no line, up to its length.
+    const double at_start = unretract_offset > 0. ? -unretract_offset : std::max(0., -unretract_offset - 1.);
+    CHECK_THAT(moved.wall - centred.wall, Catch::Matchers::WithinAbs(10. * (retract_offset + at_start), 0.05));
+    // Where the lines end and start moves by no more than the offsets, and so does the way between them.
+    CHECK(std::abs(moved.travel - centred.travel) <= 9. * (std::abs(retract_offset) + std::abs(unretract_offset)) + 0.05);
 }
 
 TEST_CASE("The general retraction options change nothing in a Beckhoffcode print", "[GCodeProcessor][Beckhoff]")

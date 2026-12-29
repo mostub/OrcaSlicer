@@ -54,6 +54,8 @@ public:
     double extruded_volume() const;
     // Used filament length in mm.
     double used_filament() const;
+    // Filament that a later filter adds to the G-code or takes out of it, for the statistics alone.
+    void   count_filament(double dE) { m_absolute_E += dE; }
     
     // Getters for the PlaceholderParser.
     // Get current extruder position. Only applicable with absolute extruder addressing.

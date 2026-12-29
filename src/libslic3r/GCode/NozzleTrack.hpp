@@ -31,6 +31,10 @@ public:
     void translate(const Point &by);
     // Goes on over the line printed right before, whose track starts at most `max_gap` mm from where this one ends.
     void continue_with(const NozzleTrack &previous, double max_gap = 0.);
+    // Comes over the line in front of it: `ahead` leads away from the same point, back over that line.
+    void lead_in(const NozzleTrack &ahead);
+    // How far the track stays at the height of its start, in mm.
+    double level_length() const;
     // Leads from the nozzle to the first point.
     void start_at(const Point &point);
     // Makes the track at least `length` mm long without leaving the line: once more around a closed wall, else back and forth.

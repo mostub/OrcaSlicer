@@ -447,11 +447,96 @@ TEST_CASE("A moving unretraction starts at the height of the line behind a desce
         CAPTURE(slope.back().to);
         CHECK_THAT(height_of(slope), WithinAbs(hop, 0.002));
     }
-    // In front of the line or at its start the descent ends where the unretraction begins, else at the start of the line.
+    // The descent ends where the unretraction begins, also where the offset moves the start of the line.
     size_t behind = 0;
     for (const double distance : distances)
-        if (std::abs(distance - std::max(0., offset)) < 0.005)
+        if (std::abs(distance) < 0.005)
             ++behind;
     CAPTURE(distances);
     CHECK(behind == slopes.size());
+}
+
+TEST_CASE("The last moving retraction is followed by the lift along the line too", "[LiftAlongLine][Beckhoff]")
+{
+    const double offset = GENERATE(-2., 0., 2.);
+    const int    follow = GENERATE(0, 1);
+    CAPTURE(offset, follow);
+    const std::string gcode = slice_lifts({ { "gcode_flavor", "beckhoffcode" }, { "z_hop_follow_path", follow }, { "beckhoff_retract_time", 120 },
+                                            { "beckhoff_wipe_length", 1 }, { "beckhoff_retract_offset", offset },
+                                            { "machine_end_gcode", "; end at {layer_z}\nG1 E-1 F2100\nG1 Z40 F720\nG1 X0 Y105 F3000" } });
+    const size_t end = gcode.find("; end at ");
+    REQUIRE(end != std::string::npos);
+    // The end G-code gets the height of the last layer, not that of the lift.
+    CHECK(gcode.compare(end, 13, "; end at 2\nG1", 13) == 0);
+    const size_t last = gcode.rfind(";BECKHOFF_RETRACT_START");
+    REQUIRE(last < end);
+    double      retracted = 0., risen = 0., way = 0.;
+    GCodeReader reader;
+    bool        reached = false, inside = false;
+    size_t      count = 0;
+    const size_t windows = [&gcode] {
+        size_t n = 0;
+        for (size_t at = gcode.find(";BECKHOFF_RETRACT_START"); at != std::string::npos; at = gcode.find(";BECKHOFF_RETRACT_START", at + 1))
+            ++n;
+        return n;
+    }();
+    reader.parse_buffer(gcode.substr(0, end), [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().find("BECKHOFF_RETRACT_START") != std::string::npos)
+            inside = reached = ++count == windows;
+        else if (line.raw().find("BECKHOFF_RETRACT_END") != std::string::npos)
+            inside = false;
+        else if (reached && line.cmd_is("G1")) {
+            (inside ? retracted : way) += line.dist_XY(self);
+            risen += line.dist_Z(self);
+        }
+    });
+    CHECK_THAT(retracted, WithinAbs(1., 0.005));
+    CHECK_THAT(risen, WithinAbs(follow ? hop : 0., 0.002));
+    CHECK_THAT(way, WithinAbs(follow ? hop / std::tan(Geometry::deg2rad(10.)) : 0., 0.02));
+}
+
+TEST_CASE("No retraction of the slicer stands still at the end of an object or in front of a tool change", "[LiftAlongLine][Beckhoff]")
+{
+    const std::string at      = GENERATE("object", "tool");
+    const double      offset  = GENERATE(-2., 0., 2.);
+    const bool        by_tool = at == "tool";
+    CAPTURE(at, offset);
+    DynamicPrintConfig config = by_tool ? Test::multifilament_config(2, { { "outer_wall_filament_id", 1 }, { "inner_wall_filament_id", 1 },
+                                                                          { "sparse_infill_filament_id", 2 }, { "sparse_infill_density", "20%" } }) :
+                                          DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "beckhoffcode" }, { "use_relative_e_distances", 1 }, { "layer_height", layer_height },
+                                    { "initial_layer_print_height", layer_height }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 0 },
+                                    { "skirt_loops", 0 }, { "enable_prime_tower", 0 }, { "z_hop_types", "Slope Lift" }, { "z_hop_follow_path", 1 },
+                                    { "retract_when_changing_layer", 1 }, { "beckhoff_retract_time", 120 }, { "beckhoff_wipe_length", 1 },
+                                    { "beckhoff_retract_offset", offset }, { "machine_start_gcode", "" }, { "machine_end_gcode", "" } });
+    if (!by_tool)
+        config.set_deserialize_strict({ { "print_sequence", "by object" }, { "sparse_infill_density", "0%" } });
+    const std::string gcode = by_tool ? Test::slice({ make_cube(20, 20, 2) }, config) : Test::slice({ make_cube(20, 20, 2), make_cube(20, 20, 2) }, config);
+
+    size_t              standing = 0, tools = 0;
+    std::vector<double> lengths;
+    bool                inside = false, printed = false;
+    GCodeReader         reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.raw().find("BECKHOFF_RETRACT_START") != std::string::npos) {
+            lengths.push_back(0.);
+            inside = true;
+        } else if (line.raw().find("BECKHOFF_RETRACT_END") != std::string::npos)
+            inside = false;
+        tools += line.cmd_is("T0") || line.cmd_is("T1");
+        if (!line.cmd_is("G1"))
+            return;
+        printed |= line.extruding(self) && line.dist_XY(self) > 0.;
+        if (inside)
+            lengths.back() += line.dist_XY(self);
+        else if (printed && line.dist_E(self) < -1e-6)
+            ++standing;
+    });
+    CHECK(gcode.find("BECKHOFF_OFFSET") == std::string::npos);
+    CHECK(standing == 0);
+    CHECK((tools > 10) == by_tool);
+    REQUIRE(lengths.size() > 10);
+    // The first retraction has no line in front of it.
+    for (size_t i = 1; i < lengths.size(); ++i)
+        CHECK_THAT(lengths[i], WithinAbs(1., 0.005));
 }

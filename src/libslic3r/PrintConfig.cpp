@@ -5029,9 +5029,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("beckhoff_retract_offset", coFloat);
     def->label = L("Retraction offset");
     def->category = L("Extruder");
-    def->tooltip = L("Moves the start of the retraction, when the retraction time is above 0. Negative: it starts this far before the end of "
-                     "the line, which gets no material from there on. Positive: the nozzle follows the printed line this far beyond its end and retracts from there on.\n\n"
-                     "At most half of the line is used.");
+    def->tooltip = L("Moves the end of the line, where the retraction starts, when the retraction time is above 0. Negative: the line ends "
+                     "this much earlier, by at most half of its length. Positive: a closed wall is printed this much further, over its own start and "
+                     "at most once around.\n\n"
+                     "Any other line does not get longer, as there is nothing behind its end to go on over.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = -1000;
     def->max = 1000;
@@ -5068,8 +5069,9 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Unretraction offset");
     def->category = L("Extruder");
     def->tooltip = L("Moves the start of the unretraction, when the unretraction time is above 0. At 0 it starts with the line. Negative: "
-                     "it starts this far before the line, on the path of the line. Positive: it starts this far behind the start of the line, "
-                     "which gets no material up to there.");
+                     "it starts this far before the line, on the path of the line. Positive: the line and the unretraction start this much later.\n\n"
+                     "If the unretraction ends before the line, a closed wall is printed from there on. Before any other line it starts at most "
+                     "its own length earlier.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = -1000;
     def->max = 1000;

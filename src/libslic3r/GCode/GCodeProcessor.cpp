@@ -3822,6 +3822,8 @@ void GCodeProcessor::reset()
     m_klipper_gcode_states.clear();
     m_wiping = false;
     m_timed_retraction = {};
+    m_seam_start.reset();
+    m_behind_line_end = false;
     m_flushing = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
@@ -4537,12 +4539,36 @@ bool GCodeProcessor::process_beckhoff_retraction_tag(const std::string_view comm
         return true;
     }
     if (boost::starts_with(comment, BeckhoffRetractionFilter::unretract_tag)) {
-        const std::string_view shares = comment.substr(BeckhoffRetractionFilter::unretract_tag.size());
-        const size_t           comma  = shares.find(',');
-        TimedRetraction        unretraction { EMoveType::Unretract };
-        if (comma != std::string_view::npos && BeckhoffCodeText::parse_number(shares.substr(0, comma), unretraction.refill) &&
-            BeckhoffCodeText::parse_number(shares.substr(comma + 1), unretraction.displaced))
+        TimedRetraction unretraction { EMoveType::Unretract };
+        if (BeckhoffCodeText::parse_number(comment.substr(BeckhoffRetractionFilter::unretract_tag.size()), unretraction.refill))
             m_timed_retraction = unretraction;
+        return true;
+    }
+    const auto point_of = [comment](std::string_view tag) -> std::optional<Vec2f> {
+        const std::string_view point = comment.substr(tag.size());
+        const size_t           comma = point.find(',');
+        double                 x = 0., y = 0.;
+        if (comma == std::string_view::npos || !BeckhoffCodeText::parse_number(point.substr(0, comma), x) ||
+            !BeckhoffCodeText::parse_number(point.substr(comma + 1), y))
+            return std::nullopt;
+        return Vec2f(float(x), float(y));
+    };
+    if (boost::starts_with(comment, BeckhoffRetractionFilter::line_start_tag)) {
+        m_seam_start = point_of(BeckhoffRetractionFilter::line_start_tag);
+        return true;
+    }
+    if (boost::starts_with(comment, BeckhoffRetractionFilter::line_end_tag)) {
+        const std::optional<Vec3f> first = m_seams_detector.get_first_vertex();
+        const std::optional<Vec2f> end   = point_of(BeckhoffRetractionFilter::line_end_tag);
+        if (m_seams_detector.is_active() && first.has_value() && end.has_value()) {
+            // Its marker has no length, the last move of the line is already stored.
+            const float travel_dist = std::exchange(m_travel_dist, 0.f);
+            store_seam(Vec3f(end->x(), end->y(), first->z()), *first);
+            m_travel_dist = travel_dist;
+            m_seams_detector.activate(false);
+            m_outer_overhang_candidate = false;
+        }
+        m_behind_line_end = true;
         return true;
     }
     if (comment == BeckhoffRetractionFilter::unretract_end_tag) {
@@ -4557,6 +4583,21 @@ bool GCodeProcessor::process_beckhoff_retraction_tag(const std::string_view comm
         return true;
     }
     return false;
+}
+
+bool GCodeProcessor::store_seam(const Vec3f &end, const Vec3f &start)
+{
+    // the threshold value = 0.0625f == 0.25 * 0.25 is arbitrary, we may find some smarter condition later
+    if ((end - start).squaredNorm() >= 0.0625f)
+        return false;
+    const AxisCoords end_position = m_end_position;
+    const Vec3f      seam         = 0.5f * (end + start) + m_z_offset * Vec3f::UnitZ();
+    m_end_position[X] = seam.x();
+    m_end_position[Y] = seam.y();
+    m_end_position[Z] = seam.z();
+    store_move_vertex(EMoveType::Seam);
+    m_end_position = end_position;
+    return true;
 }
 
 void GCodeProcessor::store_retraction_marker(EMoveType type)
@@ -5909,6 +5950,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
     }
     const bool external_for_seam = wall_role() == erExternalPerimeter ||
                                    (wall_role() == erOverhangPerimeter && m_outer_overhang_candidate);
+    // 3DKG: the seam stays where it is when an offset moves the start of the wall.
+    const auto line_start = [this](const Vec3f &pos) { return m_seam_start ? Vec3f(m_seam_start->x(), m_seam_start->y(), pos.z()) : pos; };
 
     if (m_seams_detector.is_active()) {
         // check for seam starting vertex
@@ -5916,7 +5959,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
             //BBS: m_result.moves.back().position has plate offset, must minus plate offset before calculate the real seam position
             const Vec3f new_pos = m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset;
             if (!m_seams_detector.has_first_vertex()) {
-                m_seams_detector.set_first_vertex(new_pos);
+                m_seams_detector.set_first_vertex(line_start(new_pos));
             } else if (m_detect_layer_based_on_tag) {
             // We may have sloped loop, drop any previous start pos if we have z increment
             const std::optional<Vec3f> first_vertex = m_seams_detector.get_first_vertex();
@@ -5927,35 +5970,24 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         }
         // check for seam ending vertex and store the resulting move
         else if ((type != EMoveType::Extrude || (wall_role() != erExternalPerimeter && wall_role() != erOverhangPerimeter)) && m_seams_detector.has_first_vertex()) {
-            auto set_end_position = [this](const Vec3f& pos) {
-                m_end_position[X] = pos.x(); m_end_position[Y] = pos.y(); m_end_position[Z] = pos.z();
-            };
-
-            const Vec3f curr_pos(m_end_position[X], m_end_position[Y], m_end_position[Z]);
             //BBS: m_result.moves.back().position has plate offset, must minus plate offset before calculate the real seam position
             const Vec3f new_pos = m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset;
             const std::optional<Vec3f> first_vertex = m_seams_detector.get_first_vertex();
-            bool                       end_of_wall  = true;
-            // the threshold value = 0.0625f == 0.25 * 0.25 is arbitrary, we may find some smarter condition later
-
-            if ((new_pos - *first_vertex).squaredNorm() < 0.0625f) {
-                set_end_position(0.5f * (new_pos + *first_vertex) + m_z_offset * Vec3f::UnitZ());
-                store_move_vertex(EMoveType::Seam);
-                set_end_position(curr_pos);
-            } else if (m_timed_retraction.type == EMoveType::Retract)
-                // The retraction took the end of the wall: the seam is where the wall would have ended.
-                end_of_wall = false;
-
-            if (end_of_wall) {
+            // Where a retraction took the end of the wall, the seam is where the wall would have ended.
+            if (store_seam(new_pos, *first_vertex) || m_timed_retraction.type != EMoveType::Retract) {
                 m_seams_detector.activate(false);
                 m_outer_overhang_candidate = false;
             }
         }
     }
-    else if (type == EMoveType::Extrude && external_for_seam) {
+    else if (type == EMoveType::Extrude && external_for_seam && !m_behind_line_end) {
         m_seams_detector.activate(true);
-        m_seams_detector.set_first_vertex(m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset);
+        m_seams_detector.set_first_vertex(line_start(m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset));
     }
+    if (type == EMoveType::Extrude)
+        m_seam_start.reset();
+    else
+        m_behind_line_end = false;
 
     if (m_timed_retraction.type == EMoveType::Unretract)
         add_object_mass(filament_id, area_filament_cross_section * delta_pos[E] * float(1. - m_timed_retraction.refill));
@@ -7865,7 +7897,8 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         m_line_id + 1 :
         ((type == EMoveType::Seam) ? m_last_line_id : m_line_id);
 
-    if (type == EMoveType::Travel) {
+    // 3DKG: an unretraction in front of a line has a length of its own.
+    if (type == EMoveType::Travel && m_timed_retraction.type != EMoveType::Unretract) {
         m_result.print_statistics.total_travel_moves++;
         m_result.print_statistics.total_travel_distance += m_travel_dist;
     }

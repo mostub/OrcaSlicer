@@ -27,19 +27,20 @@ struct BeckhoffRetraction
 
     double retract_time { 0 };
     double wipe_length { 0 };
-    double retract_offset { 0 };   // start of the retraction from the end of the line, negative is on the line
+    double retract_offset { 0 };   // the line ends this much later, or earlier where negative, and the retraction starts there
     double unretract_time { 0 };
     double unretract_length { 0 };
-    double unretract_offset { 0 }; // start of the unretraction from the start of the next line, positive is on the line
+    double unretract_offset { 0 }; // start of the unretraction from the start of the next line, which starts later where positive
     double max_speed { 0 };        // travel speed; 0 is no limit
 
     bool enabled() const { return retract_time > 0 || unretract_time > 0; }
     bool unretracts_moving() const { return unretract_time > 0 && unretract_length > 0; }
 
-    // How far the nozzle follows the printed line behind its end: up to the end of the retraction.
+    // How far the retraction reaches beyond the end of the line.
     double wipe_distance() const;
-    // The same behind a line of this length. A short line leaves less room for the start of the retraction on it.
-    double wipe_distance(double line_length) const;
+    // Start of the retraction from the end of a line of this length, 0 or negative. It takes at most half of the line and not the
+    // first `unretracted` mm, which the unretraction took.
+    double retract_begin(double line_length, double unretracted) const;
     // How far the unretraction may reach into a line, which keeps its end for its own retraction.
     double unretract_limit(double line_length) const;
     // Start of the unretraction from the start of the line, negative in front of it. A line too short for it moves it back.
@@ -66,10 +67,28 @@ public:
     // Comments, without the ';'. The next moves up to retract_end_tag retract.
     static constexpr std::string_view retract_start_tag { "BECKHOFF_RETRACT_START" };
     static constexpr std::string_view retract_end_tag { "BECKHOFF_RETRACT_END" };
-    // "BECKHOFF_UNRETRACT:<refill>,<displaced>": the next move unretracts. Of its filament, the share <refill> only fills the
-    // nozzle again and the share <displaced> belongs to a line whose end the retraction took. The rest is the line it is on.
+    // "BECKHOFF_UNRETRACT:<refill>": the next move unretracts. Of its filament, the share <refill> only fills the nozzle again.
+    // The rest is the line it is on.
     static constexpr std::string_view unretract_tag { "BECKHOFF_UNRETRACT:" };
     static constexpr std::string_view unretract_end_tag { "BECKHOFF_UNRETRACT_END" };
+    // "BECKHOFF_LINE_START:<x>,<y>" and "BECKHOFF_LINE_END:<x>,<y>": where a line that an offset made longer or shorter would
+    // start or end without it, which is where its seam is. In front of its first move, and behind its last one or in front of
+    // the part it is longer by.
+    static constexpr std::string_view line_start_tag { "BECKHOFF_LINE_START:" };
+    static constexpr std::string_view line_end_tag { "BECKHOFF_LINE_END:" };
+
+    // Where the offsets move an end of a line. The slicer leads the nozzle there and marks the move with offset_tag(), a line of
+    // its own in front of it, which the filter takes out.
+    enum class LineOffset {
+        None,
+        ExtendEnd,   // the move belongs to the line in front of the travel
+        CutEnd,      // the line ends `cut` mm earlier, where the move leads to; the move is left out
+        ExtendStart, // the move belongs to the line behind the travel
+        CutStart     // the line starts `cut` mm later, where the move starts; the move is left out
+    };
+    static std::string offset_tag(LineOffset offset, double cut = 0.);
+    // Behind the retraction of a tool change. What follows it is no longer the slicer's own.
+    static std::string tool_change_tag();
 
     explicit BeckhoffRetractionFilter(const BeckhoffRetraction &retraction);
     ~BeckhoffRetractionFilter();

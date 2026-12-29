@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,12 @@ constexpr double e_epsilon   = 1e-9;
 constexpr double min_length  = 1e-6;  // mm, a shorter move stands still
 constexpr double snap_length = 0.002; // mm, a split this close to the end of a move is made at that end
 constexpr double level_snap  = 0.02;  // mm, the rounding of a wipe or an approach of many short moves
+
+constexpr std::string_view                offset_tag_start { "BECKHOFF_OFFSET:" };
+constexpr std::string_view                tool_change_name { "TOOL_CHANGE" };
+constexpr std::array<std::string_view, 5> offset_names { "", "EXTEND_END", "CUT_END", "EXTEND_START", "CUT_START" };
+
+using LineOffset = BeckhoffRetractionFilter::LineOffset;
 
 // What a move does along the path the nozzle takes.
 enum class Direction { None, Extrude, Retract };
@@ -50,6 +57,10 @@ struct Move
     double                e { 0 };                      // mm of filament
     double                input_e { 0 };                // the same in the input
     double                input_word { 0 };             // E word of the input
+    LineOffset            offset { LineOffset::None };
+    double                cut { 0 };                    // mm, see LineOffset
+    double                flow { 0 };                   // E per mm of the input
+    double                input_f { 0 };                // mm/min of the input
 
     bool is_other() const { return command.empty(); }
     bool is_piece() const { return !is_other() && line.empty(); }
@@ -171,8 +182,11 @@ private:
     void process_line(std::string raw)
     {
         const size_t comment = raw.find(';');
-        if (comment != std::string::npos && raw.find_first_not_of(" \t") == comment)
+        if (comment != std::string::npos && raw.find_first_not_of(" \t") == comment) {
+            if (process_offset_tag(std::string_view(raw).substr(comment + 1)))
+                return;
             process_comment(std::string_view(raw).substr(comment + 1));
+        }
 
         std::string_view code = std::string_view(raw).substr(0, comment);
         if (!code.empty() && code.back() == '\r')
@@ -187,12 +201,35 @@ private:
                 parse_state(tokens);
         }
         move.line = std::move(raw);
+        if (!move.is_other())
+            std::tie(move.offset, move.cut) = std::exchange(m_next_offset, {});
         if (m_untouched || (move.is_other() && m_line.empty() && m_travel.empty() && m_next_line.empty()))
             write(move);
         else if (move.is_other())
             (m_in_travel ? m_travel : m_next_line).push_back(std::move(move));
         else
             add(std::move(move));
+    }
+
+    bool process_offset_tag(std::string_view comment)
+    {
+        if (comment.substr(0, offset_tag_start.size()) != offset_tag_start)
+            return false;
+        comment.remove_prefix(offset_tag_start.size());
+        comment = comment.substr(0, comment.find('\r'));
+        if (comment == tool_change_name) {
+            // The retraction is complete; the unretraction behind the tool change stands still.
+            if (!m_untouched && m_in_travel)
+                finish_travel();
+            return true;
+        }
+        const size_t colon = comment.find(':');
+        double       cut   = 0.;
+        if (colon != std::string_view::npos)
+            parse_number(comment.substr(colon + 1), cut);
+        const auto name = std::find(offset_names.begin(), offset_names.end(), comment.substr(0, colon));
+        m_next_offset   = { name == offset_names.end() ? LineOffset::None : LineOffset(name - offset_names.begin()), cut };
+        return true;
     }
 
     // Custom G-code and the prime tower keep their standing retractions.
@@ -292,7 +329,9 @@ private:
             move.sweep = sweep;
             flat       = std::hypot(i, j) * std::abs(sweep);
         }
-        move.length = std::hypot(flat, dz);
+        move.length  = std::hypot(flat, dz);
+        move.flow    = move.stands() ? 0. : move.e / move.length;
+        move.input_f = m_f;
     }
 
     // Collects a line, the travel after it and the next line; the travel is written once the next line is complete, since
@@ -334,6 +373,7 @@ private:
     void finish_travel()
     {
         m_next_unretracted = 0.;
+        apply_offsets();
         if (!m_tool_change)
             place_windows();
         m_tool_change      = false;
@@ -342,6 +382,98 @@ private:
         write(m_travel);
         m_line.clear();
         m_travel.clear();
+    }
+
+    // Takes the moves marked this way out of the travel.
+    std::vector<Move> take(LineOffset offset)
+    {
+        std::vector<Move> taken;
+        for (auto it = m_travel.begin(); it != m_travel.end();)
+            if (it->offset == offset) {
+                taken.push_back(std::move(*it));
+                it = m_travel.erase(it);
+            } else
+                ++it;
+        return taken;
+    }
+
+    // Makes the moves a part of the line, with the flow and the speed the line has in `nearest`.
+    static void extrude_like(std::vector<Move> &moves, const Move &nearest)
+    {
+        for (Move &move : moves)
+            set_timed(move, nearest.flow * move.length, nearest.input_f);
+    }
+
+    static Move line_tag(std::string_view tag, const std::array<double, 3> &point)
+    {
+        Move move;
+        move.line = ";" + std::string(tag) + format_number(point[0]) + "," + format_number(point[1]);
+        return move;
+    }
+
+    // Leaves out the part of the line in front of `at` or behind it, in mm from its start.
+    static void leave_out(std::vector<Move> &line, double at, bool in_front)
+    {
+        double position = 0.;
+        for (const Move &move : line) {
+            position += move.length;
+            if (std::abs(position - at) < snap_length) {
+                at = position;
+                break;
+            }
+        }
+        split_at(line, 0., { at });
+        position = 0.;
+        line.erase(std::remove_if(line.begin(), line.end(), [&](const Move &move) {
+            const double middle = position + move.length / 2.;
+            position += move.length;
+            return !move.is_other() && !move.stands() && (middle < at) == in_front;
+        }), line.end());
+    }
+
+    // Makes the lines around the travel longer or shorter where the slicer marked it.
+    void apply_offsets()
+    {
+        const auto extrudes = [](const Move &move) { return move.direction() == Direction::Extrude && !move.stands(); };
+        if (const auto last = std::find_if(m_line.rbegin(), m_line.rend(), extrudes); last != m_line.rend()) {
+            const Move end = *last;
+            if (std::vector<Move> moves = take(LineOffset::ExtendEnd); !moves.empty()) {
+                extrude_like(moves, end);
+                m_line.push_back(line_tag(BeckhoffRetractionFilter::line_end_tag, end.to));
+                m_line.insert(m_line.end(), std::make_move_iterator(moves.begin()), std::make_move_iterator(moves.end()));
+            }
+            if (const std::vector<Move> moves = take(LineOffset::CutEnd); !moves.empty())
+                if (const double at = path_length(m_line) - moves.front().cut; at > min_length) {
+                    leave_out(m_line, at, false);
+                    m_line.push_back(line_tag(BeckhoffRetractionFilter::line_end_tag, end.to));
+                }
+        }
+        auto first = std::find_if(m_next_line.begin(), m_next_line.end(), extrudes);
+        if (first == m_next_line.end())
+            return;
+        const Move start = *first;
+        if (std::vector<Move> moves = take(LineOffset::ExtendStart); !moves.empty()) {
+            extrude_like(moves, start);
+            moves.insert(moves.begin(), line_tag(BeckhoffRetractionFilter::line_start_tag, start.from));
+            m_next_line.insert(first, std::make_move_iterator(moves.begin()), std::make_move_iterator(moves.end()));
+            return;
+        }
+        const auto cut = std::find_if(m_travel.begin(), m_travel.end(), [](const Move &move) { return move.offset == LineOffset::CutStart; });
+        // On a line too short for it the nozzle travels back to the start.
+        if (cut == m_travel.end() || path_length(m_next_line) - cut->cut <= min_length)
+            return;
+        leave_out(m_next_line, cut->cut, true);
+        take(LineOffset::CutStart);
+        first = std::find_if(m_next_line.begin(), m_next_line.end(), extrudes);
+        // The slicer measures an arc along its chords, but an arc has to start on its circle.
+        if (first->is_arc())
+            if (const auto last = std::find_if(m_travel.rbegin(), m_travel.rend(), [](const Move &move) { return !move.stands(); });
+                last != m_travel.rend()) {
+                last->to      = first->from;
+                last->axis[0] = last->axis[1] = true;
+                last->rebuild();
+            }
+        m_next_line.insert(first, line_tag(BeckhoffRetractionFilter::line_start_tag, start.from));
     }
 
     void place_windows()
@@ -361,8 +493,8 @@ private:
 
         double begin = 0.;
         if (time_retract)
-            // At most half of the line, and not the part the unretraction in front of it took.
-            begin = std::max(m_retraction.retract_offset, -std::min(line_length / 2., line_length - m_line_unretracted));
+            // It ends no earlier than the line: apply_offsets() made that end where the retraction does.
+            begin = std::max(m_retraction.retract_begin(line_length, m_line_unretracted), -m_retraction.wipe_length);
         else if (retracts) {
             // The unretraction has to follow the retraction, which stays where it is.
             double position = 0.;
@@ -387,9 +519,7 @@ private:
         const double unretract_length = time_unretract ? m_retraction.unretract_length : 0.;
         const double wanted           = retract_length + unretract_length;
         const double last             = time_unretract ? travel + m_retraction.unretract_limit(next_length) : travel;
-        // Too little room: first give up an offset into the travel, then shorten both windows alike.
-        if (time_retract && begin > 0.)
-            begin = std::max(0., std::min({begin, last - wanted, travel - retract_length}));
+        // Too little room shortens both windows alike.
         const double room = last - begin;
         if (room <= snap_length)
             return;
@@ -401,8 +531,8 @@ private:
                 retraction.end = leaves_level;
         }
         if (time_unretract) {
-            // It lies at the height of the line, so never in the descent.
-            unretraction.begin = std::max({travel + m_retraction.unretract_begin(next_length), reaches_level,
+            // It lies at the height of the line, so never in the descent, and leaves no gap to the line.
+            unretraction.begin = std::max({travel + std::clamp(m_retraction.unretract_begin(next_length), -unretract_length, 0.), reaches_level,
                                            time_retract ? retraction.end : begin});
             unretraction.end   = std::min(unretraction.begin + unretract_length, last);
         }
@@ -444,38 +574,27 @@ private:
         const double retract_f   = feedrate(retraction, m_retraction.retract_time);
         const double unretract_f = feedrate(unretraction, m_retraction.unretract_time);
         position                 = -line_length;
-        double       unretraction_displaced = 0.;
         Move        *last_retracting = nullptr, *last_unretracting = nullptr;
         for (std::vector<Move> *moves : {&m_line, &m_travel, &m_next_line})
             for (Move &move : *moves) {
                 const double middle = position + move.length / 2.;
                 position += move.length;
-                if (move.stands()) {
-                    // Without a window of its own the unretraction makes up for the line here.
-                    if (moves == &m_travel && m_displaced > e_epsilon && is_unretraction(move))
-                        last_unretracting = refill_standing(move);
+                if (move.stands())
                     continue;
-                }
                 const double on_line = moves == &m_travel ? 0. : std::max(0., move.e); // the line's own filament
                 if (retraction.contains(middle)) {
-                    m_displaced += on_line;
                     set_timed(move, -retract_e * move.length / (retraction.end - retraction.begin), retract_f);
                     if (last_retracting == nullptr)
                         move.tag_before = retract_start_tag;
                     last_retracting = &move;
                 } else if (unretraction.contains(middle)) {
-                    if (last_unretracting == nullptr)
-                        unretraction_displaced = std::exchange(m_displaced, 0.);
-                    const double share = move.length / (unretraction.end - unretraction.begin);
-                    set_unretracting(move, unretract_e * share, unretraction_displaced * share, on_line);
-                    move.f            = unretract_f;
+                    const double refill = unretract_e * move.length / (unretraction.end - unretraction.begin);
+                    move.tag_before     = std::string(unretract_tag) + format_number(refill / (refill + on_line), 9);
+                    set_timed(move, refill + on_line, unretract_f);
                     last_unretracting = &move;
                 }
-                // The rest of a wipe, the rest of a line whose end the retraction began before, and the start of a line in
-                // front of the unretraction are plain travels.
-                else if ((time_retract && (moves == &m_travel ? is_retraction(move) : moves == &m_line && middle > retraction.end)) ||
-                         (time_unretract && moves == &m_next_line && middle < unretraction.begin)) {
-                    m_displaced += on_line;
+                // The rest of a wipe, and of a line behind a retraction there was too little room for, are plain travels.
+                else if (time_retract && (moves == &m_travel ? is_retraction(move) : moves == &m_line && middle > retraction.end)) {
                     move.has_e = false;
                     move.e     = 0.;
                     move.rebuild();
@@ -485,23 +604,6 @@ private:
             last_retracting->tag_after = retract_end_tag;
         if (last_unretracting != nullptr)
             last_unretracting->tag_after = unretract_end_tag;
-    }
-
-    // Turns the move into one that unretracts, with the filament for its three purposes in mm.
-    static void set_unretracting(Move &move, double refill, double displaced, double on_line)
-    {
-        const double total = refill + displaced + on_line;
-        move.tag_before    = std::string(unretract_tag) + format_number(refill / total, 9) + "," + format_number(displaced / total, 9);
-        set_timed(move, total, move.f);
-    }
-
-    Move *refill_standing(Move &move)
-    {
-        const double refill = move.e;
-        move.e += m_displaced;
-        move.tag_before = std::string(unretract_tag) + format_number(refill / move.e, 9) + "," + format_number(m_displaced / move.e, 9);
-        m_displaced     = 0.;
-        return &move;
     }
 
     // Moves the ends of a window onto the end of a move next to them, which saves a tiny piece.
@@ -604,7 +706,7 @@ private:
                 m_out += " F" + format_number(move.f);
         } else {
             const bool        adds_f = !move.has_f && m_f_written && *m_f_written != move.f;
-            // An absolute E also differs from the input while a part of the filament is displaced.
+            // An absolute E also differs from the input behind a line that an offset made longer or shorter.
             const bool        new_e  = move.has_e && (move.e != move.input_e || (m_write_absolute && std::abs(m_e_written - move.input_word) > 1e-6));
             const size_t      comment = move.line.find(';');
             const std::string code    = move.line.substr(0, comment);
@@ -648,13 +750,13 @@ private:
     std::array<double, 3> m_position { 0, 0, 0 };
     bool                  m_untouched { false }; // in custom G-code or the prime tower
     bool                  m_tool_change { false };
+    std::pair<LineOffset, double> m_next_offset { LineOffset::None, 0. }; // of the next move, with its cut
 
     // Collected moves and the other lines between them: line, travel after it, line after that
     std::vector<Move> m_line;
     std::vector<Move> m_travel;
     std::vector<Move> m_next_line;
     bool              m_in_travel { true };
-    double            m_displaced { 0 }; // filament of the line ends that retractions took, not yet extruded again
 
     // How much of the start of m_line and m_next_line an unretraction took, in mm
     double            m_line_unretracted { 0 };
@@ -672,17 +774,27 @@ BeckhoffRetractionFilter::~BeckhoffRetractionFilter() = default;
 std::string BeckhoffRetractionFilter::process(std::string_view gcode) { return m_impl->process(gcode); }
 std::string BeckhoffRetractionFilter::flush() { return m_impl->flush(); }
 
-double BeckhoffRetraction::wipe_distance() const
+std::string BeckhoffRetractionFilter::offset_tag(LineOffset offset, double cut)
 {
-    return retract_time > 0. ? std::max(0., wipe_length + retract_offset) : 0.;
+    std::string tag = ";" + std::string(offset_tag_start) + std::string(offset_names[size_t(offset)]);
+    if (offset == LineOffset::CutEnd || offset == LineOffset::CutStart)
+        tag += ":" + format_number(cut);
+    return tag + "\n";
 }
 
-double BeckhoffRetraction::wipe_distance(double line_length) const
+std::string BeckhoffRetractionFilter::tool_change_tag()
 {
-    if (retract_time <= 0.)
-        return 0.;
-    const double unretracted = unretracts_moving() ? std::max(0., unretract_begin(line_length) + unretract_length) : 0.;
-    return std::max(0., wipe_length + std::max(retract_offset, -std::max(0., std::min(line_length / 2., line_length - unretracted))));
+    return ";" + std::string(offset_tag_start) + std::string(tool_change_name) + "\n";
+}
+
+double BeckhoffRetraction::wipe_distance() const
+{
+    return retract_time > 0. ? std::max(0., wipe_length + std::min(0., retract_offset)) : 0.;
+}
+
+double BeckhoffRetraction::retract_begin(double line_length, double unretracted) const
+{
+    return std::max(std::min(0., retract_offset), -std::max(0., std::min(line_length / 2., line_length - unretracted)));
 }
 
 double BeckhoffRetraction::unretract_limit(double line_length) const

@@ -818,10 +818,17 @@ protected:
         NozzleTrack track;
         double      line_length { 0. }; // mm
         bool        approached { false }; // the travel followed the track to the line, at the height of the line
+        NozzleTrack ahead;                // over the line itself, where its start may move there
+        bool        closed { false };     // the track is the end of a closed wall
+        double      extended { 0. };      // mm the offset makes the line longer by at its start, negative where shorter
+        double      unretracted { 0. };   // mm of the line that the unretraction takes
     };
     LineStart                           m_line_start;
-    // 3DKG: length of the line printed last or now, for a moving retraction, in mm
+    // 3DKG: length of the line printed last or now, for a moving retraction, and what the unretraction took of its start, in mm
     double                              m_line_length { 0. };
+    double                              m_line_unretracted { 0. };
+    // 3DKG: E per mm at the end of that line
+    double                              m_line_flow { 0. };
     // The distance to wipe behind this line, in mm.
     double                              wipe_distance() const;
     // 3DKG: the entities printed after the current one, which can be the next pieces of its line
@@ -830,6 +837,9 @@ protected:
     std::pair<const ExtrusionEntity *const *, const ExtrusionEntity *const *> m_following_fills { nullptr, nullptr };
     // 3DKG: the line printed last, from its end on, for a moving retraction and a lift along it. A travel drops it.
     NozzleTrack                         m_line_end;
+    // 3DKG: whether it goes on over the start of a closed wall, and the way back over the line, where the line may end earlier
+    bool                                m_line_closed { false };
+    NozzleTrack                         m_line_back;
     // 3DKG: the same with the height of its end, kept behind the travel: the track of a short line goes on over it.
     struct PrintedLine {
         NozzleTrack track;
@@ -850,6 +860,10 @@ protected:
     GCodeWriter::SlopeSpeedLimits       slope_speed_limits() const;
     // Makes a pending lift along m_line_end, as far as that goes.
     std::string                         lift_along_line();
+    // A moving retraction that no travel to a path follows, with its lift along the line.
+    std::string                         retract_behind_last_line(bool end_of_print);
+    // Makes the line behind the nozzle longer or shorter where the offset of the moving retraction does so.
+    std::string                         offset_line_end();
     // Sets m_line_start for the paths of the next line, where the travel to it has a use for the track.
     void                                set_line_start(const ExtrusionPaths &paths, bool closed);
     AvoidCrossingPerimeters             m_avoid_crossing_perimeters;
