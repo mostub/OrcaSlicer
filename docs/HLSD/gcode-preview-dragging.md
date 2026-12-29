@@ -26,7 +26,8 @@ triangles per segment, facing the camera, at the height the segment has in the G
 the box of the other views. The ribbon is 2 pixels wide, times the display scale, whatever the zoom. A width in
 millimetres would fit one zoom only. When the real line gets thinner than twice that on screen, the ribbon takes half
 the real width, so that neighbours stay apart, but never less than one pixel, below which it would break up. It is not
-a `GL_LINES`, whose width a core profile may limit to one pixel.
+a `GL_LINES`, whose width a core profile may limit to one pixel. Only an unretraction that happens in a move is 2.5 times as
+wide, so that it shows on both sides of a wipe along the same line.
 
 Arrows on the lines show the direction of travel. The fragment shader cuts them out of the ribbon, which is widened on
 the segments that carry one, so they cost no memory and no vertices. Their size is fixed on screen. They appear once an

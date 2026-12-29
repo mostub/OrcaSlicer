@@ -234,6 +234,9 @@ private:
     std::array<unsigned int, static_cast<size_t>(EMoveType::Count)> m_move_type_counts{};
     std::array<std::array<float, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)>, static_cast<size_t>(EMoveType::Count)> m_move_type_times{};
     std::array<float, static_cast<size_t>(EMoveType::Count)> m_move_type_distances{};
+    // 3DKG: the unretractions that happen in moves
+    unsigned int m_unretract_paths_count{ 0 };
+    float m_unretract_paths_distance{ 0.0f };
     //BBS: add only gcode mode
     bool m_only_gcode_in_preview {false};
 

@@ -95,18 +95,23 @@ The moves of a window stand between tags, which `GCodeProcessor` reads and the c
 The two shares split the E of the next move: what only refills the nozzle, and what belongs to a line whose end the
 retraction took. The rest is the line itself. It alone decides the drawn width, and the refill does not count as used.
 
-A retracting move is drawn as a wipe, an unretracting one as a travel, or as its line where it lies on one. A marker shows the
-start of the retraction and the end of the unretraction. The time estimate takes length / F for these moves, without ramps
-or machine limits.
+A retracting move is a wipe, an unretracting one a travel, or its line where it lies on one. A marker shows the start of the
+retraction and the end of the unretraction. The time estimate takes length / F for these moves, without ramps or machine limits.
+
+An unretracting move keeps that type, as the time, the filament and the seam depend on it, and carries the flag
+`MoveVertex::unretracts` besides. The two line type views draw it in a color of its own (`EOptionType::UnretractPaths`), whether
+its line or travel is shown or not; hidden, it looks like its line or travel again. Around a closed wall the wipe and the
+unretraction often lie on the same place, so the unretraction is drawn wider and below the wipe. The legend states the length
+and number of the unretractions, but not their time, which the lines and travels contain. A wipe or an unretraction with
+bends consists of several moves and counts once.
 
 ## Limits
 
 - A retraction starts at most half a line in front of its end, and not in what the unretraction at the start of the line took.
 - An unretraction leaves the end of a line to its retraction, but takes at least half of the line. Where the line is too short, it
-  starts further in front of it, as far as the track goes.
-- Where there is still too little room, a positive retraction offset is given up first. Then the windows shrink. The times stay,
-  so the moves get slower.
-- A retraction that finds no more line to follow continues into the travel, and there into the Z hop.
+  starts further in front of it.
+- The windows keep their lengths on every line of at least 0.1 mm. Only without such a track is a positive retraction offset
+  given up, do the windows shrink or a retraction continue into the travel. The times stay, so the moves get slower.
 - The time decides the speed, also above that of the outer wall.
 - The speed is at least 1 mm/s, below which a move takes less than its time, and at most the travel speed, above which it
   takes longer.

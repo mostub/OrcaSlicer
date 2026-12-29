@@ -568,7 +568,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                  properties_rows.emplace_back(std::move(label), std::move(value));
             };
             char buff[1024];
-            add_row(_u8L("Type"), _u8L(to_string(vertex.type)));
+            add_row(_u8L("Type"), vertex.unretracts ? _u8L("Unretraction") : _u8L(to_string(vertex.type)));
             add_row(_u8L("Line Type"), is_extrusion ? _u8L(to_string(vertex.role)) : NA_TXT);
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.width); else strcpy(buff, NA_CSTR);
             add_row(_u8L("Width"), buff);
@@ -1871,13 +1871,31 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     for (auto& move_type_times : m_move_type_times)
         move_type_times.fill(0.0f);
     m_move_type_distances.fill(0.0f);
+    m_unretract_paths_count    = 0;
+    m_unretract_paths_distance = 0.0f;
+    // A wipe or an unretraction along a bent line is several moves, and counts once.
+    EMoveType prev_type       = EMoveType::Noop;
+    bool      prev_unretracts = false;
     for (const GCodeProcessorResult::MoveVertex& move : gcode_result.moves) {
         if (move.internal_only)
             continue;
 
+        if (move.unretracts) {
+            if (!prev_unretracts)
+                ++m_unretract_paths_count;
+            m_unretract_paths_distance += move.travel_dist;
+        }
+        const bool continues_wipe = move.type == EMoveType::Wipe && prev_type == EMoveType::Wipe;
+        // a seam is a marker between two moves
+        if (move.type != EMoveType::Seam) {
+            prev_type       = move.type;
+            prev_unretracts = move.unretracts;
+        }
+
         const size_t move_type = static_cast<size_t>(move.type);
         if (move_type < m_move_type_counts.size()) {
-            ++m_move_type_counts[move_type];
+            if (!continues_wipe)
+                ++m_move_type_counts[move_type];
             for (size_t mode = 0; mode < move.time.size(); ++mode)
                 m_move_type_times[move_type][mode] += move.time[mode];
             if (move.type == EMoveType::Retract || move.type == EMoveType::Unretract)
@@ -2121,6 +2139,8 @@ void GCodeViewer::reset()
     for (auto& move_type_times : m_move_type_times)
         move_type_times.fill(0.0f);
     m_move_type_distances.fill(0.0f);
+    m_unretract_paths_count    = 0;
+    m_unretract_paths_distance = 0.0f;
     m_print_statistics.reset();
     m_custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     m_plate_mass = {};
@@ -2619,6 +2639,7 @@ size_t GCodeViewer::shadow_casters_signature() const
         boost::hash_combine(hash, m_viewer.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Travels));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Wipes));
+    boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::UnretractPaths));
     for (float value : m_clipping_plane)
         boost::hash_combine(hash, value);
     return hash;
@@ -5560,9 +5581,18 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 option_values[0], option_values[1], option_values[2], option_values[3]);
         }
         else if (type == libvgcode::EOptionType::Unretractions) {
-            const auto option_values = option_stats(type);
-            append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Unretractions)), _u8L("Unretract"), visible,
+            auto option_values = option_stats(type);
+            // Next to unretractions with a length, those of this row are only their markers.
+            if (m_unretract_paths_count > 0)
+                option_values[2].clear();
+            append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Unretractions)),
+                m_unretract_paths_count > 0 ? _u8L("Unretraction marker") : _u8L("Unretract"), visible,
                 option_values[0], option_values[1], option_values[2], option_values[3]);
+        }
+        else if (type == libvgcode::EOptionType::UnretractPaths) {
+            // Their time is part of that of the lines and travels they lie on.
+            append_option_item_with_type(type, libvgcode::convert(m_viewer.get_option_color(type)), _u8L("Unretraction"), visible,
+                "", "", full_layout ? format_distance(m_unretract_paths_distance) : "", full_layout ? format_compact_count(m_unretract_paths_count) : "");
         }
         else if (type == libvgcode::EOptionType::ToolChanges) {
             const auto option_values = option_stats(type);

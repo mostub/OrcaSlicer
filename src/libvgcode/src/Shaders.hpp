@@ -561,6 +561,9 @@ static const char* Path_Lines_Vertex_Shader =
 // least the one pixel below which a line breaks up
 "  vec4 hwa_a = texelFetch(height_width_angle_tex, id_a);\n"
 "  float half_width = 0.5 * mm_per_px * clamp(0.5 * hwa.y / mm_per_px, 1.0, line_width);\n"
+// 3DKG: an unretraction, by the bias that extract_pos_and_or_hwa() gives it, shows on both sides of a wipe on top of it
+"  if (hwa.w > 0.01 && hwa.w < 0.03)\n"
+"    half_width *= 2.5;\n"
 // the arrows, spaced and shown by the scale at the middle of the segment, so that both its ends agree
 "  vec3 middle = 0.5 * (eye_a + eye_b);\n"
 "  float middle_mm_per_px = 2.0 * (ortho ? 1.0 : max(-middle.z, 1e-3)) / (projection_matrix[1][1] * viewport_height);\n"

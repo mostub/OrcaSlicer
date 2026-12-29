@@ -103,6 +103,10 @@ struct PathVertex
     // Jerk value
     //
     float jerk{ 0.0f };
+    //
+    // 3DKG: whether the filament comes back during this extrusion or travel, see EOptionType::UnretractPaths
+    //
+    bool unretracts{ false };
 
     //
     // Return true if the segment is an extrusion move

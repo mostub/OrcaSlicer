@@ -936,13 +936,14 @@ TEST_CASE("view_set's legend keys name one feature type or option each, as plate
     for (const libvgcode::EOptionType type :
          {libvgcode::EOptionType::Travels, libvgcode::EOptionType::Wipes, libvgcode::EOptionType::Retractions,
           libvgcode::EOptionType::Unretractions, libvgcode::EOptionType::Seams, libvgcode::EOptionType::ToolChanges,
-          libvgcode::EOptionType::ColorChanges, libvgcode::EOptionType::PausePrints, libvgcode::EOptionType::CustomGCodes}) {
+          libvgcode::EOptionType::ColorChanges, libvgcode::EOptionType::PausePrints, libvgcode::EOptionType::CustomGCodes,
+          libvgcode::EOptionType::UnretractPaths}) {
         const char* key = legend_option_key(type);
         REQUIRE(key != nullptr);
         CHECK(features.count(key) == 0);
         keys.insert(key);
     }
-    CHECK(keys.size() == 9);
+    CHECK(keys.size() == 10);
     CHECK(std::string(legend_option_key(libvgcode::EOptionType::Travels)) == "travel");
     CHECK(std::string(legend_option_key(libvgcode::EOptionType::ToolChanges)) == "filament_changes");
 }

@@ -347,7 +347,8 @@ static const std::array<Color, size_t(EOptionType::COUNT)> DEFAULT_OPTIONS_COLOR
     { 193, 190,  99 }, // ToolChanges
     { 218, 148, 139 }, // ColorChanges
     {  82, 240, 131 }, // PausePrints
-    { 226, 210,  67 }  // CustomGCodes
+    { 226, 210,  67 }, // CustomGCodes
+    {   0, 255, 255 }  // UnretractPaths
 } };
 
 #ifdef ENABLE_OPENGL_ES
@@ -1063,6 +1064,11 @@ static bool is_line(const std::vector<PathVertex>& vertices, size_t i)
            vertices[i + 1].type == vertices[i].type && vertices[i].type != EMoveType::Seam;
 }
 
+static bool is_unretract_path(const PathVertex& v, const Settings& settings)
+{
+    return v.unretracts && settings.options_visibility[size_t(EOptionType::UnretractPaths)];
+}
+
 // ORCA: whether two lines meet at vertex i, also across the vertex repeated in place that starts a path split
 // where a value the preview colors by changes, see starts_path() in LibVGCodeWrapper.cpp
 static bool is_joint(const std::vector<PathVertex>& vertices, size_t i)
@@ -1075,8 +1081,8 @@ static bool is_joint(const std::vector<PathVertex>& vertices, size_t i)
     return before && after;
 }
 
-static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius, BitSet<>& valid_lines_bitset,
-    std::vector<Vec4>* positions = nullptr, std::vector<Vec4>* heights_widths_angles = nullptr, bool update_bitset = false) {
+static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, const Settings& settings, float travels_radius, float wipes_radius,
+    BitSet<>& valid_lines_bitset, std::vector<Vec4>* positions = nullptr, std::vector<Vec4>* heights_widths_angles = nullptr, bool update_bitset = false) {
   static constexpr const Vec3 ZERO = { 0.0f, 0.0f, 0.0f };
     if (positions == nullptr && heights_widths_angles == nullptr)
         return;
@@ -1139,6 +1145,15 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
                 bias = 0.05f;
             else if (v.is_option())
                 bias = 0.1f;
+            // 3DKG: a wipe may run on top of an unretraction, along the same line. This one is wider, so that both show;
+            // Path_Lines_Vertex_Shader knows it by its bias.
+            else if (is_unretract_path(v, settings)) {
+                bias = 0.02f;
+                if (v.is_travel()) {
+                    height = 2.0f * travels_radius;
+                    width  = 2.0f * travels_radius;
+                }
+            }
 
             // the last component is a dummy float to comply with GL_RGBA32F format
             // ORCA: Pass bias to shader
@@ -1180,6 +1195,8 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
         const EOptionType option_type = move_type_to_option(v.type);
         if (option_type != EOptionType::COUNT)
             m_options.emplace_back(option_type);
+        if (v.unretracts)
+            m_options.emplace_back(EOptionType::UnretractPaths);
 
         if (v.type == EMoveType::Extrude) {
             m_extrusion_roles.add(v.role, v.times);
@@ -1269,7 +1286,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     std::vector<Vec4> heights_widths_angles;
     positions.reserve(m_vertices.size());
     heights_widths_angles.reserve(m_vertices.size());
-    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
+    extract_pos_and_or_hwa(m_vertices, m_settings, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
 
     if (!positions.empty()) {
 #ifdef ENABLE_OPENGL_ES
@@ -1382,7 +1399,10 @@ void ViewerImpl::update_enabled_entities()
 
         if (!m_valid_lines_bitset[i] && !v.is_option())
             continue;
-        if (v.is_travel()) {
+        if (is_unretract_path(v, m_settings)) {
+            // shown whatever its type
+        }
+        else if (v.is_travel()) {
             if (!m_settings.options_visibility[size_t(EOptionType::Travels)])
                 continue;
         }
@@ -1796,6 +1816,8 @@ void ViewerImpl::toggle_option_visibility(EOptionType type)
     }
     m_settings.update_enabled_entities = true;
     m_settings.update_colors = true;
+    if (type == EOptionType::UnretractPaths)
+        update_heights_widths();
 }
 
 bool ViewerImpl::is_extrusion_role_visible(EGCodeExtrusionRole role) const
@@ -1901,6 +1923,8 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     case EViewType::FeatureType:
     case EViewType::FeatureTypePath:
     {
+        if (is_unretract_path(v, m_settings))
+            return get_option_color(EOptionType::UnretractPaths);
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) : get_extrusion_role_color(v.role);
     }
     case EViewType::Height:
@@ -2166,6 +2190,8 @@ size_t ViewerImpl::get_used_gpu_memory() const
 
 static bool is_visible(const PathVertex& v, const Settings& settings)
 {
+    if (is_unretract_path(v, settings))
+        return true;
     const EOptionType option_type = move_type_to_option(v.type);
     try
     {
@@ -2322,7 +2348,7 @@ void ViewerImpl::update_color_ranges()
         }
         if ((v.is_travel() && m_settings.options_visibility[size_t(EOptionType::Travels)]) ||
             (v.is_wipe() && m_settings.options_visibility[size_t(EOptionType::Wipes)]) ||
-             v.is_extrusion()) {
+             v.is_extrusion() || is_unretract_path(v, m_settings)) {
             m_speed_range.update(v.feedrate);
             m_actual_speed_range.update(v.actual_feedrate);
             // ORCA: Add Acceleration visualization support
@@ -2344,33 +2370,20 @@ void ViewerImpl::update_color_ranges()
 
 void ViewerImpl::update_heights_widths()
 {
-#ifdef ENABLE_OPENGL_ES
-    std::vector<Vec4> heights_widths_angles;
-    heights_widths_angles.reserve(m_vertices.size());
-    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
-    m_texture_data.set_heights_widths_angles(heights_widths_angles);
-#else
+#ifndef ENABLE_OPENGL_ES
     if (m_heights_widths_angles_buf_id == 0)
         return;
+#endif // ENABLE_OPENGL_ES
 
+    std::vector<Vec4> heights_widths_angles;
+    extract_pos_and_or_hwa(m_vertices, m_settings, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
+#ifdef ENABLE_OPENGL_ES
+    m_texture_data.set_heights_widths_angles(heights_widths_angles);
+#else
+    if (heights_widths_angles.empty())
+        return;
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_heights_widths_angles_buf_id));
-
-    Vec3* buffer = static_cast<Vec3*>(glMapBuffer(GL_TEXTURE_BUFFER, GL_WRITE_ONLY));
-    glcheck();
-
-    for (size_t i = 0; i < m_vertices.size(); ++i) {
-        const PathVertex& v = m_vertices[i];
-        if (v.is_travel()) {
-            buffer[i][0] = m_travels_radius;
-            buffer[i][1] = m_travels_radius;
-        }
-        else if (v.is_wipe()) {
-            buffer[i][0] = m_wipes_radius;
-            buffer[i][1] = m_wipes_radius;
-        }
-    }
-
-    glsafe(glUnmapBuffer(GL_TEXTURE_BUFFER));
+    glsafe(glBufferSubData(GL_TEXTURE_BUFFER, 0, heights_widths_angles.size() * sizeof(Vec4), heights_widths_angles.data()));
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
 #endif // ENABLE_OPENGL_ES
 }

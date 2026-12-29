@@ -37,6 +37,23 @@ TEST_CASE("The Line Type Path view has the colors of the Line Type view", "[LibV
     }
 }
 
+TEST_CASE("An unretraction in a move has a color of its own in both line type views while it is shown", "[LibVGCodePathView]")
+{
+    libvgcode::Viewer viewer;
+    PathVertex        v;
+    v.role = EGCodeExtrusionRole::ExternalPerimeter;
+    for (const EMoveType type : { EMoveType::Extrude, EMoveType::Travel })
+        for (const EViewType view : { EViewType::FeatureType, EViewType::FeatureTypePath }) {
+            viewer.set_view_type(view);
+            v.type       = type;
+            v.unretracts = false;
+            const libvgcode::Color own = viewer.get_vertex_color(v);
+            v.unretracts               = true;
+            CHECK(viewer.get_vertex_color(v) == viewer.get_option_color(libvgcode::EOptionType::UnretractPaths));
+            CHECK(viewer.get_vertex_color(v) != own);
+        }
+}
+
 TEST_CASE("The Line Type Path view is offered right after the Line Type view and keeps its name", "[LibVGCodePathView]")
 {
     using Slic3r::GUI::GCodeViewer;

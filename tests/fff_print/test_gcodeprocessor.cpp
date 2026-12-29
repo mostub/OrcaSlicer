@@ -1492,6 +1492,24 @@ TEST_CASE("A Beckhoffcode print retracts and unretracts in the set time", "[GCod
     CHECK(std::count_if(unretractions.begin(), unretractions.end(), [](double ms) { return std::abs(ms - 120.) < 0.3; }) >= int(unretractions.size()) - 1);
 
     CHECK_THAT(used_volume(moving), Catch::Matchers::WithinRel(used_volume(standing), 1e-4));
+
+    // The preview shows each unretraction as a path of its own, as long as the option says.
+    CHECK(std::none_of(standing.moves.begin(), standing.moves.end(), [](const auto &move) { return move.unretracts; }));
+    std::vector<double> paths;
+    bool                inside = false;
+    for (const GCodeProcessorResult::MoveVertex &move : moving.moves) {
+        if (move.type == EMoveType::Seam)
+            continue;
+        if (move.unretracts) {
+            CHECK((move.type == EMoveType::Extrude || move.type == EMoveType::Travel));
+            if (!inside)
+                paths.push_back(0.);
+            paths.back() += move.travel_dist;
+        }
+        inside = move.unretracts;
+    }
+    CHECK(paths.size() == unretractions.size());
+    CHECK(std::count_if(paths.begin(), paths.end(), [](double mm) { return std::abs(mm - 1.2) < 0.005; }) >= int(paths.size()) - 1);
 }
 
 // A retraction or unretraction that moves, as the points the nozzle passes.

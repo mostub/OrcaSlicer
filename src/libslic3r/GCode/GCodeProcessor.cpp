@@ -7909,7 +7909,8 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         std::max<unsigned int>(1, m_layer_id) - 1,
         internal_only,
         m_object_label_id,
-        m_print_z
+        m_print_z,
+        m_timed_retraction.type == EMoveType::Unretract && (type == EMoveType::Extrude || type == EMoveType::Travel)
     });
 
     if (type == EMoveType::Seam) {

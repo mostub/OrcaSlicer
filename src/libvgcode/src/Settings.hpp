@@ -54,6 +54,7 @@ struct Settings
 				false, // ColorChanges
 				false, // PausePrints
 				false, // CustomGCodes
+				true,  // UnretractPaths
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
 				false, // CenterOfGravity
 				true   // ToolMarker

@@ -5854,6 +5854,12 @@ msgstr ""
 msgid "Unretract"
 msgstr ""
 
+msgid "Unretraction"
+msgstr ""
+
+msgid "Unretraction marker"
+msgstr ""
+
 msgid "Seam"
 msgstr ""
 
@@ -32928,9 +32934,7 @@ msgstr ""
 msgid ""
 "Length of the move that unretracts, when the unretraction time is above 0. "
 "It lies at the height of the line, on its path.\n\n"
-"On a line that is too short for it, the unretraction starts before the line. "
-"Where there is no room for that either, the move is slower and takes the "
-"same time."
+"On a line that is too short for it, the unretraction starts before the line."
 msgstr ""
 
 msgid "Unretraction offset"

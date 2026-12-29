@@ -471,6 +471,7 @@ const char* legend_option_key(libvgcode::EOptionType type)
     case libvgcode::EOptionType::ColorChanges: return "color_changes";
     case libvgcode::EOptionType::PausePrints: return "pauses";
     case libvgcode::EOptionType::CustomGCodes: return "custom_gcode";
+    case libvgcode::EOptionType::UnretractPaths: return "unretract_path";
     default: return nullptr;
     }
 }
@@ -842,8 +843,9 @@ void register_view_tools(CommandCatalog& catalog)
                                                            "feature_type_path.")},
                        {"legend", {{"type", "object"}, {"additionalProperties", {{"type", "boolean"}}},
                                    {"description", "Preview: show (true) or hide (false) legend rows: feature types as `plate_slice_stats` "
-                                                   "names them (\"Sparse infill\"), travel, wipe, retract, unretract, seams, "
-                                                   "`filament_changes`, `color_changes`, pauses, `custom_gcode`; any case, _ or a space "
+                                                   "names them (\"Sparse infill\"), travel, wipe, retract, unretract, "
+                                                   "`unretract_path`, seams, `filament_changes`, `color_changes`, pauses, "
+                                                   "`custom_gcode`; any case, _ or a space "
                                                    "between words. A row this print lacks is ignored. After `view_type`."}}},
                        {"time_mode", enum_prop({"normal", "silent"}, "Preview: the time estimate shown; silent only when the print has its own.")},
                        {"layer_percent", {{"type", "number"}, {"minimum", 0}, {"maximum", 100},

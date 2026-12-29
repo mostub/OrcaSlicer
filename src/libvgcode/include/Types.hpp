@@ -215,6 +215,9 @@ enum class EOptionType : uint8_t
     ColorChanges,
     PausePrints,
     CustomGCodes,
+    // 3DKG: the extrusions and travels with PathVertex::unretracts. Shown, they are drawn whether their own type is or not;
+    // hidden, they are drawn as their own type.
+    UnretractPaths,
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     CenterOfGravity,
     ToolMarker,
