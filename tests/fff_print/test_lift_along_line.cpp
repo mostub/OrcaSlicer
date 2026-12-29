@@ -164,10 +164,52 @@ TEST_CASE("Lifting along the printed line changes only slope lifts", "[LiftAlong
     CHECK((off == on) == (type != "Slope Lift"));
 }
 
-TEST_CASE("Lifting along the printed line leaves a spiral vase as it is", "[LiftAlongLine]")
+TEST_CASE("Moving along the printed line leaves a spiral vase as it is", "[LiftAlongLine]")
 {
-    const std::string off = slice_lifts({ { "spiral_mode", 1 }, { "wall_loops", 1 }, { "z_hop_follow_path", 0 } });
-    CHECK(off == slice_lifts({ { "spiral_mode", 1 }, { "wall_loops", 1 }, { "z_hop_follow_path", 1 } }));
+    const std::string option = GENERATE("z_hop_follow_path", "z_lower_follow_path");
+    CAPTURE(option);
+    const std::string off = slice_lifts({ { "spiral_mode", 1 }, { "wall_loops", 1 }, { option, 0 } });
+    CHECK(off == slice_lifts({ { "spiral_mode", 1 }, { "wall_loops", 1 }, { option, 1 } }));
+}
+
+TEST_CASE("Moving along the printed line leaves the tool change and the way to the prime tower as they are", "[LiftAlongLine]")
+{
+    const auto slice_two_filaments = [](int follow) {
+        DynamicPrintConfig config = Test::multifilament_config(2, { { "enable_prime_tower", 1 }, { "wipe_tower_x", "20" }, { "wipe_tower_y", "20" }, { "outer_wall_filament_id", 1 },
+                                                                    { "inner_wall_filament_id", 2 }, { "wall_loops", 2 }, { "skirt_loops", 0 }, { "z_hop", "0.4" }, { "z_hop_types", "Slope Lift" },
+                                                                    { "travel_slope", "10" }, { "z_hop_follow_path", follow }, { "z_lower_follow_path", follow } });
+        return Test::slice({ make_cube(20, 20, 2) }, config);
+    };
+    // From the last line before each tool change to its end.
+    const auto tool_changes = [](const std::string &text) {
+        std::istringstream       gcode(text);
+        std::vector<std::string> changes;
+        std::string              block;
+        bool                     in_change = false;
+        for (std::string line; std::getline(gcode, line);) {
+            if (line.rfind("M73", 0) == 0)
+                continue; // progress
+            if (!in_change && line.rfind("G1 X", 0) == 0 && line.find(" E") != std::string::npos)
+                block.clear();
+            block += line + "\n";
+            if (line.find("CP TOOLCHANGE START") != std::string::npos)
+                in_change = true;
+            else if (line.find("CP TOOLCHANGE END") != std::string::npos) {
+                changes.push_back(block);
+                in_change = false;
+            }
+        }
+        return changes;
+    };
+    const std::string              gcode_off = slice_two_filaments(0), gcode_on = slice_two_filaments(1);
+    const std::vector<std::string> off = tool_changes(gcode_off), on = tool_changes(gcode_on);
+    // Behind the tool change the nozzle follows the lines.
+    CHECK(gcode_on.find("lower along the line") != std::string::npos);
+    CHECK(gcode_off.find("lower along the line") == std::string::npos);
+    REQUIRE(off.size() > 5);
+    REQUIRE(on.size() == off.size());
+    for (size_t i = 0; i < off.size(); ++i)
+        CHECK(on[i] == off[i]);
 }
 
 TEST_CASE("A lift along the printed line starts where the moving retraction ends", "[LiftAlongLine][Beckhoff]")
