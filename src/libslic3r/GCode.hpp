@@ -826,6 +826,8 @@ protected:
     double                              wipe_distance() const;
     // 3DKG: the entities printed after the current one, which can be the next pieces of its line
     std::pair<ExtrusionEntity *const *, ExtrusionEntity *const *> m_following_entities { nullptr, nullptr };
+    // 3DKG: the fills printed after these; the pieces of the gap fill of the walls are fills of their own
+    std::pair<const ExtrusionEntity *const *, const ExtrusionEntity *const *> m_following_fills { nullptr, nullptr };
     // 3DKG: the line printed last, from its end on, for a lift along it. It is dropped where the wipe path is.
     NozzleTrack                         m_line_end;
     // Whether a lift rises along the printed line.

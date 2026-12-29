@@ -73,7 +73,7 @@ the G-code is written again.
 
 The unretraction never lies in a descent. `BeckhoffRetraction::unretract_begin()` places it for both the slicer and the filter.
 For that the slicer has to know the line the way the filter sees it: a gap fill consists of a path for each width, so
-`GCode::set_line_start()` joins the paths that follow each other without a travel.
+`GCode::set_line_start()` joins the paths that follow each other without a travel, also where each is a fill of its own.
 
 ## Filament
 

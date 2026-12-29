@@ -9117,12 +9117,18 @@ void GCode::set_line_start(const ExtrusionPaths &paths, bool closed)
         if (paths.empty() || (m_last_pos_defined && !m_need_change_layer_lift_z && m_last_pos.to_point() == paths.front().first_point()))
             return; // no travel
         // A line of changing width, as a gap fill, consists of a path for each width.
-        for (auto it = m_following_entities.first; it != m_following_entities.second; ++it) {
-            const auto *path = dynamic_cast<const ExtrusionPath *>(*it);
+        const auto join = [&line](const ExtrusionEntity *entity) {
+            const auto *path = dynamic_cast<const ExtrusionPath *>(entity);
             if (path == nullptr || path->polyline.size() < 2 || path->first_point() != line.back().last_point())
-                break;
+                return false;
             line.push_back(*path);
-        }
+            return true;
+        };
+        bool joined = true;
+        for (auto it = m_following_entities.first; joined && it != m_following_entities.second; ++it)
+            joined = join(*it);
+        for (auto it = m_following_fills.first; joined && it != m_following_fills.second; ++it)
+            joined = join(*it);
     }
     for (const ExtrusionPath &path : line)
         m_line_start.line_length += unscaled<double>(path.length());
@@ -9439,7 +9445,13 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                 chain_and_reorder_extrusion_entities(extrusions, m_last_pos.to_point(), reversed);
                 // The reversed copies are in chain order.
                 auto next_reversed = reversed.begin();
-                for (const ExtrusionEntity *fill : extrusions) {
+                ScopeGuard forget_following([this] {
+                    m_following_entities = { nullptr, nullptr };
+                    m_following_fills    = { nullptr, nullptr };
+                });
+                for (size_t fill_idx = 0; fill_idx < extrusions.size(); ++fill_idx) {
+                    const ExtrusionEntity *fill = extrusions[fill_idx];
+                    m_following_fills = { extrusions.data() + fill_idx + 1, extrusions.data() + extrusions.size() };
                     ExtrusionEntity *own_copy = next_reversed != reversed.end() && next_reversed->get() == fill ? (next_reversed++)->get() : nullptr;
                     auto *eec = dynamic_cast<const ExtrusionEntityCollection*>(fill);
                     if (eec) {
@@ -9447,13 +9459,14 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         ExtrusionEntityCollection chained = own_copy ? std::move(static_cast<ExtrusionEntityCollection&>(*own_copy)) : ExtrusionEntityCollection(*eec);
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                        ScopeGuard forget_following([this] { m_following_entities = { nullptr, nullptr }; });
                         for (size_t i = 0; i < chained.entities.size(); ++i) {
                             m_following_entities = { chained.entities.data() + i + 1, chained.entities.data() + chained.entities.size() };
                             gcode += this->extrude_entity(*chained.entities[i], extrusion_name);
                         }
-                    } else
+                    } else {
+                        m_following_entities = { nullptr, nullptr };
                         gcode += this->extrude_entity(*fill, extrusion_name);
+                    }
                 }
             }
         }

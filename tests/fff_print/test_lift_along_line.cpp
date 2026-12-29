@@ -271,6 +271,38 @@ TEST_CASE("A descent along the printed line reaches its start at the angle of th
     }
 }
 
+TEST_CASE("A descent along a gap fill uses all pieces of the line", "[LiftAlongLine]")
+{
+    // A wedge: the gap between its walls gets wider, and the gap fill a path for each width.
+    indexed_triangle_set wedge = make_cube(20, 2.6, 2).its;
+    for (Vec3f &vertex : wedge.vertices)
+        if (vertex.x() < 10.f)
+            vertex.y() *= 0.8f;
+    const double                  angle  = 5.;
+    const std::vector<NozzleMove> steps  = steps_of(slice_lifts({ { "z_lower_follow_path", 1 }, { "travel_slope", angle }, { "wall_generator", "classic" },
+                                                                  { "gap_fill_target", "everywhere" }, { "filter_out_gap_fill", 0 }, { "sparse_infill_density", "10%" } }, TriangleMesh(wedge)));
+    const double                  length = hop / std::tan(Geometry::deg2rad(angle));
+    size_t                        lines  = 0;
+    for (const std::vector<NozzleMove> &slope : slopes_of(steps, -1)) {
+        const Vec3d end = slope.back().to;
+        // The line behind the descent, to its next travel.
+        size_t first = 0;
+        while (first < steps.size() && !(steps[first].extrudes && (steps[first].from - end).norm() < 0.002))
+            ++first;
+        double line_length = 0.;
+        for (size_t i = first; i < steps.size() && steps[i].extrudes; ++i)
+            line_length += steps[i].xy();
+        if (first == steps.size() || steps[first].xy() > 0.8 * length || line_length < length + 0.1)
+            continue;
+        ++lines;
+        CAPTURE(end, line_length);
+        CHECK_THAT(length_of(slope), WithinAbs(length, 0.02));
+        for (const NozzleMove &step : slope)
+            CHECK(distance_to_lines(steps, step.from, end.z()) < on_line);
+    }
+    CHECK(lines > 5);
+}
+
 TEST_CASE("Without the option the nozzle comes down vertically", "[LiftAlongLine]")
 {
     const int lift = GENERATE(0, 1);
