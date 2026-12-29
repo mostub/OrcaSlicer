@@ -9938,7 +9938,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         m_belt_travel_target = nullptr;
 
         // Orca: ensure Z matches planned layer height
-        if (!slope_need_z_travel && (_last_pos_undefined || m_need_change_layer_lift_z)) {
+        // 3DKG: a nozzle that followed the track to the line is at its height, and the unretraction may have begun there.
+        if (!slope_need_z_travel && ((_last_pos_undefined && !m_line_start.approached) || m_need_change_layer_lift_z)) {
             const std::string z_sync_comment = _last_pos_undefined ?
                 "ensure Z matches planned layer height" : ""; // no comment for normal layer-Z lift
             gcode += this->writer().travel_to_z(m_nominal_z, z_sync_comment, true);
@@ -11117,9 +11118,13 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // nozzle is where the travel meets the track.
     double      level = 0., lowers = 0.;
     const double line_z = z == DBL_MAX ? m_nominal_z : z;
+    // The writer and m_last_pos do not know where the nozzle is.
+    const bool   first_travel = !m_last_pos_defined;
     const auto  find_line_start = [&]() {
         const bool known = m_writer.filament() != nullptr && m_last_pos_defined && m_writer.is_current_position_clear();
-        if (known && m_beckhoff_retraction.unretracts_moving() && m_writer.filament()->retracted() > 0.)
+        // The approach at the height of the line needs its track only, so the first line of the print has one too.
+        const bool first = m_writer.filament() != nullptr && first_travel && m_belt_travel_target != nullptr;
+        if ((known || first) && m_beckhoff_retraction.unretracts_moving() && m_writer.filament()->retracted() > 0.)
             level = std::max(0., -m_beckhoff_retraction.unretract_begin(m_line_start.line_length));
         const double height = known && m_belt_travel_target != nullptr && this->lowers_along_line() && !m_writer.has_axis_remap() ?
             m_writer.get_position().z() + m_writer.pending_lift() - line_z : 0.;
@@ -11144,6 +11149,11 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
             destination = line_start.end();
     };
     const auto plan_travel_again = [&]() {
+        if (!m_last_pos_defined) {
+            // The travel keeps its start, only its end moves.
+            travel.points.back() = destination;
+            return;
+        }
         travel = Polyline { this->last_pos(), destination };
         if (m_config.reduce_crossing_wall && m_layer != nullptr) { // Belt brim apron layers have no Layer.
             // If in the previous call of m_avoid_crossing_perimeters.travel_to was use_external_mp_once set to true restore this value for next call.
@@ -11211,7 +11221,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     m_writer.add_object_change_labels(gcode);
 
     // What the track is too short for, the nozzle comes down straight in the travel, where its last part is long enough.
-    const bool lowers_nozzle = !line_start.empty() && m_belt_travel_target != nullptr && this->lowers_along_line() &&
+    const bool lowers_nozzle = !first_travel && !line_start.empty() && m_belt_travel_target != nullptr && this->lowers_along_line() &&
         m_writer.get_position().z() + m_writer.pending_lift() > line_z + EPSILON;
     const Point travel_end = travel.points.back();
     if (lowers_nozzle && travel.size() >= 2) {
@@ -11313,7 +11323,9 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
     // Any other descent keeps its speed.
     m_writer.set_slope_speed_limits({});
     if (!line_start.empty()) {
-        gcode += m_writer.unlift();
+        // The writer does not know the height behind the start G-code, so it states that of the line.
+        gcode += first_travel ? m_writer.travel_to_z(line_z, "ensure Z matches planned layer height", true) : m_writer.unlift();
+        m_line_start.approached = true;
         for (auto it = line_start.points().rbegin() + 1; it != line_start.points().rend(); ++it)
             gcode += m_writer.travel_to_xy(this->point_to_gcode(it->to_point()), comment);
         this->set_last_pos(point);

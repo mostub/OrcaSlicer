@@ -817,6 +817,7 @@ protected:
     struct LineStart {
         NozzleTrack track;
         double      line_length { 0. }; // mm
+        bool        approached { false }; // the travel followed the track to the line, at the height of the line
     };
     LineStart                           m_line_start;
     // 3DKG: length of the line printed last or now, for a moving retraction, in mm
