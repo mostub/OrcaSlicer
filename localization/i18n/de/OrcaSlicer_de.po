@@ -5792,6 +5792,10 @@ msgid "Enable excluding objects with the Klipper G-code flavor to edit the outli
 msgstr "Aktivieren Sie beim G-Code Typ „Klipper“ die Option „Objekte ausschließen“, um „Umrisstoleranz“ zu bearbeiten."
 
 # AI Translated
+msgid "Enable the overhang distance limit to edit the overhang distance."
+msgstr "Aktivieren Sie „Überhangdistanz begrenzen“, um die Überhangdistanz zu bearbeiten."
+
+# AI Translated
 msgid "Enable making overhangs printable to use this setting."
 msgstr "Aktivieren Sie „Überhang druckbar machen“, um diese Einstellung zu verwenden."
 
@@ -19704,6 +19708,22 @@ msgstr "Flächenbereich für druckbare Überhänge von Löchern"
 msgid "Maximum area of a hole in the base of the model before it's filled by conical material. A value of 0 will fill all the holes in the model base."
 msgstr "Maximaler Flächenbereich eines Lochs in der Basis des Modells, bevor es mit konischem Material gefüllt wird. Ein Wert von 0 füllt alle Löcher in der Basis des Modells."
 
+# AI Translated
+msgid "Limit overhang distance"
+msgstr "Überhangdistanz begrenzen"
+
+# AI Translated
+msgid "Each layer sticks out over the layer below by the overhang distance at most; whatever reaches further is cut off, so the part differs from the model there."
+msgstr "Jede Schicht ragt höchstens um die Überhangdistanz über die Schicht darunter hinaus; was weiter übersteht, wird abgeschnitten, das Teil weicht dort also vom Modell ab."
+
+# AI Translated
+msgid "Overhang distance"
+msgstr "Überhangdistanz"
+
+# AI Translated
+msgid "How far a layer may stick out over the layer below, measured in the XY plane whatever the layer height is."
+msgstr "Wie weit eine Schicht über die Schicht darunter hinausragen darf, gemessen in der XY-Ebene und unabhängig von der Schichthöhe."
+
 msgid "Detect overhang walls"
 msgstr "Erkennen von Wandüberhängen"
 
@@ -23342,6 +23362,12 @@ msgstr "Slicen des Netzes"
 # AI Translated
 msgid "No layers were detected. You might want to repair the model or check its size or thickness and retry.\n"
 msgstr "Es wurden keine Schichten erkannt. Möglicherweise möchten Sie das Modell reparieren oder seine Größe oder Dicke überprüfen und es erneut versuchen.\n"
+
+# AI Translated
+#. TRN %1% is the name of the object, %2% the volume, %3% the share with its percent sign, such as 4.0%
+#, boost-format
+msgid "The overhang distance cut off %2% mm³ of object %1%, which is %3% of its volume."
+msgstr "Die Überhangdistanz hat von Objekt %1% %2% mm³ abgeschnitten (%3% des Volumens)."
 
 msgid ""
 "An object's XY size compensation will not be used because it is also color-painted.\n"

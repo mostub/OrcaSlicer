@@ -5241,6 +5241,9 @@ msgstr ""
 msgid "Enable excluding objects with the Klipper G-code flavor to edit the outline tolerance."
 msgstr ""
 
+msgid "Enable the overhang distance limit to edit the overhang distance."
+msgstr ""
+
 msgid "Enable making overhangs printable to use this setting."
 msgstr ""
 
@@ -17386,6 +17389,18 @@ msgstr ""
 msgid "Maximum area of a hole in the base of the model before it's filled by conical material. A value of 0 will fill all the holes in the model base."
 msgstr ""
 
+msgid "Limit overhang distance"
+msgstr ""
+
+msgid "Each layer sticks out over the layer below by the overhang distance at most; whatever reaches further is cut off, so the part differs from the model there."
+msgstr ""
+
+msgid "Overhang distance"
+msgstr ""
+
+msgid "How far a layer may stick out over the layer below, measured in the XY plane whatever the layer height is."
+msgstr ""
+
 msgid "Detect overhang walls"
 msgstr ""
 
@@ -20454,6 +20469,11 @@ msgid "Slicing mesh"
 msgstr ""
 
 msgid "No layers were detected. You might want to repair the model or check its size or thickness and retry.\n"
+msgstr ""
+
+#. TRN %1% is the name of the object, %2% the volume, %3% the share with its percent sign, such as 4.0%
+#, boost-format
+msgid "The overhang distance cut off %2% mm³ of object %1%, which is %3% of its volume."
 msgstr ""
 
 msgid ""

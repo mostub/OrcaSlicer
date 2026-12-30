@@ -1333,6 +1333,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     const wxString printable_overhang_reason = _L("Enable making overhangs printable to use this setting.");
     toggle_line("make_overhang_printable_angle", have_make_overhang_printable, -1, printable_overhang_reason);
     toggle_line("make_overhang_printable_hole_size", have_make_overhang_printable, -1, printable_overhang_reason);
+    toggle_line("overhang_distance", config->opt_bool("limit_overhang_distance"), -1, _L("Enable the overhang distance limit to edit the overhang distance."));
 
     // Orca: the one-wall options act on top/bottom surfaces, which exist only with a shell. An unfilled surface
     // (0% surface density) is still a surface, so these are gated on the layer counts alone.

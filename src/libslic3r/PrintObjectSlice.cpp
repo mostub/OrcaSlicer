@@ -48,6 +48,8 @@
 #include "Utils.hpp"
 #include "WallLean.hpp"
 #include "OverhangDistance.hpp"
+#include "LocalesUtils.hpp"
+#include "format.hpp"
 #include "libslic3r/Feature/Interlocking/InterlockingGenerator.hpp"
 #include "Config.hpp"
 #include "SurfaceCollection.hpp"
@@ -993,6 +995,15 @@ void PrintObject::slice()
 
     this->limit_overhang_distance(true);
     m_print->throw_if_canceled();
+    // Less than this is the rounding of the arcs.
+    if (constexpr double min_reported_volume = 0.05; m_overhang_cut_volume >= min_reported_volume) {
+        // The number carries its percent sign, so none stands in the translated text.
+        const std::string share = float_to_string_decimal_point(100. * m_overhang_cut_volume / m_overhang_full_volume, 1) + "%";
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            // TRN %1% is the name of the object, %2% the volume, %3% the share with its percent sign, such as 4.0%
+            Slic3r::format(L("The overhang distance cut off %2% mm³ of object %1%, which is %3% of its volume."), this->model_object()->name,
+                           float_to_string_decimal_point(m_overhang_cut_volume, m_overhang_cut_volume < 10. ? 1 : 0), share));
+    }
 
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);

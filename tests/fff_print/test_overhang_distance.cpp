@@ -298,6 +298,24 @@ TEST_CASE("Overhangs made printable from below come before the limit", "[Overhan
     CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-6));
 }
 
+TEST_CASE("Slicing tells how much of an object the overhang distance cut off", "[OverhangDistance]")
+{
+    const bool cut = GENERATE(false, true);
+    CAPTURE(cut);
+    Print print;
+    Model model;
+    // The slab loses 9.2, 8.4 ... 0.4 mm of its overhang, 10 mm deep and a layer high: 57.6 x 5 = 288 mm3 of 1800 mm3.
+    slice_parts(print, model, slab_on_column(), limited_config({{"limit_overhang_distance", cut ? "1" : "0"}}));
+    std::vector<std::string> messages;
+    for (const auto &warning : print.objects().front()->step_state_with_warnings(posSlice).warnings)
+        if (warning.current)
+            messages.emplace_back(warning.message);
+    if (cut)
+        CHECK(messages == std::vector<std::string>{"The overhang distance cut off 288 mm³ of object body, which is 16.0% of its volume."});
+    else
+        CHECK(messages.empty());
+}
+
 TEST_CASE("Beckhoff code of a cut part keeps its format", "[OverhangDistance]")
 {
     Print print;
