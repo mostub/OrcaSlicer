@@ -89,6 +89,8 @@ public:
     const ExPolygons            *upper_slices;
     const SurfaceCollection     *upper_slices_same_region;
     const ExPolygons            *lower_slices;
+    // 3DKG: Where a model too narrow for its walls may grow for them, nullptr for anywhere. See docs/HLSD/overhang-distance.md.
+    const ExPolygons            *wall_growth_room { nullptr };
     double                       layer_height;
     int                          layer_id;
     coordf_t                     slice_z;
@@ -106,6 +108,8 @@ public:
     SurfaceCollection           *fill_surfaces;
     //BBS
     ExPolygons                  *fill_no_overlap;
+    // 3DKG: The islands that grew for their walls, as grown, are appended here unless nullptr.
+    ExPolygons                  *slices_grown_for_walls { nullptr };
 
     //BBS
     Flow                        smaller_ext_perimeter_flow;

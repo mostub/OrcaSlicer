@@ -166,6 +166,12 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
         g.lower_slices = &lower_slices;
     }
 
+    if (this->layer()->object()->limits_overhang_distance()) {
+        g.slices_grown_for_walls = &this->layer()->slices_grown_for_walls;
+        if (this->layer()->wall_growth_room)
+            g.wall_growth_room = &*this->layer()->wall_growth_room;
+    }
+
     if (this->layer()->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne && !spiral_mode)
         g.process_arachne();
     else

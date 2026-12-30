@@ -10,6 +10,7 @@
 #include "SurfaceCollection.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include <memory>
+#include <optional>
 #include <vector>
 #include <cstddef>
 #include <algorithm>
@@ -179,6 +180,10 @@ public:
     ExPolygons 				 uncompensated_lslices;
     // 3DKG: The painted wall zones of this layer, nullptr without paint.
     std::shared_ptr<const WallZoneMap> wall_zones;
+    // 3DKG: The islands that grew for their walls and the room they had for it, unset for no limit. Only filled while
+    // PrintObject::make_perimeters() runs with the overhang distance limited.
+    ExPolygons               slices_grown_for_walls;
+    std::optional<ExPolygons> wall_growth_room;
     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
     std::vector<BoundingBox> lslices_bboxes;
     // Orca: for separated infills / per-model centering / octree infills. Aligned with lslices: for each

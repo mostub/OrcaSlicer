@@ -629,6 +629,9 @@ void PrintObject::make_perimeters()
         BOOST_LOG_TRIVIAL(debug) << "Generating extra perimeters for region " << region_id << " in parallel - end";
     }
 
+    // A canceled run may have left these behind.
+    for (Layer *layer : m_layers)
+        layer->wall_growth_room.reset();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, m_layers.size()),
@@ -641,6 +644,9 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
+
+    if (this->limits_overhang_distance())
+        this->limit_wall_growth();
 
     this->set_done(posPerimeters);
 }

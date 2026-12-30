@@ -439,6 +439,8 @@ public:
     // since they have different semantics.
     size_t 			total_layer_count() const { return this->layer_count() + this->support_layer_count(); }
     size_t 			layer_count() const { return m_layers.size(); }
+    // 3DKG: Whether limit_overhang_distance applies to this object.
+    bool            limits_overhang_distance() const;
     void 			clear_layers();
     const Layer* 	get_layer(int idx) const { return m_layers[idx]; }
     Layer* 			get_layer(int idx) 		 { return m_layers[idx]; }
@@ -736,6 +738,8 @@ private:
     // 3DKG: Cuts off what sticks out over the layer below by more than the overhang distance, from the bottom up. Called for the
     // slices as cut from the model, and once more for the compensated ones, as the compensations move the walls again.
     void limit_overhang_distance(bool compensated);
+    // 3DKG: Makes the walls again where a layer that grew for them reaches further over the walls below than that.
+    void limit_wall_growth();
     // What limit_overhang_distance() cut off and the volume of the slices before it, in mm3.
     double m_overhang_cut_volume { 0. };
     double m_overhang_full_volume { 0. };

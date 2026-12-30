@@ -1751,7 +1751,14 @@ void PerimeterGenerator::process_classic()
                 if (i == 0) {
                     // ORCA: the walls keep their lines where the model is too narrow for them. The model grows there
                     // first, so the shells below keep their spacing, see wall_cross_section().
-                    last    = grow_for_walls(last, loop_number + 1, wall_spacings);
+                    ExPolygons grown = grow_for_walls(last, loop_number + 1, wall_spacings);
+                    if (grown != last) {
+                        if (this->wall_growth_room != nullptr)
+                            grown = union_ex(last, intersection_ex(grown, *this->wall_growth_room));
+                        if (this->slices_grown_for_walls != nullptr)
+                            append(*this->slices_grown_for_walls, grown);
+                        last = std::move(grown);
+                    }
                     offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
                     // Narrower than one outer line: one line of the outer wall width along the middle.
                     // medial axis requires non-overlapping geometry

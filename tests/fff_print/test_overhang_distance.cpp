@@ -9,6 +9,8 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
@@ -296,6 +298,47 @@ TEST_CASE("Overhangs made printable from below come before the limit", "[Overhan
     const PrintObject &object = *print.objects().front();
     CHECK_THAT(width(*object.get_layer(16)), WithinAbs(13., 1e-3));
     CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Walls that need more room than a narrow part has keep within the overhang distance", "[OverhangDistance]")
+{
+    const bool cut = GENERATE(false, true);
+    CAPTURE(cut);
+    // The arm is 1.5 mm wide, too narrow for the two lines of its outline, and grows for them.
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 10., 10., 10.)});
+    parts.push_back({block(5., 4., 2., 20., 5.5, 10.)});
+    Print print;
+    Model model;
+    slice_parts(print, model, std::move(parts), limited_config({{"limit_overhang_distance", cut ? "1" : "0"}, {"wall_generator", "classic"}}));
+
+    const PrintObject  &object = *print.objects().front();
+    std::vector<double> ends;
+    double              widest = 0.;
+    for (const Layer *layer : object.layers()) {
+        Points points;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+                entity->collect_points(points);
+        const BoundingBox walls = get_extents(points);
+        ends.emplace_back(unscaled(walls.max.x() - walls.min.x()));
+        Points arm;
+        for (const Point &point : points)
+            if (point.x() > walls.min.x() + scaled<coord_t>(11.))
+                arm.emplace_back(point);
+        if (!arm.empty())
+            widest = std::max(widest, unscaled(get_extents(arm).size().y()));
+    }
+    REQUIRE(ends.size() == 20);
+    // The lines at the sides of the arm are further apart than the model leaves room for.
+    CHECK(widest > 0.6);
+    double step = 0.;
+    for (size_t i = 1; i < ends.size(); ++i)
+        step = std::max(step, ends[i] - ends[i - 1]);
+    if (cut)
+        CHECK(step <= distance + 0.01);
+    else
+        CHECK(step > 9.);
 }
 
 TEST_CASE("Slicing tells how much of an object the overhang distance cut off", "[OverhangDistance]")

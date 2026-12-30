@@ -1737,12 +1737,53 @@ void PrintObject::apply_conical_overhang() {
     }
 }
 
+bool PrintObject::limits_overhang_distance() const
+{
+    // A spiral vase is one line around the model, and the layers of a belt printer do not lie on each other straight up.
+    return m_config.limit_overhang_distance && !m_print->config().spiral_mode && !m_print->config().belt_printer;
+}
+
+void PrintObject::limit_wall_growth()
+{
+    const double distance = m_config.overhang_distance.value;
+    // The outline each layer is printed with, which depends on that of the layer below.
+    ExPolygons          below;
+    std::vector<Layer*> again;
+    for (Layer *layer : m_layers) {
+        m_print->throw_if_canceled();
+        if (layer->slices_grown_for_walls.empty()) {
+            below = layer->lslices;
+            continue;
+        }
+        ExPolygons grown = union_ex(layer->lslices, layer->slices_grown_for_walls);
+        if (layer != m_layers.front() && !below.empty()) {
+            ExPolygons room = OverhangDistance::grow(below, distance);
+            // Growth within the rounding of the offsets stays as it is.
+            if (!offset_ex(diff_ex(layer->slices_grown_for_walls, union_ex(room, layer->lslices)), -scaled<float>(OverhangDistance::max_deviation)).empty()) {
+                grown = union_ex(layer->lslices, intersection_ex(grown, room));
+                layer->wall_growth_room = std::move(room);
+                again.emplace_back(layer);
+            }
+        }
+        below = std::move(grown);
+    }
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, again.size()), [this, &again](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++i) {
+            m_print->throw_if_canceled();
+            again[i]->make_perimeters();
+        }
+    });
+    for (Layer *layer : m_layers) {
+        layer->slices_grown_for_walls.clear();
+        layer->wall_growth_room.reset();
+    }
+}
+
 void PrintObject::limit_overhang_distance(bool compensated)
 {
     if (!compensated)
         m_overhang_cut_volume = m_overhang_full_volume = 0.;
-    // A spiral vase is one line around the model, and the layers of a belt printer do not lie on each other straight up.
-    if (!m_config.limit_overhang_distance || m_print->config().spiral_mode || m_print->config().belt_printer)
+    if (!this->limits_overhang_distance())
         return;
 
     std::vector<ExPolygons> outlines(m_layers.size());
