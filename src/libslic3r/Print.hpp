@@ -731,7 +731,14 @@ private:
     // 
     // object id
     size_t               m_id{0};
+    void remove_top_empty_layers();
     void apply_conical_overhang();
+    // 3DKG: Cuts off what sticks out over the layer below by more than the overhang distance, from the bottom up. Called for the
+    // slices as cut from the model, and once more for the compensated ones, as the compensations move the walls again.
+    void limit_overhang_distance(bool compensated);
+    // What limit_overhang_distance() cut off and the volume of the slices before it, in mm3.
+    double m_overhang_cut_volume { 0. };
+    double m_overhang_full_volume { 0. };
 
  public:
     //BBS: When printing multi-material objects, this settings will make slicer to clip the overlapping object parts one by the other.

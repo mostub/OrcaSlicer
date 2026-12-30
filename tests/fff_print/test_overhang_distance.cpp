@@ -1,0 +1,320 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "libslic3r/BeckhoffCode.hpp"
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Layer.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Print.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/libslic3r.h"
+
+#include "test_helpers.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <initializer_list>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace Slic3r;
+using namespace Slic3r::Test;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr double distance     = 0.8;
+constexpr double layer_height = 0.5;
+
+TriangleMesh block(double x0, double y0, double z0, double x1, double y1, double z1)
+{
+    TriangleMesh mesh = make_cube(x1 - x0, y1 - y0, z1 - z0);
+    mesh.translate(float(x0), float(y0), float(z0));
+    return mesh;
+}
+
+DynamicPrintConfig limited_config(std::initializer_list<ConfigBase::SetDeserializeItem> items = {})
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"limit_overhang_distance", "1"},
+        {"overhang_distance", distance},
+        {"layer_height", layer_height},
+        {"initial_layer_print_height", layer_height},
+        {"nozzle_diameter", "1"},
+        {"line_width", "1"},
+        {"outer_wall_line_width", "1"},
+        {"inner_wall_line_width", "1"},
+        {"initial_layer_line_width", "1"},
+        {"wall_loops", "1"},
+        {"skirt_loops", "0"},
+        {"brim_type", "no_brim"},
+        {"elefant_foot_compensation", "0"},
+        {"xy_hole_compensation", "0"},
+        {"xy_contour_compensation", "0"},
+    });
+    config.set_deserialize_strict(items);
+    return config;
+}
+
+struct Part
+{
+    TriangleMesh    mesh;
+    ModelVolumeType type{ModelVolumeType::MODEL_PART};
+    int             wall_loops{0}; // A region of its own if above 0.
+};
+
+// Slices one object of the parts, which stays where it is in Z.
+void slice_parts(Print &print, Model &model, std::vector<Part> parts, const DynamicPrintConfig &config,
+                 const std::vector<std::pair<t_layer_height_range, double>> &layer_heights = {})
+{
+    ModelObject *object = model.add_object();
+    object->name = "body";
+    for (Part &part : parts) {
+        ModelVolume *volume = object->add_volume(std::move(part.mesh), part.type, false);
+        if (part.wall_loops > 0)
+            volume->config.set("wall_loops", part.wall_loops);
+    }
+    for (const auto &[range, height] : layer_heights) {
+        ModelConfig range_config;
+        range_config.set("layer_height", height);
+        object->layer_config_ranges[range].assign_config(std::move(range_config));
+    }
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+}
+
+// A column of 10 x 10 mm up to z = 2, and on it a slab that reaches 10 mm further in X.
+std::vector<Part> slab_on_column(double top = 10.)
+{
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 10., 10., 2.)});
+    parts.push_back({block(0., 0., 2., 20., 10., top)});
+    return parts;
+}
+
+ExPolygons slices_of(const Layer &layer)
+{
+    ExPolygons out;
+    for (const LayerRegion *region : layer.regions())
+        append(out, to_expolygons(region->slices.surfaces));
+    return out;
+}
+
+double width(const Layer &layer) { return unscaled(get_extents(slices_of(layer)).size().x()); }
+
+// The area of all layers that lies further than the distance outside of the layer below, in mm2.
+double area_beyond_limit(const PrintObject &object, double limit = distance)
+{
+    double beyond = 0.;
+    for (size_t i = 1; i < object.layer_count(); ++i)
+        beyond += area(diff_ex(slices_of(*object.get_layer(int(i))), offset_ex(object.get_layer(int(i - 1))->lslices, scaled<float>(limit + 1e-3), jtRound, scale_(1e-4))));
+    return beyond * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+} // namespace
+
+TEST_CASE("The layers of an overhang end the overhang distance further out each, up to the model", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    slice_parts(print, model, slab_on_column(), limited_config());
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 20);
+    const int column_layers = 4;
+    for (int i = 0; i < 20; ++i) {
+        CAPTURE(i);
+        CHECK_THAT(width(*object.get_layer(i)), WithinAbs(std::min(20., 10. + distance * std::max(0, i - column_layers + 1)), 1e-4));
+    }
+    CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Without the limit the overhang distance changes nothing", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    slice_parts(print, model, slab_on_column(), limited_config({{"limit_overhang_distance", "0"}}));
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 20);
+    CHECK_THAT(width(*object.get_layer(3)), WithinAbs(10., 1e-4));
+    CHECK_THAT(width(*object.get_layer(4)), WithinAbs(20., 1e-4));
+}
+
+TEST_CASE("The overhang distance does not depend on the height of the layers", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    slice_parts(print, model, slab_on_column(), limited_config(), {{{2., 4.}, 0.25}});
+    const PrintObject &object = *print.objects().front();
+    size_t thin = 0;
+    for (size_t i = 1; i < object.layer_count(); ++i) {
+        const Layer &layer = *object.get_layer(int(i));
+        const Layer &below = *object.get_layer(int(i - 1));
+        CAPTURE(i, layer.height);
+        if (layer.height < 0.3)
+            ++thin;
+        if (width(layer) > width(below) + 1e-4 && width(layer) < 20. - 1e-4)
+            CHECK_THAT(width(layer) - width(below), WithinAbs(distance, 1e-4));
+    }
+    CHECK(thin == 8);
+    CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("A blind hole closes by the overhang distance per layer", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 30., 30., 8.)});
+    parts.push_back({block(10., 10., -1., 20., 20., 2.), ModelVolumeType::NEGATIVE_VOLUME});
+    slice_parts(print, model, std::move(parts), limited_config());
+    const PrintObject &object = *print.objects().front();
+    for (int i = 4; i < 12; ++i) {
+        CAPTURE(i);
+        const ExPolygons &slices = object.get_layer(i)->lslices;
+        REQUIRE(slices.size() == 1);
+        const double left = 10. - 2. * distance * (i - 3);
+        if (left > 0.) {
+            REQUIRE(slices.front().holes.size() == 1);
+            CHECK_THAT(unscaled(get_extents(slices.front().holes.front()).size().x()), WithinAbs(left, 1e-4));
+        } else
+            CHECK(slices.front().holes.empty());
+    }
+}
+
+TEST_CASE("A shape that gets smaller is sliced as without the limit", "[OverhangDistance]")
+{
+    const char *limit = GENERATE("0", "1");
+    CAPTURE(limit);
+    Print print;
+    init_and_process_print({TestMesh::pyramid}, print, limited_config({{"limit_overhang_distance", limit}}));
+    Print unlimited;
+    init_and_process_print({TestMesh::pyramid}, unlimited, limited_config({{"limit_overhang_distance", "0"}}));
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == unlimited.objects().front()->layer_count());
+    for (int i = 0; i < int(object.layer_count()); ++i)
+        CHECK(slices_of(*object.get_layer(i)) == slices_of(*unlimited.objects().front()->get_layer(i)));
+}
+
+TEST_CASE("No compensation moves a wall past the overhang distance", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    std::vector<Part> parts = slab_on_column();
+    parts.push_back({block(3., 3., -1., 7., 7., 5.), ModelVolumeType::NEGATIVE_VOLUME});
+    slice_parts(print, model, std::move(parts), limited_config({
+        {"xy_hole_compensation", GENERATE("0.2", "-0.2")},
+        {"xy_contour_compensation", "0.3"},
+        {"xy_slope_compensation_100", "0.3"},
+        {"xy_slope_compensation_175", "0.6"},
+        {"xy_slope_compensation_250", "0.6"},
+        {"elefant_foot_compensation", "0.3"},
+        {"elefant_foot_compensation_layers", "3"},
+    }));
+    const PrintObject &object = *print.objects().front();
+    CHECK(object.layer_count() == 20);
+    CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-6));
+    // The contour compensation still applies where it does not reach too far.
+    CHECK_THAT(width(*object.get_layer(3)), WithinAbs(10.6, 1e-3));
+}
+
+TEST_CASE("All regions of the layer below carry a layer", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    std::vector<Part> parts;
+    // Two columns side by side in regions of their own, and a slab of the second region on both.
+    parts.push_back({block(0., 0., 0., 5., 10., 2.), ModelVolumeType::MODEL_PART, 1});
+    parts.push_back({block(5., 0., 0., 10., 10., 2.), ModelVolumeType::MODEL_PART, 2});
+    parts.push_back({block(0., 0., 2., 7., 10., 10.), ModelVolumeType::MODEL_PART, 1});
+    parts.push_back({block(7., 0., 2., 20., 10., 10.), ModelVolumeType::MODEL_PART, 2});
+    slice_parts(print, model, std::move(parts), limited_config());
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.num_printing_regions() == 2);
+    for (int i = 4; i < 10; ++i) {
+        CAPTURE(i);
+        CHECK_THAT(width(*object.get_layer(i)), WithinAbs(10. + distance * (i - 3), 1e-3));
+        CHECK_THAT(area(union_ex(slices_of(*object.get_layer(i)))) * SCALING_FACTOR * SCALING_FACTOR, WithinAbs(10. * (10. + distance * (i - 3)), 0.6));
+    }
+    CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-3));
+}
+
+TEST_CASE("A part that starts in the air is not printed, with supports either", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 10., 10., 4.)});
+    parts.push_back({block(20., 0., 2., 30., 10., 10.)});
+    slice_parts(print, model, std::move(parts), limited_config({{"enable_support", GENERATE("0", "1")}}));
+    const PrintObject &object = *print.objects().front();
+    CHECK(object.layer_count() == 8);
+    CHECK_THAT(width(*object.get_layer(7)), WithinAbs(10., 1e-4));
+}
+
+TEST_CASE("Supports are generated for the cut shape", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    slice_parts(print, model, slab_on_column(), limited_config({{"enable_support", "1"}, {"support_type", "normal(auto)"}, {"support_threshold_angle", "80"}, {"raft_layers", GENERATE("0", "2")}}));
+    const PrintObject &object = *print.objects().front();
+    CHECK(object.layer_count() == 20);
+    CHECK_THAT(width(*object.get_layer(4)), WithinAbs(10. + distance, 1e-4));
+    CHECK_FALSE(object.support_layers().empty());
+}
+
+TEST_CASE("A spiral vase is not cut", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    slice_parts(print, model, slab_on_column(), limited_config({{"spiral_mode", "1"}, {"sparse_infill_density", "0%"}, {"top_shell_layers", "0"}, {"bottom_shell_layers", "1"}}));
+    CHECK_THAT(width(*print.objects().front()->get_layer(4)), WithinAbs(20., 1e-4));
+}
+
+TEST_CASE("Overhangs made printable from below come before the limit", "[OverhangDistance]")
+{
+    // Material added below at 45 degrees grows by 0.5 mm per layer, within the distance, so nothing of the slab is lost.
+    Print print;
+    Model model;
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 10., 10., 8.)});
+    parts.push_back({block(0., 0., 8., 13., 10., 10.)});
+    slice_parts(print, model, std::move(parts), limited_config({{"make_overhang_printable", "1"}, {"make_overhang_printable_angle", "45"}}));
+    const PrintObject &object = *print.objects().front();
+    CHECK_THAT(width(*object.get_layer(16)), WithinAbs(13., 1e-3));
+    CHECK_THAT(area_beyond_limit(object), WithinAbs(0., 1e-6));
+}
+
+TEST_CASE("Beckhoff code of a cut part keeps its format", "[OverhangDistance]")
+{
+    Print print;
+    Model model;
+    slice_parts(print, model, slab_on_column(), limited_config({{"gcode_flavor", "beckhoffcode"}, {"machine_start_gcode", ""}, {"machine_end_gcode", ""}}));
+    std::istringstream generated(gcode(print));
+    std::stringstream  lines;
+    beckhoff_code_convert(generated, lines);
+    size_t moves = 0;
+    std::vector<std::string> unknown;
+    for (std::string line; std::getline(lines, line);) {
+        const std::string word = line.substr(0, line.find_first_of(" ;\r"));
+        if (word == "G1" || word == "G2" || word == "G3")
+            ++moves;
+        else if (!word.empty() && word != "G90" && word != "M82" && word != "M30")
+            unknown.emplace_back(word);
+    }
+    CHECK(moves > 100);
+    CHECK(unknown == std::vector<std::string>());
+}

@@ -1475,6 +1475,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionFloat,              make_overhang_printable_angle))
     ((ConfigOptionFloat,              make_overhang_printable_hole_size))
+    // 3DKG: How far a layer may stick out over the layer below.
+    ((ConfigOptionBool,               limit_overhang_distance))
+    ((ConfigOptionFloat,              overhang_distance))
     ((ConfigOptionFloat,              tree_support_branch_distance_organic))
     ((ConfigOptionPercent,            tree_support_top_rate))
     ((ConfigOptionFloat,              tree_support_branch_diameter_organic))

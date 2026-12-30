@@ -6547,6 +6547,24 @@ void PrintConfigDef::init_fff_params()
     def->min = 0.;
     def->set_default_value(new ConfigOptionFloat(0.));
 
+    // 3DKG
+    def = this->add("limit_overhang_distance", coBool);
+    def->label = L("Limit overhang distance");
+    def->category = L("Quality");
+    def->tooltip = L("Each layer sticks out over the layer below by the overhang distance at most; whatever reaches further is cut off, so the part differs from the model there.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("overhang_distance", coFloat);
+    def->label = L("Overhang distance");
+    def->category = L("Quality");
+    def->tooltip = L("How far a layer may stick out over the layer below, measured in the XY plane whatever the layer height is.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode = comAdvanced;
+    def->min = 0.;
+    def->max = 100.;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
     def = this->add("detect_overhang_wall", coBool);
     def->label = L("Detect overhang walls");
     def->category = L("Quality");

@@ -1,0 +1,31 @@
+#ifndef slic3r_OverhangDistance_hpp_
+#define slic3r_OverhangDistance_hpp_
+
+#include "ExPolygon.hpp"
+
+namespace Slic3r {
+
+// 3DKG: Limits how far a layer sticks out over the layer below, see docs/HLSD/overhang-distance.md.
+namespace OverhangDistance {
+
+// How far the polygon the layer may reach lies inside the exact round offset of the layer below, in mm, at most.
+constexpr double max_deviation = 0.005;
+// An island left by the cut is dropped where it is narrower than this everywhere, in mm.
+constexpr double min_island_width = 0.1;
+
+// `below` grown by `distance` mm, its corners rounded. The corners of the arcs lie on the circle, so nothing of the result
+// lies further out than `distance`.
+ExPolygons grow(const ExPolygons &below, double distance);
+
+// The part of `outline`, the merged slices of a layer, that may be printed over `below`: at most `distance` mm away from it.
+// Islands that do not lie on `below` anywhere are dropped, as are those the cut leaves too narrow. An island that is not
+// cut is returned as it is.
+ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double distance);
+
+// Cuts the slices of one region to the limited outline of its layer. An expolygon that is not cut is returned as it is.
+ExPolygons clip(const ExPolygons &slices, const ExPolygons &limited_outline);
+
+} // namespace OverhangDistance
+} // namespace Slic3r
+
+#endif // slic3r_OverhangDistance_hpp_

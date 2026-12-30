@@ -47,6 +47,7 @@
 #include "Surface.hpp"
 #include "Utils.hpp"
 #include "WallLean.hpp"
+#include "OverhangDistance.hpp"
 #include "libslic3r/Feature/Interlocking/InterlockingGenerator.hpp"
 #include "Config.hpp"
 #include "SurfaceCollection.hpp"
@@ -990,6 +991,9 @@ void PrintObject::slice()
     // Detect and process holes that should be converted to polyholes
     this->_transform_hole_to_polyholes();
 
+    this->limit_overhang_distance(true);
+    m_print->throw_if_canceled();
+
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     groupingVolumesForBrim(this, m_layers, firstLayerReplacedBy);
 
@@ -1340,6 +1344,19 @@ static void compensate_layer_slopes(LayerPtrs &layers, const SlopeCompensation &
     });
 }
 
+void PrintObject::remove_top_empty_layers()
+{
+    while (! m_layers.empty()) {
+        const Layer *layer = m_layers.back();
+        if (! layer->empty())
+            break;
+        delete layer;
+        m_layers.pop_back();
+    }
+    if (! m_layers.empty())
+        m_layers.back()->upper_layer = nullptr;
+}
+
 // 1) Decides Z positions of the layers,
 // 2) Initializes layers and their regions
 // 3) Slices the object meshes
@@ -1402,18 +1419,14 @@ void PrintObject::slice_volumes()
     region_slices.clear();
 
     BOOST_LOG_TRIVIAL(debug) << "Slicing volumes - removing top empty layers";
-    while (! m_layers.empty()) {
-        const Layer *layer = m_layers.back();
-        if (! layer->empty())
-            break;
-        delete layer;
-        m_layers.pop_back();
-    }
-    if (! m_layers.empty())
-        m_layers.back()->upper_layer = nullptr;
+    this->remove_top_empty_layers();
     m_print->throw_if_canceled();
 
     this->apply_conical_overhang();
+
+    // Ahead of the wall zones, the color painting and the compensations, so they work on the shape that is printed.
+    this->limit_overhang_distance(false);
+    m_print->throw_if_canceled();
 
     // The wall zones are found on the outlines before any compensation and before color painting splits the slices.
     if (this->is_wall_zone_painted()) {
@@ -1711,6 +1724,52 @@ void PrintObject::apply_conical_overhang() {
         }
         //layer->export_region_slices_to_svg_debug("layer_after_conical_overhang");
     }
+}
+
+void PrintObject::limit_overhang_distance(bool compensated)
+{
+    if (!compensated)
+        m_overhang_cut_volume = m_overhang_full_volume = 0.;
+    // A spiral vase is one line around the model, and the layers of a belt printer do not lie on each other straight up.
+    if (!m_config.limit_overhang_distance || m_print->config().spiral_mode || m_print->config().belt_printer)
+        return;
+
+    std::vector<ExPolygons> outlines(m_layers.size());
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()), [this, compensated, &outlines](const tbb::blocked_range<size_t> &range) {
+        for (size_t layer_id = range.begin(); layer_id < range.end(); ++layer_id) {
+            m_print->throw_if_canceled();
+            // The first layers keep their outline without the elephant foot compensation there: once squeezed, they are that wide.
+            if (!compensated)
+                m_layers[layer_id]->make_slices();
+            outlines[layer_id] = m_layers[layer_id]->lslices;
+        }
+    });
+
+    const double distance    = m_config.overhang_distance.value;
+    auto         volume      = [](const ExPolygons &outline, const Layer &layer) { return area(outline) * SCALING_FACTOR * SCALING_FACTOR * layer.height; };
+    size_t       first_layer = 0;
+    while (first_layer < m_layers.size() && outlines[first_layer].empty())
+        ++first_layer;
+    // Each layer is measured from the one below as cut, so this can't run in parallel.
+    for (size_t layer_id = first_layer; layer_id < m_layers.size(); ++layer_id) {
+        m_print->throw_if_canceled();
+        Layer       &layer = *m_layers[layer_id];
+        const double full  = volume(outlines[layer_id], layer);
+        if (!compensated)
+            m_overhang_full_volume += full;
+        if (layer_id == first_layer || layer.any_spiral_vase_active())
+            continue;
+        ExPolygons limited = OverhangDistance::limit(outlines[layer_id], outlines[layer_id - 1], distance);
+        if (limited == outlines[layer_id])
+            continue;
+        m_overhang_cut_volume += full - volume(limited, layer);
+        for (LayerRegion *region : layer.m_regions)
+            if (!region->slices.empty())
+                region->slices.set(OverhangDistance::clip(to_expolygons(region->slices.surfaces), limited), stInternal);
+        layer.lslices      = limited;
+        outlines[layer_id] = std::move(limited);
+    }
+    this->remove_top_empty_layers();
 }
 
 //BBS: this function is used to offset contour and holes of expolygons seperately by different value

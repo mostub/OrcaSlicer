@@ -412,6 +412,8 @@ set(lisbslic3r_sources
     Orient.cpp
     Orient.hpp
     OuterWallOverlap.hpp
+    OverhangDistance.cpp
+    OverhangDistance.hpp
     ParallelForFirstError.hpp
     ParallelResolve.hpp
     ParameterUtils.cpp

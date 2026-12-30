@@ -1582,6 +1582,8 @@ static std::vector<std::string> s_Preset_print_options{
     "make_overhang_printable",
     "make_overhang_printable_angle",
     "make_overhang_printable_hole_size",
+    "limit_overhang_distance",
+    "overhang_distance",
     "notes",
     "wipe_tower_cone_angle",
     "wipe_tower_extra_spacing",
