@@ -1811,7 +1811,12 @@ void PrintObject::limit_overhang_distance(bool compensated)
             m_overhang_full_volume += full;
         if (layer_id == first_layer || layer.any_spiral_vase_active())
             continue;
-        ExPolygons limited = OverhangDistance::limit(outlines[layer_id], outlines[layer_id - 1], distance);
+        // The widest outer wall of the layer decides when two arms that grow towards each other may meet.
+        double line_width = 0.;
+        for (const LayerRegion *region : layer.m_regions)
+            if (!region->slices.empty())
+                line_width = std::max(line_width, double(region->flow(frExternalPerimeter).width()));
+        ExPolygons limited = OverhangDistance::limit(outlines[layer_id], outlines[layer_id - 1], distance, line_width);
         if (limited == outlines[layer_id])
             continue;
         m_overhang_cut_volume += full - volume(limited, layer);

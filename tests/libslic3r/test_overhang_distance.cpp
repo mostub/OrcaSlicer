@@ -157,6 +157,69 @@ TEST_CASE("Splinters of the cut are dropped and thin islands of the model stay",
     CHECK(OverhangDistance::limit(thin, below, distance) == thin);
 }
 
+TEST_CASE("Two arms that grow towards each other stay apart until the notch between them is nearly filled", "[OverhangDistance]")
+{
+    // The arms are 2 mm wide in a strip of 4 mm and end 7.6 mm apart. In the fifth layer their round fronts meet 0.75 mm
+    // below the upper edge of the strip.
+    ExPolygons model{box(0., 0., 27.6, 4.)};
+    ExPolygons arms{box(0., 0., 10., 2.), box(17.6, 0., 27.6, 2.)};
+    // The arms of a ring are connected on the other side, two of an open shape are islands.
+    const bool ring = GENERATE(false, true);
+    CAPTURE(ring);
+    if (ring) {
+        const ExPolygons rest{box(0., -20., 2., 1.), box(25.6, -20., 27.6, 1.), box(0., -20., 27.6, -18.)};
+        append(model, rest);
+        append(arms, rest);
+        model = union_ex(model);
+        arms  = union_ex(arms);
+    }
+    const size_t apart = ring ? 1 : 2;
+
+    // Which layer closes the strip, and how much more than a tenth of a 3 mm line deep the notch is there, in mm2.
+    auto close = [&model, &arms, ring](double line_width) {
+        const ExPolygon  middle = box(8., -1., 19.6, 5.);
+        const ExPolygons inside = intersection_ex(offset_ex(model, -scaled<float>(0.3)), ExPolygons{middle});
+        ExPolygons       below  = arms;
+        for (int layer = 1; layer < 20; ++layer) {
+            ExPolygons limited = OverhangDistance::limit(model, below, distance, line_width);
+            CHECK(area(diff_ex(limited, offset_ex(below, scaled<float>(distance + 1e-3), jtRound, scale_(1e-4)))) == 0.);
+            // Nothing of the layer below gets lost.
+            CHECK(area(diff_ex(offset_ex(below, -scaled<float>(1e-3)), limited)) == 0.);
+            below = std::move(limited);
+            if (intersection_ex(below, ExPolygons{middle}).size() == 1)
+                return std::make_pair(layer, area(diff_ex(inside, below)) * SCALING_FACTOR * SCALING_FACTOR);
+        }
+        return std::make_pair(0, 0.);
+    };
+    REQUIRE(OverhangDistance::limit(model, arms, distance, 3.).size() == apart);
+    const auto [first_layer, first_notch] = close(0.);
+    CHECK(first_layer == 5);
+    CHECK(first_notch > 0.05);
+    const auto [layer, notch] = close(3.);
+    CHECK(layer == 6);
+    CHECK_THAT(notch, WithinAbs(0., 1e-3));
+    // The connection has room for lines this narrow.
+    CHECK(close(0.5).first == 5);
+}
+
+TEST_CASE("A notch of the model and a closing hole do not keep a layer apart", "[OverhangDistance]")
+{
+    // A strip that is thin at a notch of its own, with a front that sticks out.
+    ExPolygons       notched = diff_ex(ExPolygons{box(0., 0., 30., 4.)}, ExPolygons{ExPolygon(Polygon{Point::new_scale(9., 4.1), Point::new_scale(10., 1.), Point::new_scale(11., 4.1)})});
+    const ExPolygons strip   = diff_ex(ExPolygons{box(0., 0., 20., 4.)}, ExPolygons{ExPolygon(Polygon{Point::new_scale(9., 4.1), Point::new_scale(10., 1.), Point::new_scale(11., 4.1)})});
+    CHECK(OverhangDistance::limit(notched, strip, distance, 3.) == OverhangDistance::limit(notched, strip, distance));
+
+    const ExPolygons plate{box(0., 0., 30., 30.)};
+    ExPolygons       below{box_with_hole(0., 0., 30., 30., rectangle(12., 12., 18., 15.))};
+    for (int layer = 0; layer < 3; ++layer) {
+        CAPTURE(layer);
+        ExPolygons limited = OverhangDistance::limit(plate, below, distance, 3.);
+        CHECK(limited == OverhangDistance::limit(plate, below, distance));
+        below = std::move(limited);
+    }
+    CHECK(below == plate);
+}
+
 TEST_CASE("An overhang distance of 0 allows no overhang at all", "[OverhangDistance]")
 {
     const ExPolygons limited = OverhangDistance::limit({box(0., 0., 30., 10.)}, {box(0., 0., 10., 10.)}, 0.);

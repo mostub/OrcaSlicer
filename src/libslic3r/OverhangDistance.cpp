@@ -7,6 +7,7 @@
 #include "Polygon.hpp"
 #include "libslic3r.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <utility>
 
@@ -59,9 +60,18 @@ void thin_out(Polygon &polygon)
         polygon.points = std::move(kept);
 }
 
-Polygons near(const ExPolygons &expolygons, const ExPolygon &island)
+Polygons near(const ExPolygons &expolygons, const BoundingBox &box)
 {
-    return ClipperUtils::clip_clipper_polygons_with_subject_bbox(expolygons, get_extents(island).inflated(SCALED_EPSILON));
+    return ClipperUtils::clip_clipper_polygons_with_subject_bbox(expolygons, box.inflated(SCALED_EPSILON));
+}
+
+Polygons near(const ExPolygons &expolygons, const ExPolygon &island) { return near(expolygons, get_extents(island)); }
+
+Polygon circle(const Point &center, double radius)
+{
+    Polygon out = make_circle(radius, scaled<double>(max_deviation));
+    out.translate(center);
+    return out;
 }
 
 // Whether more than the rounding of the coordinates lies outside.
@@ -74,6 +84,51 @@ bool sticks_out(const ExPolygon &island, const Polygons &allowed)
 bool lies_on(const ExPolygon &island, const ExPolygons &below)
 {
     return area(intersection_ex(ExPolygons{island}, near(below, island))) >= min_contact_area / (SCALING_FACTOR * SCALING_FACTOR);
+}
+
+// Two arms of the layer below that grow towards each other meet at one point of their round ends first. The connection is
+// narrower than a line there and has a notch beside it, which the walls would follow. Takes the connections out of
+// `pieces`, what the cut left of `island`, until the notch is nearly filled. Only removes material, and none that lies on
+// the layer below.
+ExPolygons keep_arms_apart(ExPolygons pieces, const ExPolygon &island, const ExPolygons &below, double distance, double line_width)
+{
+    const double     max_neck  = scaled<double>(max_neck_length * line_width);
+    const double     tolerance = scaled<double>(2. * max_deviation);
+    const double     reach     = scaled<double>(distance) + tolerance;
+    const ExPolygons deep      = offset_ex(ExPolygons{island}, -scaled<float>(max_notch_depth * line_width));
+    Polygons         necks;
+    for (const Polygon &outline : to_polygons(pieces)) {
+        const Points &points = outline.points;
+        for (size_t i = 0; i < points.size(); ++i) {
+            // The bottom of a notch is a corner into the material. Growing makes none, only two arms that meet do.
+            const Point &notch  = points[i];
+            const Vec2d  before = (notch - points[i == 0 ? points.size() - 1 : i - 1]).cast<double>().normalized();
+            const Vec2d  after  = (points[i + 1 == points.size() ? 0 : i + 1] - notch).cast<double>().normalized();
+            if (cross2(before, after) > -0.05 || std::none_of(deep.begin(), deep.end(), [&notch](const ExPolygon &part) { return part.contains(notch); }))
+                continue;
+            // The arms are the parts of the layer below the notch is in reach of, unless they are connected around it.
+            const Polygon window   = circle(notch, max_neck + reach);
+            const Polygon in_reach = circle(notch, reach);
+            ExPolygons    arms     = intersection_ex(near(below, get_extents(window)), Polygons{window});
+            arms.erase(std::remove_if(arms.begin(), arms.end(), [&in_reach](const ExPolygon &arm) {
+                return intersection_ex(ExPolygons{arm}, Polygons{in_reach}).empty(); }), arms.end());
+            for (size_t first = 0; first + 1 < arms.size(); ++first)
+                for (size_t second = first + 1; second < arms.size(); ++second) {
+                    const ExPolygons both = intersection_ex(grow({arms[first]}, distance), grow({arms[second]}, distance));
+                    for (const ExPolygon &neck : intersection_ex(both, ExPolygons{island})) {
+                        double nearest = max_neck, furthest = 0.;
+                        for (const Point &point : neck.contour.points) {
+                            const double away = (point - notch).cast<double>().norm();
+                            nearest  = std::min(nearest, away);
+                            furthest = std::max(furthest, away);
+                        }
+                        if (nearest <= tolerance && furthest <= max_neck)
+                            append(necks, diff(offset(neck, float(tolerance)), below));
+                    }
+                }
+        }
+    }
+    return necks.empty() ? pieces : diff_ex(pieces, necks);
 }
 
 } // namespace
@@ -91,7 +146,7 @@ ExPolygons grow(const ExPolygons &below, double distance)
     return grown;
 }
 
-ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double distance)
+ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double distance, double line_width)
 {
     if (outline.empty() || below.empty())
         return {};
@@ -108,7 +163,10 @@ ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double dist
                 limited.emplace_back(island);
             continue;
         }
-        for (ExPolygon &piece : intersection_ex(ExPolygons{island}, allowed_near))
+        ExPolygons pieces = intersection_ex(ExPolygons{island}, allowed_near);
+        if (line_width > 0.)
+            pieces = keep_arms_apart(std::move(pieces), island, below, distance, line_width);
+        for (ExPolygon &piece : pieces)
             if (lies_on(piece, below) && !offset_ex(piece, -scaled<float>(0.5 * min_island_width)).empty())
                 limited.emplace_back(std::move(piece));
     }

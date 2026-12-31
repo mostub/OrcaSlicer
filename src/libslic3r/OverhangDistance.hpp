@@ -12,6 +12,10 @@ namespace OverhangDistance {
 constexpr double max_deviation = 0.005;
 // An island left by the cut is dropped where it is narrower than this everywhere, in mm.
 constexpr double min_island_width = 0.1;
+// Two parts of a layer that meet stay apart as long as the notch between them is deeper than this share of the line width.
+constexpr double max_notch_depth = 0.1;
+// A connection between them longer than this many line widths has room for lines of its own and stays.
+constexpr double max_neck_length = 2.;
 
 // `below` grown by `distance` mm, its corners rounded. The corners of the arcs lie on the circle, so nothing of the result
 // lies further out than `distance`.
@@ -19,8 +23,9 @@ ExPolygons grow(const ExPolygons &below, double distance);
 
 // The part of `outline`, the merged slices of a layer, that may be printed over `below`: at most `distance` mm away from it.
 // Islands that do not lie on `below` anywhere are dropped, as are those the cut leaves too narrow. An island that is not
-// cut is returned as it is.
-ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double distance);
+// cut is returned as it is. Where two arms grow towards each other they stay apart until the notch between them is nearly
+// filled, so that no line of `line_width` mm has to follow it; 0 lets them meet at once.
+ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double distance, double line_width = 0.);
 
 // Cuts the slices of one region to the limited outline of its layer. An expolygon that is not cut is returned as it is.
 ExPolygons clip(const ExPolygons &slices, const ExPolygons &limited_outline);
