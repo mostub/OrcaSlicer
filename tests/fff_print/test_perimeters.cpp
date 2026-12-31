@@ -17,6 +17,7 @@
 #include <cmath>
 #include "libslic3r/PrintConfig.hpp"
 #include <cstddef>
+#include <initializer_list>
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -2266,5 +2267,225 @@ TEST_CASE("Strips around one and two line widths slice without losing their wall
         CAPTURE(i);
         const StripWalls walls = strip_walls(print, i);
         CHECK(walls.loop_reach.size() + walls.open_reach.size() > 0);
+    }
+}
+
+namespace {
+
+// The end of a key fob: a bar running into a round end of `radius` mm, half its width, with a hole that leaves a wall
+// of `wall` mm around the end, printed with 3mm lines.
+Print &key_fob(Print &print, Model &model, double wall, int wall_loops, const char *overlap,
+               std::initializer_list<ConfigBase::SetDeserializeItem> more = {}, double radius = 6.)
+{
+    DynamicPrintConfig config = tube_config("classic", wall_loops);
+    config.set_deserialize_strict({ { "outer_wall_overlap", overlap }, { "elefant_foot_compensation", 0. }, { "nozzle_diameter", "3" },
+                                    { "line_width", 3. }, { "outer_wall_line_width", 3. }, { "inner_wall_line_width", 3. },
+                                    { "initial_layer_line_width", 3. }, { "sparse_infill_line_width", 3. },
+                                    { "internal_solid_infill_line_width", 3. }, { "top_surface_line_width", 3. },
+                                    { "layer_height", 0.25 }, { "initial_layer_print_height", 0.25 } });
+    config.set_deserialize_strict(more);
+    ModelObject *object = model.add_object();
+    object->name = "key_fob.stl";
+    TriangleMesh bar = make_cube(2. * radius, 50., 1.);
+    bar.translate(-float(radius), 0.f, 0.f);
+    object->add_volume(std::move(bar), ModelVolumeType::MODEL_PART, false);
+    object->add_volume(make_cylinder(radius, 1.), ModelVolumeType::MODEL_PART, false);
+    object->add_volume(make_cylinder(radius - wall, 1.), ModelVolumeType::NEGATIVE_VOLUME, false);
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+struct FobWalls {
+    Polygons                   contours;  // outer wall loops
+    Polylines                  open;      // open outer walls
+    std::vector<std::string>   order;     // "contour", "hole" and "inner" in extrusion order
+    double                     beyond;    // how far an outer wall gets closer to the contour than half its width
+};
+
+FobWalls fob_walls(const Layer &layer)
+{
+    FobWalls out;
+    out.beyond = 0.;
+    REQUIRE(layer.lslices.size() == 1);
+    const Polygon &contour = layer.lslices.front().contour;
+    auto check_reach = [&out, &contour](const Points &points) {
+        for (const Point &point : points)
+            out.beyond = std::max(out.beyond, 1.5 - unscaled<double>(contour.distance_to(point)));
+    };
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+            if (entity->role() == erPerimeter) {
+                out.order.emplace_back("inner");
+            } else if (entity->is_loop()) {
+                out.contours.emplace_back(static_cast<const ExtrusionLoop *>(entity)->polygon());
+                check_reach(out.contours.back().points);
+                out.order.emplace_back("contour");
+            } else {
+                out.open.emplace_back(entity->as_polyline());
+                check_reach(out.open.back().points);
+                out.order.emplace_back("hole");
+            }
+        }
+    return out;
+}
+
+} // namespace
+
+// Where the wall between the contour and a hole gets too narrow for both lines, the line of the contour runs through
+// on its place, half a line inside the contour, and the line of the hole ends. Nothing is printed outside the contour.
+TEST_CASE("The contour runs through where the wall beside a hole gets narrow", "[Perimeters][NarrowPlace]")
+{
+    const double wall       = GENERATE(1.5, 2.8, 3.0);
+    const int    wall_loops = GENERATE(1, 2);
+    const char  *overlap    = GENERATE("90%", "10%");
+    CAPTURE(wall, wall_loops, overlap);
+    Print print;
+    Model model;
+    key_fob(print, model, wall, wall_loops, overlap);
+    const auto layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 4);
+    for (const Layer *layer : layers) {
+        CAPTURE(layer->id());
+        const FobWalls walls = fob_walls(*layer);
+        CHECK(walls.beyond < 0.03);
+        REQUIRE(walls.contours.size() == 1);
+        CHECK(walls.open.size() == 1);
+        // The contour line has the length of the contour moved in by half a line, so it takes no way around the hole.
+        const Polygons expected = offset(layer->lslices.front().contour, -scaled<float>(1.5));
+        REQUIRE(expected.size() == 1);
+        CHECK_THAT(unscaled<double>(walls.contours.front().length()), Catch::Matchers::WithinRel(unscaled<double>(expected.front().length()), 0.005));
+    }
+}
+
+// The rules that act on the walls or the outline leave the two lines whole.
+TEST_CASE("Fuzzy skin and the overhang distance keep the contour through at a narrow place", "[Perimeters][NarrowPlace]")
+{
+    const auto [key, value] = GENERATE(table<const char *, const char *>({
+        { "fuzzy_skin", "external" }, { "fuzzy_skin", "all" }, { "limit_overhang_distance", "1" }, { "detect_overhang_wall", "0" } }));
+    const char *overlap = GENERATE("90%", "10%");
+    CAPTURE(key, value, overlap);
+    Print print;
+    Model model;
+    key_fob(print, model, 2.8, 1, overlap, { { key, value } });
+    const bool fuzzy = std::string(key) == "fuzzy_skin";
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const FobWalls walls = fob_walls(*layer);
+        CHECK(walls.contours.size() == 1);
+        REQUIRE(walls.open.size() == 1);
+        if (! fuzzy)
+            CHECK(walls.beyond < 0.03);
+        else if (layer->id() > 0)
+            // A point every 0.8mm or so, where the smooth line has some along the arc only.
+            CHECK(double(walls.open.front().points.size()) > unscaled<double>(walls.open.front().length()));
+    }
+}
+
+// The line of the hole is an outer wall: it keeps the place the loop of the hole has in the wall sequence.
+TEST_CASE("The open line of a hole at a narrow place follows the wall sequence", "[Perimeters][NarrowPlace]")
+{
+    const std::string wall_sequence = GENERATE("inner wall/outer wall", "outer wall/inner wall");
+    CAPTURE(wall_sequence);
+    Print print;
+    Model model;
+    key_fob(print, model, 2.8, 2, "50%", { { "wall_sequence", wall_sequence } });
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const std::vector<std::string> order = fob_walls(*layer).order;
+        REQUIRE(std::count(order.begin(), order.end(), "inner") > 0);
+        const bool inner_first = wall_sequence == "inner wall/outer wall";
+        CHECK((order.front() == "inner") == inner_first);
+        CHECK((order.back() == "inner") == ! inner_first);
+        CHECK(std::count(order.begin(), order.end(), "hole") == 1);
+    }
+}
+
+// What is left between the contour line and a hole without a line is filled as wide as it is, so nothing reaches into
+// the hole. The thresholds of the gap fill choose whether it is.
+TEST_CASE("The gap beside a hole at a narrow place is filled up to the hole", "[Perimeters][NarrowPlace]")
+{
+    struct Case { bool thresholds; const char *from; const char *to; bool filled; };
+    const Case c = GENERATE(values<Case>({ { false, "0%", "100%", true }, { true, "0%", "100%", true }, { true, "0%", "10%", false }, { true, "60%", "100%", false } }));
+    CAPTURE(c.thresholds, c.from, c.to);
+    Print print;
+    Model model;
+    key_fob(print, model, 2.8, 1, "10%", { { "gap_fill_by_threshold", c.thresholds }, { "gap_fill_from", c.from }, { "gap_fill_to", c.to },
+                                           { "gap_infill_speed", "50" }, { "filter_out_gap_fill", 0. } }, 20.);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        REQUIRE(layer->lslices.front().holes.size() == 1);
+        Polygon hole = layer->lslices.front().holes.front();
+        hole.make_counter_clockwise();
+        double length = 0.;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erGapFill) {
+                    length += unscaled<double>(entity->length());
+                    Polygons covered;
+                    entity->polygons_covered_by_width(covered, 0.f);
+                    CHECK(intersection_ex(covered, offset(hole, -scaled<float>(0.12))).empty());
+                }
+        if (c.filled)
+            CHECK(length > 2.);
+        else
+            CHECK(length == 0.);
+    }
+}
+
+// The single line of a neck ends before it would turn towards the outline beside the wider parts it joins.
+TEST_CASE("The line along a neck stays in the middle up to the wider parts", "[Perimeters][NarrowPlace]")
+{
+    DynamicPrintConfig config = tube_config("classic", 1);
+    Print print;
+    Model model;
+    ModelObject *object = model.add_object();
+    object->name = "neck.stl";
+    TriangleMesh neck = make_cube(0.4, 20., 1.);
+    neck.translate(-0.2f, -10.f, 0.f);
+    object->add_volume(std::move(neck), ModelVolumeType::MODEL_PART, false);
+    for (const float y : { -10.f, 10.f }) {
+        TriangleMesh end = make_cylinder(4., 1.);
+        end.translate(0.f, y, 0.f);
+        object->add_volume(std::move(end), ModelVolumeType::MODEL_PART, false);
+    }
+    object->add_instance();
+    object->ensure_on_bed();
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const double middle = unscaled<double>(get_extents(layer->lslices).center().x());
+        double       length = 0.;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+                if (! entity->is_loop()) {
+                    length += unscaled<double>(entity->length());
+                    for (const Point &point : entity->as_polyline().points)
+                        CHECK_THAT(unscaled<double>(point.x()), Catch::Matchers::WithinAbs(middle, 0.02));
+                }
+        // The neck is 12mm long between the ends.
+        CHECK(length > 11.);
+    }
+}
+
+// A tube wall is the same all around: it has no narrow place, and both its lines still move apart for their overlap.
+TEST_CASE("A tube wall too narrow for its lines still grows on both sides", "[Perimeters][NarrowPlace]")
+{
+    DynamicPrintConfig config = tube_config("classic", 1);
+    Print print;
+    Model model;
+    round_tube(print, model, config, 0.8);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        size_t loops = 0;
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+                loops += entity->is_loop();
+        CHECK(loops == 2);
     }
 }

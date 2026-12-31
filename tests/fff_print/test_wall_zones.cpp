@@ -607,3 +607,41 @@ TEST_CASE("The circle paints a wall from inside only when it is asked to", "[Wal
     // The whole far wall, or without from_inside only the triangle it starts on.
     CHECK_THAT(area, WithinAbs(from_inside ? 100. : 50., 0.01));
 }
+
+// A 60 x 20 x 2 mm box with a 20 mm wide hole that leaves a wall of 0.4 mm at the front, less than one 0.5 mm line.
+TEST_CASE("The outer line at a narrow place beside a hole keeps the paint of the contour", "[WallZones][NarrowPlace]")
+{
+    const char *shift = GENERATE("0", "0.1", "-0.1");
+    CAPTURE(shift);
+    const float h = float(box_height);
+    std::vector<Vec3f> points;
+    for (const float z : {0.f, h}) {
+        for (const Vec2f &p : {Vec2f(-30.f, -10.f), Vec2f(30.f, -10.f), Vec2f(30.f, 10.f), Vec2f(-30.f, 10.f)})
+            points.emplace_back(p.x(), p.y(), z);
+        for (const Vec2f &p : {Vec2f(-10.f, -9.6f), Vec2f(10.f, -9.6f), Vec2f(10.f, 2.f), Vec2f(-10.f, 2.f)})
+            points.emplace_back(p.x(), p.y(), z);
+    }
+    std::vector<Vec3i32> faces;
+    for (int k = 0; k < 4; ++ k) {
+        const int l = (k + 1) % 4; // 0-3 contour, 4-7 hole, the same 8 higher at the top
+        for (const Vec3i32 &face : {Vec3i32(k, l, 8 + l), Vec3i32(k, 8 + l, 8 + k), Vec3i32(4 + l, 4 + k, 12 + k), Vec3i32(4 + l, 12 + k, 12 + l),
+                                    Vec3i32(8 + k, 8 + l, 12 + l), Vec3i32(8 + k, 12 + l, 12 + k), Vec3i32(l, k, 4 + k), Vec3i32(l, 4 + k, 4 + l)})
+            faces.emplace_back(face);
+    }
+    const Painter front = [](const Vec3f &center, const Vec3f &normal) {
+        return normal.y() < -0.9f && center.y() < -9.9f ? EnforcerBlockerType::WALL_ZONE_RED : EnforcerBlockerType::NONE; };
+    const DynamicPrintConfig config = zone_config({{"wall_generator", "classic"}, {"wall_loops", "1"}, {"outer_wall_line_width", "0.5"},
+        {"wall_zone_red_speed", 50.}, {"wall_zone_red_xy_compensation", shift}});
+    std::vector<double> length(20, 0.);
+    for (const WallMove &move : wall_moves(painted_gcode(TriangleMesh(points, faces), front, config), config))
+        if (move.layer >= 2 && on_front(move) && move.a.y() < -9.) {
+            length[move.layer] += move.length();
+            if (move.length() > 1.)
+                CHECK_THAT(move.speed, WithinAbs(0.5 * wall_speed, 1.));
+        }
+    // From one side of the box to the other, once.
+    for (int layer = 2; layer <= 10; ++ layer) {
+        CAPTURE(layer);
+        CHECK_THAT(length[layer], WithinAbs(59.5, 0.6));
+    }
+}

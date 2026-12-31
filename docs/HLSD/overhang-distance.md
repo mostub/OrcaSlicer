@@ -49,7 +49,8 @@ layer. `thin_out()` only removes corners that point away from the material, so t
 
 ## Walls wider than the model
 
-Where the model is too narrow for its wall lines, the classic wall generator grows it (`grow_for_walls()`), which would
+Where the model is too narrow for its wall lines, the classic wall generator grows it (`grow_for_walls()`, see
+[Narrow walls](narrow-walls.md)), which would
 reach over the limit at the end of an arm that is narrower than two lines. `PrintObject::limit_wall_growth()` therefore
 follows the wall generation:
 

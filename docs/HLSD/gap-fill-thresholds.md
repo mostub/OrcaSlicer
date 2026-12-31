@@ -32,6 +32,9 @@ point to the flow ratio. The n lines share the gap evenly: their centre lines li
 L / 2n from the edges of the walls. The lines have the role `erGapFill` and stay at the layer height when the height
 shift lowers the walls.
 
+A gap between a wall and a hole that has no line there is the exception, see [Narrow walls](narrow-walls.md): its line is
+only as wide as the gap, and a gap too narrow for the ordinary gap fill stays empty.
+
 ## Finding the gaps
 
 `GapFillByThreshold.cpp` takes the area inside the centre lines of the innermost walls. Its medial axis runs in the

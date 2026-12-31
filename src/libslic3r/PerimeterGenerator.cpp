@@ -31,6 +31,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <tuple>
 #include <unordered_set>
@@ -72,6 +73,9 @@ public:
     // hole is one, and so is e.g. a 1.5mm tube wall with 0.5mm walls: 3 lines, the two outer walls and gap fill
     // between them. A 2mm tube wall has room for an inner wall a side and is not. Only set for Inner/Outer/Inner.
     bool                                is_narrow_wall_hole = false;
+    // ORCA: the lines of the holes beside this outer contour that end where the contour has priority, see
+    // walls_along_contour().
+    Polylines                           open_hole_walls;
     // Children contour, may be both CCW and CW oriented (outer contours or holes).
     std::vector<PerimeterGeneratorLoop> children;
 
@@ -126,6 +130,42 @@ static bool detect_steep_overhang(const PrintRegionConfig *config,
     }
 
     return false;
+}
+
+// The line of a hole that ends where the contour has priority, with the overhangs and the fuzzy skin a loop would have.
+static ExtrusionEntity *open_hole_wall(const PerimeterGenerator &perimeter_generator, const Polyline &centerline)
+{
+    Arachne::ExtrusionLine line(0, true);
+    line.junctions.reserve(centerline.points.size());
+    for (const Point &point : centerline.points)
+        line.junctions.emplace_back(point, perimeter_generator.ext_perimeter_flow.scaled_width(), 0);
+    apply_fuzzy_skin(&line, perimeter_generator, false, false);
+    Polyline polyline;
+    for (const Arachne::ExtrusionJunction &junction : line.junctions)
+        polyline.points.emplace_back(junction.p);
+    polyline.remove_duplicate_points();
+    if (polyline.points.size() < 2)
+        return nullptr;
+
+    const Flow    &flow = perimeter_generator.ext_perimeter_flow;
+    ExtrusionPaths paths;
+    if (perimeter_generator.config->detect_overhang_wall && perimeter_generator.layer_id > perimeter_generator.object_config->raft_layers) {
+        const Polygons supported = ClipperUtils::clip_clipper_polygons_with_subject_bbox(
+            perimeter_generator.m_external_lower_polygons_series.back(), get_extents(polyline).inflated(SCALED_EPSILON));
+        extrusion_paths_append(paths, intersection_pl(Polylines{ polyline }, supported), erExternalPerimeter,
+                               perimeter_generator.ext_mm3_per_mm(), flow.width(), float(perimeter_generator.layer_height));
+        extrusion_paths_append(paths, diff_pl(Polylines{ polyline }, supported), erOverhangPerimeter, perimeter_generator.mm3_per_mm_overhang(),
+                               perimeter_generator.overhang_flow.width(), perimeter_generator.overhang_flow.height());
+        if (paths.empty())
+            return nullptr;
+        const Point start = polyline.first_point();
+        chain_and_reorder_extrusion_paths(paths, &start);
+    } else
+        extrusion_paths_append(paths, Polylines{ polyline }, erExternalPerimeter, perimeter_generator.ext_mm3_per_mm(), flow.width(),
+                               float(perimeter_generator.layer_height));
+    if (paths.size() == 1)
+        return new ExtrusionPath(std::move(paths.front()));
+    return new ExtrusionMultiPath(std::move(paths));
 }
 
 static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perimeter_generator, const PerimeterGeneratorLoops &loops, ThickPolylines &thin_walls,
@@ -314,6 +354,13 @@ static ExtrusionEntityCollection traverse_loops(const PerimeterGenerator &perime
             eloop->inset_idx = loop.depth;
             if (loop.is_contour) {
                 out.append(std::move(children.entities));
+                // As the loops of the holes, they run against the contour and are printed before it.
+                for (const Polyline &line : loop.open_hole_walls)
+                    if (ExtrusionEntity *wall = open_hole_wall(perimeter_generator, line)) {
+                        if (perimeter_generator.config->wall_direction != WallDirection::CounterClockwise)
+                            wall->reverse();
+                        out.entities.emplace_back(wall);
+                    }
                 out.entities.emplace_back(eloop);
             } else {
                 out.entities.emplace_back(eloop);
@@ -1488,7 +1535,8 @@ static void defer_unsupported_loops(const PerimeterGenerator &perimeter_generato
 // ORCA: grows the slices where they are too narrow for their walls to the width wall_cross_section() gives, around the
 // medial axis of the narrow parts, and only there. The medial axis keeps to parts between facing edges, so corners
 // do not grow. Coordinates are scaled.
-static ExPolygons grow_for_walls(const ExPolygons &slices, int loops, const WallSpacings &spacings)
+// The walls between a contour and one of `narrow_holes` do not grow, see walls_along_contour().
+static ExPolygons grow_for_walls(const ExPolygons &slices, int loops, const WallSpacings &spacings, const Polygons &narrow_holes)
 {
     // Wider than this, every shell has room for its two lines.
     double max_width = spacings.ext_width + spacings.outer_outer;
@@ -1502,8 +1550,21 @@ static ExPolygons grow_for_walls(const ExPolygons &slices, int loops, const Wall
     // The medial axis runs on to the edge of the narrow part. Only where the model holds an outer line does it grow.
     const ExPolygons centerline_room = offset_ex(slices, -float(0.45 * spacings.ext_width));
     Polygons         grown;
-    auto grow_along = [&centerline_room, &grown](const Point &a, const Point &b, double width) {
-        const Polylines centerline = intersection_pl(Polylines{ Polyline(a, b) }, centerline_room);
+    // Beside a contour and one of the narrow holes, no further from the hole than a wall is wide that needs to grow. The
+    // medial axis leaves the middle of the wall at the ends of the narrow part, so it is not enough to look there.
+    ExPolygons kept;
+    if (! narrow_holes.empty()) {
+        Polygons contours, holes = narrow_holes;
+        for (const ExPolygon &expolygon : slices)
+            contours.emplace_back(expolygon.contour);
+        for (Polygon &hole : holes)
+            hole.make_counter_clockwise();
+        kept = diff_ex(offset(holes, float(max_width)), offset(contours, -float(0.55 * max_width)));
+    }
+    auto grow_along = [&centerline_room, &grown, &kept](const Point &a, const Point &b, double width) {
+        Polylines centerline = intersection_pl(Polylines{ Polyline(a, b) }, centerline_room);
+        if (! kept.empty())
+            centerline = diff_pl(centerline, kept);
         const double    radius     = 0.5 * width;
         if (! centerline.empty())
             append(grown, offset(centerline, float(radius), jtRound, 0.01 * radius, etOpenRound));
@@ -1546,6 +1607,183 @@ static ExPolygons grow_for_walls(const ExPolygons &slices, int loops, const Wall
             }
     }
     return grown.empty() ? slices : union_ex(slices, grown);
+}
+
+// How much closer than their spacing the lines of the contour and of a hole may come before the one of the hole ends.
+static double contour_first_squeeze(const WallSpacings &spacings)
+{
+    return std::max(spacings.tolerance, 0.1 * spacings.outer_outer);
+}
+
+// ORCA: the holes whose wall to the contour narrows to a single line on part of the way. There the line of the contour
+// has priority, see walls_along_contour(). A wall that is the same all around a hole, as that of a tube, has no such
+// place, nor has one that holds two lines everywhere, if only moved apart by grow_for_walls().
+static Polygons holes_with_narrow_place(const ExPolygons &slices, int loops, const WallSpacings &spacings)
+{
+    const double step = 0.25 * spacings.ext_width;
+    Polygons     out;
+    for (const ExPolygon &expolygon : slices) {
+        if (expolygon.holes.empty())
+            continue;
+        const AABBTreeLines::LinesDistancer<Line> contour{ expolygon.contour.lines() };
+        for (const Polygon &hole : expolygon.holes) {
+            double min_width = std::numeric_limits<double>::max(), max_width = 0.;
+            for (const Line &line : hole.lines()) {
+                const int steps = std::max(1, int(std::ceil(line.length() / step)));
+                for (int i = 0; i < steps; ++ i) {
+                    const Vec2d  position = line.a.cast<double>() + (double(i) / steps) * line.vector().cast<double>();
+                    const double width    = contour.distance_from_lines<false>(position.cast<coord_t>());
+                    min_width = std::min(min_width, width);
+                    max_width = std::max(max_width, width);
+                }
+            }
+            if (wall_cross_section(min_width, loops, spacings).lines == 1 && wall_cross_section(max_width, loops, spacings).lines > 1 &&
+                max_width - min_width > std::max(2. * spacings.tolerance, 0.05 * spacings.ext_width))
+                out.emplace_back(hole);
+        }
+    }
+    return out;
+}
+
+// The outer walls where the contour has priority over the holes, see walls_along_contour().
+struct WallsAlongContour
+{
+    Polygons   contours;   // centerlines of the contours, closed all around
+    Polygons   holes;      // centerlines of the holes that keep their distance all around
+    Polylines  open_holes; // what is left of those that do not, the material on the left as along any hole
+    ExPolygons inside;     // the area inside the centerlines, those the holes do not get included
+    ExPolygons gaps;       // between the contour line and the hole where the hole has no line
+    Polygons   strip;      // the part of `inside` between the contour line and a hole that has no line there
+    Polygons   no_infill;  // the part of the strip next to the hole
+};
+
+// ORCA: outer walls of an island with holes_with_narrow_place(). The line of the contour runs through on its place,
+// half a line inside the contour, and is at a wall narrower than itself exact on the outside. The line of a hole ends
+// where it would come closer to that line than their spacing. `width_over_spacing` is by how much a line is wider than
+// its flow spacing: the gap fill takes the widths of the gaps as spacings.
+static WallsAlongContour walls_along_contour(const ExPolygons &slices, const WallSpacings &spacings, double width_over_spacing)
+{
+    WallsAlongContour out;
+    const float  half_width = float(0.5 * spacings.ext_width);
+    const double distance   = std::max(spacings.outer_outer - contour_first_squeeze(spacings), spacings.tolerance);
+    ExPolygons   filled;
+    for (const ExPolygon &expolygon : slices)
+        filled.emplace_back(expolygon.contour);
+    const ExPolygons contour_area = offset_ex(filled, -half_width);
+    // Clear of the contour line, and with room for a line beside it.
+    const ExPolygons off_contour = offset_ex(contour_area, -float(0.5 * std::min(distance, spacings.tolerance)));
+    const ExPolygons with_room   = offset_ex(contour_area, -float(distance));
+    const ExPolygons inside      = offset_ex(slices, -half_width);
+    out.contours = to_polygons(contour_area);
+
+    Polylines left_out; // where a hole gets no line
+    for (const Polygon &outline : to_polygons(inside)) {
+        const Polyline closed = outline.split_at_first_point();
+        if (diff_pl(Polylines{ closed }, with_room).empty()) {
+            // An area between holes only has an outline of its own.
+            (outline.is_counter_clockwise() ? out.contours : out.holes).emplace_back(outline);
+            continue;
+        }
+        Polylines pieces = intersection_pl(Polylines{ closed }, with_room);
+        // Clipping may turn a piece round: the area inside belongs on its left.
+        for (Polyline &piece : pieces) {
+            const Vec2d a = piece.points[0].cast<double>(), b = piece.points[1].cast<double>(), along = (b - a).normalized();
+            const Vec2d left = 0.5 * (a + b) + scaled<double>(0.005) * Vec2d(-along.y(), along.x());
+            const Point point = left.cast<coord_t>();
+            if (std::none_of(inside.begin(), inside.end(), [&point](const ExPolygon &area) { return area.contains(point); }))
+                piece.reverse();
+        }
+        // Clipping leaves a piece cut at the first point of the outline in two.
+        for (size_t i = 0; i < pieces.size(); ++ i)
+            for (size_t j = 0; j < pieces.size(); ++ j)
+                if (i != j && pieces[i].last_point() == closed.first_point() && pieces[j].first_point() == closed.first_point()) {
+                    append(pieces[i].points, Points(pieces[j].points.begin() + 1, pieces[j].points.end()));
+                    pieces.erase(pieces.begin() + j);
+                    i = pieces.size();
+                    break;
+                }
+        Polylines kept;
+        for (Polyline &piece : pieces)
+            if (piece.length() >= spacings.ext_width)
+                kept.emplace_back(std::move(piece));
+        append(left_out, diff_pl(intersection_pl(Polylines{ closed }, off_contour), offset(kept, float(spacings.tolerance))));
+        append(out.open_holes, std::move(kept));
+    }
+    out.inside = inside;
+    if (left_out.empty())
+        return out;
+
+    out.strip     = to_polygons(intersection_ex(diff_ex(inside, with_room), offset(left_out, float(distance + spacings.tolerance))));
+    out.no_infill = intersection(out.strip, offset(left_out, half_width));
+
+    const float half_line = half_width + float(0.5 * width_over_spacing);
+    Polygons    lines     = diff(offset(contour_area, half_line), offset(contour_area, -half_line));
+    append(lines, offset(out.open_holes, half_line, jtRound, 0.01 * half_line, etOpenRound));
+    append(lines, offset(diff_ex(inside, out.strip), half_line));
+    out.gaps = diff_ex(intersection_ex(offset_ex(slices, -float(0.5 * width_over_spacing)), offset(left_out, half_line + float(distance))), lines);
+    return out;
+}
+
+// ORCA: beside a wider part of the model, which has loops, the medial axis of what they leave of a narrow part turns
+// towards the outline, and the line would reach out of the model there. Ends the lines before that. `loops` is the area
+// inside the loops.
+static void trim_ends_beside_loops(ThickPolylines &lines, const ExPolygons &slices, ExPolygons loops, double line_width)
+{
+    if (lines.empty())
+        return;
+    // The tiny loops at the corners of a narrow wall are no wider part.
+    loops.erase(std::remove_if(loops.begin(), loops.end(), [line_width](const ExPolygon &loop) {
+        return offset_ex(loop, -float(0.25 * line_width)).empty(); }), loops.end());
+    if (loops.empty())
+        return;
+    const AABBTreeLines::LinesDistancer<Line> outline{ to_lines(slices) };
+    const AABBTreeLines::LinesDistancer<Line> loop_lines{ to_lines(loops) };
+    const double step = 0.02 * line_width;
+    auto trim_start = [&](ThickPolyline &line) {
+        const Point start = line.first_point();
+        if (loop_lines.distance_from_lines<false>(start) > line_width)
+            return;
+        // As long as the outline gets further away by more than a tenth of the way, the line comes from the side.
+        double   before = outline.distance_from_lines<false>(start), along = 0., cut = 0.;
+        size_t   cut_segment = 0;
+        Point    cut_point   = start;
+        for (size_t i = 0; i + 1 < line.points.size() && along - cut < 5. * step && along < line_width; ++ i) {
+            const Vec2d  a      = line.points[i].cast<double>();
+            const Vec2d  vector = line.points[i + 1].cast<double>() - a;
+            const double length = vector.norm();
+            const int    steps  = std::max(1, int(std::ceil(length / step)));
+            for (int k = 1; k <= steps && along - cut < 5. * step; ++ k) {
+                const Point  point = (a + (double(k) / steps) * vector).cast<coord_t>();
+                const double now   = outline.distance_from_lines<false>(point);
+                along += length / steps;
+                if (now - before > 0.1 * length / steps) {
+                    cut         = along;
+                    cut_segment = i;
+                    cut_point   = point;
+                }
+                before = now;
+            }
+        }
+        // A line that is short all in all keeps its place, so that no wall is lost.
+        if (cut < 2. * step || cut > 0.4 * line.length())
+            return;
+        line.points.erase(line.points.begin(), line.points.begin() + cut_segment);
+        line.width.erase(line.width.begin(), line.width.begin() + 2 * cut_segment);
+        line.points.front() = cut_point;
+        if (line.points.size() > 2 && line.points[0] == line.points[1]) {
+            line.points.erase(line.points.begin());
+            line.width.erase(line.width.begin(), line.width.begin() + 2);
+        }
+    };
+    for (ThickPolyline &line : lines) {
+        if (line.points.size() < 2 || line.first_point() == line.last_point())
+            continue;
+        trim_start(line);
+        line.reverse();
+        trim_start(line);
+        line.reverse();
+    }
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ThickPolyline &line) { return line.length() < SCALED_EPSILON; }), lines.end());
 }
 
 // ORCA: single lines of an inner shell, along the middle of the room the last shell `region` left where the shell
@@ -1664,7 +1902,7 @@ void PerimeterGenerator::process_classic()
     const double gap_fill_min_width = 0.2 * std::min(perimeter_width, ext_perimeter_width) * (1 - INSET_OVERLAP_TOLERANCE);
 
     // 3DKG: the gap fill between the walls by two thresholds. It takes the place of the gap fill below, which then finds
-    // no gaps, see docs/HLSD/gap-fill-thresholds.md.
+    // no gaps but those beside a hole, see docs/HLSD/gap-fill-thresholds.md.
     const bool        gap_fill_thresholds = this->config->gap_fill_by_threshold && has_gap_fill && ! m_spiral_vase;
     GapFillThresholds thresholds;
     thresholds.line_width = this->sparse_infill_flow.scaled_width();
@@ -1735,6 +1973,7 @@ void PerimeterGenerator::process_classic()
         GapFillByThreshold threshold_gaps;
         ExPolygons         left_by_walls; // inside the walls where the next wall found no room
         ExPolygons         innermost;     // inside the last walls
+        Polygons           no_hole_line;  // where a hole has no line beside the contour, nothing is between two walls
         Polygons   one_wall_kept_bands;
         bool       apply_one_wall_top = false;
         if (loop_number >= 0) {
@@ -1748,10 +1987,13 @@ void PerimeterGenerator::process_classic()
                 // Calculate next onion shell of perimeters.
                 ExPolygons offsets;
                 ExPolygons offsets_with_smaller_width;
+                std::optional<WallsAlongContour> along_contour;
                 if (i == 0) {
                     // ORCA: the walls keep their lines where the model is too narrow for them. The model grows there
                     // first, so the shells below keep their spacing, see wall_cross_section().
-                    ExPolygons grown = grow_for_walls(last, loop_number + 1, wall_spacings);
+                    const Polygons narrow_holes  = m_spiral_vase ? Polygons() : holes_with_narrow_place(last, loop_number + 1, wall_spacings);
+                    const bool     contour_first = ! narrow_holes.empty();
+                    ExPolygons grown = grow_for_walls(last, loop_number + 1, wall_spacings, narrow_holes);
                     if (grown != last) {
                         if (this->wall_growth_room != nullptr)
                             grown = union_ex(last, intersection_ex(grown, *this->wall_growth_room));
@@ -1759,10 +2001,23 @@ void PerimeterGenerator::process_classic()
                             append(*this->slices_grown_for_walls, grown);
                         last = std::move(grown);
                     }
-                    offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
+                    if (contour_first) {
+                        along_contour = walls_along_contour(last, wall_spacings, double(ext_perimeter_width - ext_perimeter_spacing));
+                        offsets       = along_contour->inside;
+                        no_hole_line  = union_(along_contour->strip);
+                        append(threshold_gaps.covered, along_contour->no_infill);
+                        if (has_gap_fill)
+                            append(gaps, along_contour->gaps);
+                    } else
+                        offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
                     // Narrower than one outer line: one line of the outer wall width along the middle.
                     // medial axis requires non-overlapping geometry
-                    const ExPolygons narrow = diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset));
+                    ExPolygons narrow = diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset));
+                    if (contour_first) {
+                        // The line along the contour fills its part.
+                        const float reach = float(ext_perimeter_width / 2.) + ClipperSafetyOffset;
+                        narrow = diff_ex(narrow, diff(offset(along_contour->contours, reach), offset(along_contour->contours, -reach)));
+                    }
                     // The opening by a third of the nozzle keeps the medial axis off the slivers the offsets leave along
                     // the outer loop. Away from the loop, a part of the model narrower than that is a wall of its own:
                     // it opens by no more than min_width, as a third of a large nozzle would drop whole walls.
@@ -1772,6 +2027,7 @@ void PerimeterGenerator::process_classic()
                         opening_ex(diff_ex(narrow, offset(offsets, float(0.75 * ext_perimeter_width))), float(min_width / 2.)));
                     for (ExPolygon &ex : expp)
                         ex.medial_axis(min_width, ext_perimeter_width, &thin_walls);
+                    trim_ends_beside_loops(thin_walls, last, offsets, double(ext_perimeter_width));
                     // variable_width() takes the widths as spacings: the spacing of the outer wall gives its line width.
                     for (ThickPolyline &thin_wall : thin_walls)
                         std::fill(thin_wall.width.begin(), thin_wall.width.end(), double(ext_perimeter_spacing));
@@ -1823,7 +2079,8 @@ void PerimeterGenerator::process_classic()
                         const Polygons walls_inside = union_(offset(offsets, float(distance + 10)),
                                                              offset(middle_lines[i], float(distance + 10)));
                         thresholds.wall_width = i == 1 ? ext_perimeter_width : perimeter_width;
-                        gap_fill_by_threshold(last, walls_inside, thresholds, threshold_gaps);
+                        gap_fill_by_threshold(last, no_hole_line.empty() ? walls_inside : union_(walls_inside, no_hole_line), thresholds,
+                                              threshold_gaps);
                         append(left_by_walls, opening_ex(diff_ex(last, walls_inside), float(min_spacing / 2.)));
                     } else if (gap_fill_thresholds)
                         innermost = last;
@@ -1836,7 +2093,7 @@ void PerimeterGenerator::process_classic()
                             offset(last,    - float(0.5 * distance)),
                             union_(offset(offsets, float(0.5 * distance + 10)), middle_band)));  // safety offset
                 }
-                if (offsets.empty() && offsets_with_smaller_width.empty()) {
+                if (offsets.empty() && offsets_with_smaller_width.empty() && ! along_contour) {
                     // Store the number of loops actually generated.
                     loop_number = i - 1;
                     // No region left to be filled in.
@@ -1846,7 +2103,18 @@ void PerimeterGenerator::process_classic()
                     // If i > loop_number, we were looking just for gaps.
                     break;
                 }
-                {
+                if (along_contour) {
+                    for (const Polygon &contour : along_contour->contours)
+                        contours[i].emplace_back(contour, i, true);
+                    for (const Polygon &hole : along_contour->holes)
+                        holes[i].emplace_back(hole, i, false);
+                    for (Polyline &line : along_contour->open_holes)
+                        for (PerimeterGeneratorLoop &contour : contours[i])
+                            if (contour.polygon.contains(line.points[line.points.size() / 2])) {
+                                contour.open_hole_walls.emplace_back(std::move(line));
+                                break;
+                            }
+                } else {
                     for (const ExPolygon& expolygon : offsets) {
                         // Outer contour may overlap with an inner contour,
                         // inner contour may overlap with another inner contour,
@@ -1936,7 +2204,7 @@ void PerimeterGenerator::process_classic()
                 if (last.empty())
                     last = std::move(innermost);
                 thresholds.wall_width = loop_number == 0 ? ext_perimeter_width : perimeter_width;
-                gap_fill_by_threshold(last, {}, thresholds, threshold_gaps);
+                gap_fill_by_threshold(last, no_hole_line, thresholds, threshold_gaps);
             }
             append(last, std::move(left_by_walls));
 
@@ -2207,9 +2475,15 @@ void PerimeterGenerator::process_classic()
         } // for each loop of an island
 
         // fill gaps
-        if (! gaps.empty()) { // collapse
+        if (! gaps.empty() && (! gap_fill_thresholds || thresholds.to > std::max(gap_fill_min_width, thresholds.from))) { // collapse
             double min = gap_fill_min_width;
             double max = 2. * perimeter_spacing;
+            // With the thresholds only gaps beside a hole are left, where the contour has priority. The thresholds
+            // choose among them, but the line is as wide as the gap: a wider one would reach into the hole.
+            if (gap_fill_thresholds) {
+                min = std::max(min, thresholds.from);
+                max = std::min(max, thresholds.to + scaled<double>(outer_wall_fit_tolerance));
+            }
             ExPolygons gaps_ex = diff_ex(
                 //FIXME offset2 would be enough and cheaper.
                 opening_ex(gaps, float(min / 2.)),
