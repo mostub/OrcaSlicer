@@ -34,6 +34,9 @@ line of the contour would turn back around the hole, and a separate line would c
 - The area inside the lines stays as if the hole had its line all around, so inner walls and infill keep their distance.
   No infill goes where the line is missing.
 
+With a limited [overhang distance](overhang-distance.md) the rule leaves out a hole where the line of the contour would reach
+too far over the layer below.
+
 A wall that is the same all around a hole, as that of a tube, and one that holds two lines everywhere, even if moved
 apart, keep the other rules, and so do walls with the contour on both sides, where neither side can have priority. A
 spiral vase has only one line.

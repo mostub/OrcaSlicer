@@ -180,10 +180,20 @@ public:
     ExPolygons 				 uncompensated_lslices;
     // 3DKG: The painted wall zones of this layer, nullptr without paint.
     std::shared_ptr<const WallZoneMap> wall_zones;
-    // 3DKG: The islands that grew for their walls and the room they had for it, unset for no limit. Only filled while
-    // PrintObject::make_perimeters() runs with the overhang distance limited.
+    // 3DKG: Whether the overhang distance cut something off this layer.
+    bool                     cut_to_overhang_distance { false };
+    // 3DKG: The islands that grew for their walls, for each hole what the line of the contour covers at it, and the room
+    // they had for it, unset for no limit. Only filled while PrintObject::make_perimeters() runs with the overhang
+    // distance limited.
     ExPolygons               slices_grown_for_walls;
+    std::vector<ExPolygons>  contour_lines_at_holes;
     std::optional<ExPolygons> wall_growth_room;
+    // 3DKG: Whether the walls have single lines, with the overhang distance limited.
+    bool                     has_single_lines { false };
+    // 3DKG: What the walls are laid in where the ends of their lines would reach too far over those of the layer below.
+    std::optional<ExPolygons> wall_outline;
+    // 3DKG: Whether the ends of the single lines are looked after although nothing was cut off this layer.
+    bool                     short_single_lines { false };
     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
     std::vector<BoundingBox> lslices_bboxes;
     // Orca: for separated infills / per-model centering / octree infills. Aligned with lslices: for each

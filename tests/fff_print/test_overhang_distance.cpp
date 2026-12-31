@@ -341,6 +341,119 @@ TEST_CASE("Walls that need more room than a narrow part has keep within the over
         CHECK(step > 9.);
 }
 
+namespace {
+
+// What the lines of a layer cover, with their round ends.
+void append_covered(Polygons &covered, const ExtrusionEntityCollection &lines)
+{
+    for (const ExtrusionEntity *entity : lines.flatten().entities) {
+        ExtrusionPaths paths;
+        if (const auto *loop = dynamic_cast<const ExtrusionLoop *>(entity))
+            paths = loop->paths;
+        else if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath *>(entity))
+            paths = multi_path->paths;
+        else if (const auto *path = dynamic_cast<const ExtrusionPath *>(entity))
+            paths = {*path};
+        for (const ExtrusionPath &path : paths)
+            append(covered, offset(path.polyline.to_polyline(), scaled<float>(0.5 * path.width), jtRound, scale_(1e-3), etOpenRound));
+    }
+}
+
+ExPolygons printed(const Layer &layer)
+{
+    Polygons covered;
+    for (const LayerRegion *region : layer.regions()) {
+        append_covered(covered, region->perimeters);
+        append_covered(covered, region->thin_fills);
+        append_covered(covered, region->fills);
+    }
+    return union_ex(covered);
+}
+
+double mm2(const ExPolygons &expolygons) { return area(expolygons) * SCALING_FACTOR * SCALING_FACTOR; }
+
+// A frame that starts in the air beside a block, its bars `bar` mm wide: two arms go out from the block, turn round the
+// corners and meet in the middle of the far bar.
+std::vector<Part> frame_beside_block(double bar)
+{
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 10., 14., 16.)});
+    parts.push_back({block(9., 0., 2., 20., bar, 16.)});
+    parts.push_back({block(9., 14. - bar, 2., 20., 14., 16.)});
+    parts.push_back({block(20. - bar, 0., 2., 20., 14., 16.)});
+    return parts;
+}
+
+} // namespace
+
+TEST_CASE("The arms of a ring in the air are printed layer by layer and meet without a trace beside them", "[OverhangDistance]")
+{
+    // Two lines short of room, and one line wider than the bar, as that of 3 mm in an arch of 2.4 mm.
+    const double bar = GENERATE(1.8, 0.8);
+    CAPTURE(bar);
+    Print print;
+    Model model;
+    slice_parts(print, model, frame_beside_block(bar), limited_config({{"wall_generator", "classic"}}));
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 32);
+
+    const ExPolygons whole = slices_of(*object.get_layer(31));
+    REQUIRE(whole.size() == 1);
+    REQUIRE(whole.front().holes.size() == 1);
+    // A single line reaches out of a bar narrower than itself on both sides, and lines short of room move apart.
+    const ExPolygons around = offset_ex(whole, scaled<float>(0.4));
+    // Beside the block, whose infill is no concern here.
+    const BoundingBox box = get_extents(whole);
+    const Polygons    arms{BoundingBox(Point(box.min.x() + scaled<coord_t>(12.5), box.min.y()), box.max).inflated(scaled<coord_t>(2.)).polygon()};
+    ExPolygons       below;
+    int              closed = -1;
+    for (int i = 0; i < 32; ++i) {
+        CAPTURE(i);
+        const Layer     &layer = *object.get_layer(i);
+        const ExPolygons lines = printed(layer);
+        CHECK_THAT(mm2(diff_ex(intersection_ex(lines, arms), around)), WithinAbs(0., 0.01));
+        if (i > 0) {
+            CHECK_THAT(mm2(opening_ex(diff_ex(intersection_ex(lines, arms), offset_ex(below, scaled<float>(distance + 0.1), jtRound, scale_(1e-3))), scaled<float>(0.01))), WithinAbs(0., 0.01));
+            // Every arm has its line, which ends at most two and a half line widths before it.
+            CHECK(mm2(diff_ex(intersection_ex(layer.lslices, arms), offset_ex(lines, scaled<float>(2.5)))) < 0.01);
+        }
+        if (closed < 0 && layer.lslices.front().holes.size() == 1)
+            closed = i;
+        below = lines;
+    }
+    CHECK(closed > 15);
+}
+
+TEST_CASE("The line of a contour does not run through a hole further out than the overhang distance", "[OverhangDistance]")
+{
+    const bool cut = GENERATE(false, true);
+    CAPTURE(cut);
+    // A square hole in a frame, whose wall is 1.6 mm wide on one side from z = 2 on. A line of 3 mm along the contour
+    // reaches 1.4 mm into the hole there, over a layer that ends at the hole.
+    std::vector<Part> parts;
+    parts.push_back({block(0., 0., 0., 7., 28., 6.)});
+    parts.push_back({block(6., 0., 0., 21., 7., 6.)});
+    parts.push_back({block(6., 21., 0., 21., 28., 6.)});
+    parts.push_back({block(21., 0., 0., 28., 28., 2.)});
+    parts.push_back({block(20.9, 0., 2., 22.6, 28., 6.)});
+    Print print;
+    Model model;
+    slice_parts(print, model, std::move(parts), limited_config({{"limit_overhang_distance", cut ? "1" : "0"}, {"wall_generator", "classic"}, {"nozzle_diameter", "3"},
+        {"line_width", "3"}, {"outer_wall_line_width", "3"}, {"inner_wall_line_width", "3"}, {"initial_layer_line_width", "3"}}));
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 12);
+    for (int i = 4; i < 12; ++i) {
+        CAPTURE(i);
+        const Layer      &layer = *object.get_layer(i);
+        const BoundingBox slices = get_extents(slices_of(layer));
+        // The middle of the narrow side, from the hole inwards.
+        const BoundingBox side(Point(slices.max.x() - scaled<coord_t>(5.), slices.center().y() - scaled<coord_t>(2.)), Point(slices.max.x() + scaled<coord_t>(2.), slices.center().y() + scaled<coord_t>(2.)));
+        const BoundingBox lines = get_extents(intersection_ex(printed(layer), Polygons{side.polygon()}));
+        const double      in_hole = unscaled(slices.max.x() - lines.min.x()) - 1.6;
+        CHECK_THAT(in_hole, WithinAbs(cut ? 0.7 : 1.4, 0.05));
+    }
+}
+
 TEST_CASE("Slicing tells how much of an object the overhang distance cut off", "[OverhangDistance]")
 {
     const bool cut = GENERATE(false, true);

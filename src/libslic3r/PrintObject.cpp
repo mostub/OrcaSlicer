@@ -630,8 +630,11 @@ void PrintObject::make_perimeters()
     }
 
     // A canceled run may have left these behind.
-    for (Layer *layer : m_layers)
+    for (Layer *layer : m_layers) {
         layer->wall_growth_room.reset();
+        layer->wall_outline.reset();
+        layer->short_single_lines = false;
+    }
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
         tbb::blocked_range<size_t>(0, m_layers.size()),

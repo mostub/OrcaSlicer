@@ -445,6 +445,8 @@ void Layer::make_perimeters()
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
 
     this->slices_grown_for_walls.clear();
+    this->contour_lines_at_holes.clear();
+    this->has_single_lines = false;
 
     const auto clear_generated_extrusions = [](LayerRegion *layer_region) {
         layer_region->perimeters.clear();

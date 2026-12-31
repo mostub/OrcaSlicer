@@ -22,6 +22,18 @@ From the second layer up, by `OverhangDistance::limit()`:
 The first layer with slices is never cut. The rule applies with supports too; they are generated for the cut shape. A
 spiral vase, whole or in a height range, and a belt printer are left out.
 
+## Arms that meet
+
+Two arms that grow towards each other, as the two sides of a ring that starts in the air, touch with their round ends at
+one point first. The connection there is narrower than a line and has a notch beside it, which the wall lines would
+follow into the opening. `limit()` therefore takes the connection out again until the notch is no deeper than a tenth of
+the width of the outer wall (`max_notch_depth`), so the arms close a layer or two later, all at once.
+
+- The bottom of a notch is a corner into the material that growing two parts of the layer below makes. The parts must not
+  be connected around it within two line widths. A notch of the model or a closing hole is no such place.
+- A connection longer than two line widths (`max_neck_length`) has room for lines of its own and stays.
+- Only material that does not lie on the layer below is taken out, so the limit holds and the arms never get shorter.
+
 ## Order
 
 `PrintObject::limit_overhang_distance()` runs twice, each time from the bottom up in one thread, as every layer depends
@@ -58,10 +70,37 @@ follows the wall generation:
 - A layer whose growth reaches further than the distance over that outline of the layer below gets its walls made once
   more, with the growth cut to it (`Layer::wall_growth_room`).
 
-Only the layers concerned are made again, in parallel, so a part without narrow places costs next to nothing.
+The same pass, with the classic wall generator, holds two more things to the limit:
+
+- **Line ends.** A line rounds the corners of its outline. Along the slanted end of an arm it moves on further per layer
+  than the outline does. In layers that were cut, `OverhangDistance::limit_line_ends()` compares what the lines cover with
+  that of the layer below and cuts the outline of the walls (`Layer::wall_outline`), not the slices. Wider parts than two
+  lines are left as they are, so where such an arm turns a corner its lines may reach further by up to half a line width.
+- **The contour at a narrow place.** The line of a contour that runs through beside a hole (see
+  [Narrow walls](narrow-walls.md)) covers part of the hole. Where that reaches too far over the layer below, the hole keeps
+  its own rules.
+
+The layers concerned are made again in parallel, so a part without narrow places costs next to nothing. Cut layers with
+single lines are made one after the other from the bottom up: they are measured from what the walls below cover, not from
+the slices, and so are the layers above until their lines have caught up.
+
+## Short arms
+
+An arm narrower than a line gets a single line along its middle. Normally one shorter than two line widths is left out, so
+the arms of a cut layer would miss their first layers and appear all at once, over nothing. In cut layers
+`middle_lines_of_arms()` lays it however short it is:
+
+- It takes the middle of the arm around the missing piece. The medial axis of a short piece alone has branches to the
+  corners as long as the middle, which would be printed across the arm.
+- The line ends where the arm has its full width, not at its tip or in a corner of it, and keeps to what the layer below
+  carries. Two arms that meet stay apart until the line can pass between them.
+
+The lines of an arm may so end a line width or two before its slices. The volume the slicing reports as cut off counts
+the slices, not this difference.
 
 ## What the rule does not cover
 
+- With Arachne walls, the line ends and the short arms are not looked after.
 - A neck narrower than a line may get no line at all, although the next layer rests on it. This happens where a part
   touches the one below by a corner only: the first layer or two of the slope stay unprinted there.
 - A single line along a part narrower than itself keeps its width.

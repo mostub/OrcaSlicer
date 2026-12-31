@@ -27,6 +27,15 @@ ExPolygons grow(const ExPolygons &below, double distance);
 // filled, so that no line of `line_width` mm has to follow it; 0 lets them meet at once.
 ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double distance, double line_width = 0.);
 
+// The part of `outline`, what the walls of a layer are laid in, whose lines reach at most `distance` over those of the layer
+// below, which were laid in `below`. A line rounds the corners of its outline, so along the slanted end of an arm it moves on
+// further than the outline does. Only cuts parts narrower than two lines and what is next to `held_back`, the part of the
+// layer below that was cut off here.
+ExPolygons limit_line_ends(const ExPolygons &outline, const ExPolygons &below, const ExPolygons &held_back, double distance, double line_width);
+
+// Whether more of `lines`, what the walls cover outside of the slices, lies outside of `room` than the rounding of the offsets.
+bool exceeds(const ExPolygons &lines, const ExPolygons &room);
+
 // Cuts the slices of one region to the limited outline of its layer. An expolygon that is not cut is returned as it is.
 ExPolygons clip(const ExPolygons &slices, const ExPolygons &limited_outline);
 
