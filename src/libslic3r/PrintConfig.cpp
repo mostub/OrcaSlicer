@@ -1976,6 +1976,23 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionPercent(0));
 
+    // 3DKG
+    def = this->add("line_end_distance", coFloatOrPercent);
+    // TRN A single line along a narrow wall ends next to the line of the wider part it joins. This is the gap between its end and the middle of that other line.
+    def->label = L("Line end distance to neighbor line");
+    def->category = L("Quality");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Where a wall narrows down to a single line, this is the distance from the end of that line to the middle of the neighboring wall line, "
+                     "in millimeters or as a percentage of the outer wall line width. "
+                     "At 0 the line ends in the middle of its neighbor and the wall is closed. At 50% it ends at the edge of its neighbor. "
+                     "More than one line width counts as one line width. Only the classic wall generator uses this setting.");
+    def->sidetext = L("mm or %");
+    def->ratio_over = "outer_wall_line_width";
+    def->min = 0;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloatOrPercent(0, false));
+
     def = this->add("only_one_wall_top", coBool);
     def->label = L("Only one wall on top surfaces");
     def->category = L("Quality");

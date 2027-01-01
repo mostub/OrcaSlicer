@@ -1842,9 +1842,29 @@ static ThickPolylines middle_lines_of_arms(const ExPolygon &part, const ExPolygo
     return lines;
 }
 
+// Whether `part`, which the loops leave uncovered, lies between two of them: a strut, and not what is left in a corner beside
+// one. The outline of a strut leaves that of the slices at both of its ends.
+static bool is_strut(const ExPolygon &part, const ExPolygons &slices, double line_width)
+{
+    const Polygons surface = ClipperUtils::clip_clipper_polygons_with_subject_bbox(slices, get_extents(part).inflated(line_width));
+    const Polyline around  = part.contour.split_at_first_point();
+    Polylines      ends    = intersection_pl(Polylines{ around }, offset(surface, - float(0.1 * line_width)));
+    if (ends.size() > 1)
+        for (size_t i = 0; i < ends.size(); ++ i)
+            for (size_t j = 0; j < ends.size(); ++ j)
+                if (i != j && ends[i].last_point() == around.first_point() && ends[j].first_point() == around.first_point()) {
+                    append(ends[i].points, Points(ends[j].points.begin() + 1, ends[j].points.end()));
+                    ends.erase(ends.begin() + j);
+                    i = ends.size();
+                    break;
+                }
+    return std::count_if(ends.begin(), ends.end(), [line_width](const Polyline &end) { return end.length() > 0.25 * line_width; }) > 1;
+}
+
 // The line of an island or of the start of an arm that is too small for any other: just long enough to be a line, over the
 // middle of what of `part` lies in `room`, or as close to it as the room lets it. The rest of an arm follows in the next layers.
-static ThickPolylines shortest_line(const ExPolygon &part, const ExPolygons *room, double line_width)
+// Of the places close to there it takes the one where the line reaches out of `whole`, the model, least.
+static ThickPolylines shortest_line(const ExPolygon &part, const ExPolygons &whole, const ExPolygons *room, double line_width)
 {
     const double     length = 0.25 * line_width;
     const ExPolygons middles = room == nullptr ? ExPolygons{ part } : offset_ex(room_around(*room, get_extents(part), line_width), - float(0.5 * line_width));
@@ -1856,6 +1876,7 @@ static ThickPolylines shortest_line(const ExPolygon &part, const ExPolygons *roo
             return {};
         middle = std::max_element(carried.begin(), carried.end(), [](const ExPolygon &l, const ExPolygon &r) { return l.area() < r.area(); })->contour.centroid();
     }
+    Points places{ middle };
     if (room != nullptr && std::none_of(middles.begin(), middles.end(), [&middle](const ExPolygon &area) { return area.contains(middle); })) {
         Point  nearest = middle;
         double away    = line_width;
@@ -1868,24 +1889,34 @@ static ThickPolylines shortest_line(const ExPolygon &part, const ExPolygons *roo
         }
         if (away >= line_width)
             return {};
-        middle = nearest;
-    }
-    Polyline best;
-    double   best_outside = std::numeric_limits<double>::max();
-    for (int i = 0; i < 24; ++ i) {
-        // From the middle both ways, then to one side only, for a middle at the edge of the room.
-        const Vec2d    along = length * Vec2d(std::cos(i * M_PI / 12.), std::sin(i * M_PI / 12.));
-        const double   from  = i < 12 ? -0.5 : 0.;
-        for (const double start : { from, 0. }) {
-            const Polyline line{ middle + Point((start * along).cast<coord_t>()), middle + Point(((start + 1.) * along).cast<coord_t>()) };
-            if (room != nullptr && ! diff_pl(Polylines{ line }, allowed).empty())
-                continue;
-            if (const double outside = area(diff_ex(offset(line, float(0.5 * line_width), jtRound, scale_(0.01), etOpenRound), ExPolygons{ part })); outside < best_outside) {
-                best_outside = outside;
-                best         = line;
-            }
+        places = { nearest };
+        for (const Line &line : to_lines(middles)) {
+            const int steps = std::max(1, int(std::ceil(line.length() / (0.1 * line_width))));
+            for (int i = 0; i < steps; ++ i)
+                if (const Point place = line.a + Point((double(i) / steps * line.vector().cast<double>()).cast<coord_t>());
+                    (place - middle).cast<double>().norm() < away + 0.25 * line_width && (place - nearest).cast<double>().norm() > 0.05 * line_width)
+                    places.emplace_back(place);
         }
     }
+    const Polygons model = ClipperUtils::clip_clipper_polygons_with_subject_bbox(whole, get_extents(places).inflated(2. * line_width));
+    Polyline best;
+    double   best_outside = std::numeric_limits<double>::max();
+    for (const Point &place : places)
+        for (int i = 0; i < 24; ++ i) {
+            // From the middle both ways, then to one side only, for a middle at the edge of the room.
+            const Vec2d    along = length * Vec2d(std::cos(i * M_PI / 12.), std::sin(i * M_PI / 12.));
+            const double   from  = i < 12 ? -0.5 : 0.;
+            for (const double start : { from, 0. }) {
+                const Polyline line{ place + Point((start * along).cast<coord_t>()), place + Point(((start + 1.) * along).cast<coord_t>()) };
+                if (room != nullptr && ! diff_pl(Polylines{ line }, allowed).empty())
+                    continue;
+                const Polygons covered = offset(line, float(0.5 * line_width), jtRound, scale_(0.01), etOpenRound);
+                if (const double outside = area(diff_ex(covered, model)) + 0.1 * area(diff_ex(covered, ExPolygons{ part })); outside < best_outside) {
+                    best_outside = outside;
+                    best         = line;
+                }
+            }
+        }
     return best.empty() ? ThickPolylines() : to_thick_polylines(Polylines{ best }, line_width);
 }
 
@@ -1922,7 +1953,7 @@ static ThickPolylines missing_lines(const ExPolygons &slices, const ExPolygons &
             return;
         by_part[i] = middle_lines_of_arms(parts[i], slices, room, min_width, line_width);
         if (by_part[i].empty())
-            by_part[i] = shortest_line(parts[i], room, line_width);
+            by_part[i] = shortest_line(parts[i], whole, room, line_width);
     });
     ThickPolylines lines;
     for (ThickPolylines &found : by_part)
@@ -2050,22 +2081,25 @@ static WallsAlongContour walls_along_contour(const ExPolygons &slices, const Pol
 // ORCA: beside a wider part of the model, which has loops, the medial axis of what they leave of a narrow part turns
 // towards the outline, and the line would reach out of the model there. Ends the lines before that. `loops` is the area
 // inside the loops.
-static void trim_ends_beside_loops(ThickPolylines &lines, const ExPolygons &slices, ExPolygons loops, double line_width)
+// Then leads each end on to the line beside it, one of `neighbors`, until it is `distance` from the middle of that line.
+// An end that was not cut touches the edge of that line already, so it only moves for a distance other than half a line.
+static void end_lines_beside_loops(ThickPolylines &lines, const ExPolygons &slices, ExPolygons loops, const Lines &neighbors, double distance, double line_width)
 {
     if (lines.empty())
         return;
+    const AABBTreeLines::LinesDistancer<Line> outline{ to_lines(slices) };
     // The tiny loops at the corners of a narrow wall are no wider part.
     loops.erase(std::remove_if(loops.begin(), loops.end(), [line_width](const ExPolygon &loop) {
         return offset_ex(loop, -float(0.25 * line_width)).empty(); }), loops.end());
-    if (loops.empty())
-        return;
-    const AABBTreeLines::LinesDistancer<Line> outline{ to_lines(slices) };
     const AABBTreeLines::LinesDistancer<Line> loop_lines{ to_lines(loops) };
-    const double step = 0.02 * line_width;
+    const AABBTreeLines::LinesDistancer<Line> neighbor_lines{ neighbors };
+    const double step  = 0.02 * line_width;
+    const double reach = 1.6 * line_width; // how far a line goes on at most
+    // Returns whether the line got shorter.
     auto trim_start = [&](ThickPolyline &line) {
         const Point start = line.first_point();
-        if (loop_lines.distance_from_lines<false>(start) > line_width)
-            return;
+        if (loops.empty() || loop_lines.distance_from_lines<false>(start) > line_width)
+            return false;
         // As long as the outline gets further away by more than a tenth of the way, the line comes from the side.
         double   before = outline.distance_from_lines<false>(start), along = 0., cut = 0.;
         size_t   cut_segment = 0;
@@ -2089,7 +2123,7 @@ static void trim_ends_beside_loops(ThickPolylines &lines, const ExPolygons &slic
         }
         // A line that is short all in all keeps its place, so that no wall is lost.
         if (cut < 2. * step || cut > 0.4 * line.length())
-            return;
+            return false;
         line.points.erase(line.points.begin(), line.points.begin() + cut_segment);
         line.width.erase(line.width.begin(), line.width.begin() + 2 * cut_segment);
         line.points.front() = cut_point;
@@ -2097,14 +2131,107 @@ static void trim_ends_beside_loops(ThickPolylines &lines, const ExPolygons &slic
             line.points.erase(line.points.begin());
             line.width.erase(line.width.begin(), line.width.begin() + 2);
         }
+        return true;
     };
-    for (ThickPolyline &line : lines) {
+    // Where the line goes on from its start to, or nothing if no neighbor is in reach through the model.
+    auto way_on = [&](const ThickPolyline &line) {
+        const Vec2d start = line.first_point().cast<double>();
+        size_t      back  = 1;
+        while (back + 1 < line.points.size() && (line.points[back].cast<double>() - start).norm() < 0.2 * line_width)
+            ++ back;
+        const Vec2d  ahead      = (start - line.points[back].cast<double>()).normalized();
+        const double half_width = 0.5 * line_width, sample = 0.1 * line_width;
+        const BoundingBox near  = BoundingBox(line.first_point(), line.first_point()).inflated(reach);
+        std::optional<Vec2d> best;
+        double               best_cost = std::numeric_limits<double>::max();
+        auto look_at = [&](const Vec2d &target) {
+            const Vec2d  way    = target - start;
+            const double length = way.norm();
+            if (length > reach || length < SCALED_EPSILON)
+                return;
+            // The way through the model counts first: what the line would reach out of it. Then the shorter and straighter one.
+            double cost = 0.1 * length + 0.1 * line_width * (1. - ahead.dot(way) / length);
+            const int samples = int(std::ceil(length / sample));
+            for (int i = 1; i <= samples && cost < best_cost; ++ i) {
+                const double room = outline.distance_from_lines<false>(Point((start + (double(i) / samples) * way).cast<coord_t>()));
+                if (i > 1 && room < 0.5 * sample)
+                    return; // across the outline
+                cost += 4. * std::max(0., half_width - room) * (length / samples) / line_width;
+            }
+            if (cost < best_cost) {
+                best_cost = cost;
+                best      = target;
+            }
+        };
+        look_at(std::get<2>(neighbor_lines.distance_from_lines_extra<false>(line.first_point())).cast<double>());
+        for (const size_t idx : neighbor_lines.all_lines_in_radius(line.first_point(), reach)) {
+            const Line &neighbor = neighbor_lines.get_line(idx);
+            const int   steps    = std::max(1, int(std::ceil(neighbor.length() / sample)));
+            for (int i = 0; i < steps; ++ i)
+                if (const Vec2d target = neighbor.a.cast<double>() + (double(i) / steps) * neighbor.vector().cast<double>(); near.contains(Point(target.cast<coord_t>())))
+                    look_at(target);
+        }
+        return best;
+    };
+    auto lead_on_start = [&](ThickPolyline &line, bool was_cut) {
+        auto         to_neighbor = [&neighbor_lines](const Vec2d &point) { return neighbor_lines.distance_from_lines<false>(Point(point.cast<coord_t>())); };
+        const double tolerance   = 0.01 * line_width;
+        const double gap         = to_neighbor(line.first_point().cast<double>());
+        // A line that was cut ended beside the neighbor before.
+        if (gap > (was_cut ? reach : 1.2 * line_width))
+            return;
+        if (gap < distance - tolerance) {
+            // Too close, but not so short that the line is lost. The line of a loop bends away from the end or is passed.
+            Polyline way = line;
+            way.reverse();
+            double cut = 0.;
+            for (const double most = line.length() - 0.25 * line_width; cut + step < most && to_neighbor(way.last_point().cast<double>()) < distance; cut += step)
+                way.clip_end(step);
+            if (cut > 0.) {
+                line.reverse();
+                line.clip_end(cut);
+                line.width.resize(2 * line.points.size() - 2);
+                line.reverse();
+            }
+            return;
+        }
+        if (gap <= distance + tolerance || (! was_cut && distance > 0.5 * line_width - tolerance))
+            return;
+        const std::optional<Vec2d> target = way_on(line);
+        if (! target)
+            return;
+        // Back from the middle of the neighbor to where the distance is right.
+        const Vec2d start = line.first_point().cast<double>();
+        double      from  = 0., to = 1.;
+        if (distance > tolerance)
+            for (int i = 0; i < 20; ++ i) {
+                const double middle = 0.5 * (from + to);
+                (to_neighbor(start + middle * (*target - start)) > distance ? from : to) = middle;
+            }
+        const Point end = (start + to * (*target - start)).cast<coord_t>();
+        if (end == line.first_point())
+            return;
+        line.points.insert(line.points.begin(), end);
+        line.width.insert(line.width.begin(), 2, line.width.front());
+    };
+    // An end where another single line goes on is none.
+    std::vector<std::pair<bool, bool>> goes_on(lines.size());
+    for (size_t i = 0; i < lines.size(); ++ i)
+        for (size_t j = 0; j < lines.size(); ++ j)
+            if (i != j) {
+                goes_on[i].first  |= lines[i].first_point() == lines[j].first_point() || lines[i].first_point() == lines[j].last_point();
+                goes_on[i].second |= lines[i].last_point() == lines[j].first_point() || lines[i].last_point() == lines[j].last_point();
+            }
+    for (size_t i = 0; i < lines.size(); ++ i) {
+        ThickPolyline &line = lines[i];
         if (line.points.size() < 2 || line.first_point() == line.last_point())
             continue;
-        trim_start(line);
-        line.reverse();
-        trim_start(line);
-        line.reverse();
+        for (const bool joined : { goes_on[i].first, goes_on[i].second }) {
+            const bool was_cut = trim_start(line);
+            if (! joined && ! neighbors.empty())
+                lead_on_start(line, was_cut);
+            line.reverse();
+        }
     }
     lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ThickPolyline &line) { return line.length() < SCALED_EPSILON; }), lines.end());
 }
@@ -2379,8 +2506,13 @@ void PerimeterGenerator::process_classic()
                         opening_ex(narrow, float(scale_(this->ext_perimeter_flow.nozzle_diameter() / 6.))),
                         opening_ex(diff_ex(narrow, offset(offsets, float(0.75 * ext_perimeter_width))), float(min_width / 2.)));
                     if (! this->short_single_lines) {
-                        for (ExPolygon &ex : expp)
+                        for (const ExPolygon &ex : expp) {
+                            const size_t found = thin_walls.size();
                             ex.medial_axis(min_width, ext_perimeter_width, &thin_walls);
+                            // ExPolygon::medial_axis() drops the line of a strut hardly longer than wide.
+                            if (thin_walls.size() == found && ! m_spiral_vase && is_strut(ex, last, double(ext_perimeter_width)))
+                                append(thin_walls, middle_lines_of_arms(ex, last, nullptr, min_width, double(ext_perimeter_width)));
+                        }
                     } else {
                         std::vector<ThickPolylines> by_part(expp.size());
                         tbb::parallel_for(size_t(0), expp.size(), [&](size_t part) {
@@ -2389,7 +2521,17 @@ void PerimeterGenerator::process_classic()
                         for (ThickPolylines &lines : by_part)
                             append(thin_walls, std::move(lines));
                     }
-                    trim_ends_beside_loops(thin_walls, last, offsets, double(ext_perimeter_width));
+                    Lines neighbors;
+                    if (! m_spiral_vase && ! thin_walls.empty()) {
+                        if (along_contour) {
+                            neighbors = to_lines(along_contour->contours);
+                            append(neighbors, to_lines(along_contour->holes));
+                            append(neighbors, to_lines(along_contour->open_holes));
+                        } else
+                            neighbors = to_lines(offsets);
+                    }
+                    const double end_distance = std::clamp(scale_(this->config->line_end_distance.get_abs_value(this->ext_perimeter_flow.width())), 0., double(ext_perimeter_width));
+                    end_lines_beside_loops(thin_walls, last, offsets, neighbors, end_distance, double(ext_perimeter_width));
                     if (this->short_single_lines) {
                         Polygons covered = by_loops;
                         for (const ThickPolyline &line : thin_walls)

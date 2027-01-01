@@ -50,4 +50,20 @@ line of the infill width would reach into the hole.
 ## Ends of single lines
 
 The line along the middle of a narrow part follows the medial axis of what the loops leave. Beside a wider part that axis
-turns towards the outline. `trim_ends_beside_loops()` ends the line before it does, so it stays inside the model.
+turns towards the outline. `end_lines_beside_loops()` cuts the line where it starts to turn and leads it on to the line of
+the wider part, so the wall is closed.
+
+- `line_end_distance` is the distance from the end of the line to the middle of the line it joins, in mm or as a share of the
+  outer wall width, up to one width. At 0, the default, it ends in the middle. At half a width it ends at the edge of its
+  neighbor, where the medial axis does, so a line that was not cut stays as it is.
+- The line goes on the way that reaches out of the model least, and of those the short and straight one. It never crosses the
+  outline. Where no line is in reach that way, the end stays.
+- The neighbors are the loops and the open lines beside a hole. An end at which another single line goes on is left alone, as
+  is the free end of a thin wall.
+
+A strut between two loops that is hardly longer than wide leaves so short a medial axis that `ExPolygon::medial_axis()` drops
+it. `is_strut()` recognizes it by the two places where its outline leaves that of the model, and the line comes from the middle
+of the model around it. What is left in a corner beside one loop has only one such place and gets no line.
+
+The [overhang distance](overhang-distance.md) takes back what reaches too far over the layer below, here as everywhere. A spiral
+vase gets neither longer ends nor lines for struts.

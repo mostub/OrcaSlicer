@@ -121,7 +121,7 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"wall_zone_green_xy_compensation", "",6}, {"wall_zone_blue_xy_compensation", "",6}, {"wall_zone_red_xy_compensation", "",6},
                     {"elefant_foot_compensation", "",7},
                     {"make_overhang_printable_angle","", 8},{"make_overhang_printable_hole_size","",9},
-                    {"limit_overhang_distance","",9},{"overhang_distance","",9}, {"wall_sequence","",10},
+                    {"limit_overhang_distance","",9},{"overhang_distance","",9}, {"wall_sequence","",10}, {"line_end_distance","",10},
                     {"precise_z_height", "",10}
                     }},
     { L("Support"), {{"brim_type", "",1},{"brim_width", "",2},{"leading_brim_length", "",3},{"extra_brim_width", "",4},{"brim_object_gap", "",5},{"brim_flow_ratio", "",6},{"brim_use_efc_outline", "",7},

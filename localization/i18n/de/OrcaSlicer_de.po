@@ -16517,6 +16517,16 @@ msgstr ""
 "\n"
 "Hinweis: Diese Option wird für Außen-Innen- oder Innen-Außen-Innen-Wand-Sequenzen ignoriert."
 
+# AI Translated
+#. TRN A single line along a narrow wall ends next to the line of the wider part it joins. This is the gap between its end and the middle of that other line.
+msgid "Line end distance to neighbor line"
+msgstr "Abstand Linienende zur Nachbarlinie"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Where a wall narrows down to a single line, this is the distance from the end of that line to the middle of the neighboring wall line, in millimeters or as a percentage of the outer wall line width. At 0 the line ends in the middle of its neighbor and the wall is closed. At 50% it ends at the edge of its neighbor. More than one line width counts as one line width. Only the classic wall generator uses this setting."
+msgstr "Wo eine Wand nur noch eine einzelne Linie fasst, ist das der Abstand vom Ende dieser Linie bis zur Mitte der benachbarten Wandlinie, in Millimetern oder in Prozent der Linienbreite der Außenwand. Bei 0 endet die Linie in der Mitte der Nachbarlinie, und die Wand ist geschlossen. Bei 50% endet sie am Rand der Nachbarlinie. Mehr als eine Linienbreite zählt wie eine Linienbreite. Nur der klassische Wandgenerator verwendet diese Einstellung."
+
 msgid "Only one wall on top surfaces"
 msgstr "Nur eine Wand auf den oberen Flächen"
 

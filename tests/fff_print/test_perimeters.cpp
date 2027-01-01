@@ -2436,18 +2436,21 @@ TEST_CASE("The gap beside a hole at a narrow place is filled up to the hole", "[
     }
 }
 
-// The single line of a neck ends before it would turn towards the outline beside the wider parts it joins.
-TEST_CASE("The line along a neck stays in the middle up to the wider parts", "[Perimeters][NarrowPlace]")
+namespace {
+
+// A neck 0.4mm wide and `length` mm long between two round parts, printed with 0.5mm lines.
+Print &neck_between_rounds(Print &print, Model &model, double length, const char *line_end_distance = nullptr)
 {
     DynamicPrintConfig config = tube_config("classic", 1);
-    Print print;
-    Model model;
+    if (line_end_distance != nullptr)
+        config.set_deserialize_strict("line_end_distance", line_end_distance);
     ModelObject *object = model.add_object();
     object->name = "neck.stl";
-    TriangleMesh neck = make_cube(0.4, 20., 1.);
-    neck.translate(-0.2f, -10.f, 0.f);
+    const float middle = float(0.5 * length + 4.);
+    TriangleMesh neck = make_cube(0.4, 2. * middle, 1.);
+    neck.translate(-0.2f, -middle, 0.f);
     object->add_volume(std::move(neck), ModelVolumeType::MODEL_PART, false);
-    for (const float y : { -10.f, 10.f }) {
+    for (const float y : { -middle, middle }) {
         TriangleMesh end = make_cylinder(4., 1.);
         end.translate(0.f, y, 0.f);
         object->add_volume(std::move(end), ModelVolumeType::MODEL_PART, false);
@@ -2459,6 +2462,43 @@ TEST_CASE("The line along a neck stays in the middle up to the wider parts", "[P
     print.validate();
     print.set_status_silent();
     print.process();
+    return print;
+}
+
+// The open walls of a layer, and how far each of their ends is from the middle of the nearest loop.
+struct LineEnds {
+    size_t              loops = 0;
+    Polylines           open;
+    std::vector<double> to_loop;
+};
+
+LineEnds line_ends(const Layer &layer)
+{
+    LineEnds  out;
+    Polylines loops;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            (entity->is_loop() ? loops : out.open).emplace_back(entity->as_polyline());
+    out.loops = loops.size();
+    for (const Polyline &line : out.open)
+        for (const Point &end : { line.first_point(), line.last_point() }) {
+            double nearest = std::numeric_limits<double>::max();
+            for (const Polyline &loop : loops)
+                for (const Line &part : loop.lines())
+                    nearest = std::min(nearest, unscaled<double>(part.distance_to(end)));
+            out.to_loop.push_back(nearest);
+        }
+    return out;
+}
+
+} // namespace
+
+// The single line of a neck ends before it would turn towards the outline beside the wider parts it joins.
+TEST_CASE("The line along a neck stays in the middle up to the wider parts", "[Perimeters][NarrowPlace]")
+{
+    Print print;
+    Model model;
+    neck_between_rounds(print, model, 12.);
     for (const Layer *layer : print.objects().front()->layers()) {
         const double middle = unscaled<double>(get_extents(layer->lslices).center().x());
         double       length = 0.;
@@ -2471,6 +2511,58 @@ TEST_CASE("The line along a neck stays in the middle up to the wider parts", "[P
                 }
         // The neck is 12mm long between the ends.
         CHECK(length > 11.);
+    }
+}
+
+// By default the line runs on to the middle of the loop beside its end, so the wall is closed.
+TEST_CASE("A single line ends in the middle of the neighboring line", "[Perimeters][NarrowPlace]")
+{
+    const char *distance = GENERATE(static_cast<const char *>(nullptr), "0", "0%");
+    CAPTURE(distance == nullptr ? "default" : distance);
+    Print print;
+    Model model;
+    neck_between_rounds(print, model, 12., distance);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const LineEnds ends = line_ends(*layer);
+        CHECK(ends.loops == 2);
+        REQUIRE(ends.open.size() == 1);
+        for (const double gap : ends.to_loop)
+            CHECK(gap < 0.01);
+    }
+}
+
+// Half a line width is where the line touches the edge of its neighbor, as the medial axis alone has it.
+TEST_CASE("The line end distance sets how far from its neighbor a single line ends", "[Perimeters][NarrowPlace]")
+{
+    const auto [distance, expected] = GENERATE(table<const char *, double>({ { "50%", 0.25 }, { "0.25", 0.25 }, { "20%", 0.1 }, { "100%", 0.5 }, { "300%", 0.5 } }));
+    CAPTURE(distance);
+    Print print;
+    Model model;
+    neck_between_rounds(print, model, 12., distance);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const LineEnds ends = line_ends(*layer);
+        CHECK(ends.loops == 2);
+        REQUIRE(ends.open.size() == 1);
+        for (const double gap : ends.to_loop)
+            CHECK_THAT(gap, Catch::Matchers::WithinAbs(expected, 0.03));
+    }
+}
+
+// The medial axis of a neck hardly longer than wide is too short to be kept: its line comes from the model around it.
+TEST_CASE("A short strut between two loops gets its line", "[Perimeters][NarrowPlace]")
+{
+    const double length = GENERATE(0.2, 0.4, 0.8);
+    CAPTURE(length);
+    Print print;
+    Model model;
+    neck_between_rounds(print, model, length);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const LineEnds ends = line_ends(*layer);
+        CHECK(ends.loops == 2);
+        REQUIRE(ends.open.size() == 1);
+        CHECK(unscaled<double>(ends.open.front().length()) > length);
+        for (const double gap : ends.to_loop)
+            CHECK(gap < 0.01);
     }
 }
 

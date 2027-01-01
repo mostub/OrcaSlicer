@@ -115,7 +115,8 @@ the arms of a cut layer would miss their first layers and appear all at once, ov
   meet stay apart until the line can pass between them.
 
 What still has no line then, such as an island on a corner of the layer below, gets one from `missing_lines()`, the
-shortest there is if need be. Without it the layers above would start in the air.
+shortest there is if need be. Without it the layers above would start in the air. Of the places the room leaves for it,
+`shortest_line()` takes the one where it reaches out of the model least.
 
 ## What the rule does not cover
 

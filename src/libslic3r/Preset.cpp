@@ -1562,6 +1562,7 @@ static std::vector<std::string> s_Preset_print_options{
     "bridge_density",
     "internal_bridge_density",
     "outer_wall_overlap",
+    "line_end_distance",
     "bridge_acceleration",
     "sparse_infill_acceleration",
     "internal_solid_infill_acceleration",

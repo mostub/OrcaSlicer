@@ -14700,6 +14700,14 @@ msgid ""
 "Note: This option will be ignored for outer-inner or inner-outer-inner wall sequences."
 msgstr ""
 
+#. TRN A single line along a narrow wall ends next to the line of the wider part it joins. This is the gap between its end and the middle of that other line.
+msgid "Line end distance to neighbor line"
+msgstr ""
+
+#, no-c-format, no-boost-format
+msgid "Where a wall narrows down to a single line, this is the distance from the end of that line to the middle of the neighboring wall line, in millimeters or as a percentage of the outer wall line width. At 0 the line ends in the middle of its neighbor and the wall is closed. At 50% it ends at the edge of its neighbor. More than one line width counts as one line width. Only the classic wall generator uses this setting."
+msgstr ""
+
 msgid "Only one wall on top surfaces"
 msgstr ""
 

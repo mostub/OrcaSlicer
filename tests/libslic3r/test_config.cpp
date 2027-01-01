@@ -2217,6 +2217,27 @@ TEST_CASE("A legacy precise wall loads as an outer wall overlap", "[Config]")
     CHECK_THAT(config.opt<ConfigOptionPercent>("outer_wall_overlap")->value, Catch::Matchers::WithinAbs(overlap, 1e-9));
 }
 
+TEST_CASE("The line end distance is a process setting that older settings load as 0", "[Config]")
+{
+    const std::string key = "line_end_distance";
+    const DynamicPrintConfig defaults = DynamicPrintConfig::full_print_config();
+    const std::vector<std::string> &process_keys = Preset::print_options();
+    CHECK(std::find(process_keys.begin(), process_keys.end(), key) != process_keys.end());
+
+    DynamicPrintConfig older;
+    older.set_key_value("outer_wall_overlap", new ConfigOptionPercent(90.));
+    DynamicPrintConfig loaded = defaults;
+    loaded.apply(older);
+    REQUIRE(loaded.has(key));
+    CHECK(loaded.opt<ConfigOptionFloatOrPercent>(key)->value == 0.);
+
+    for (const std::string stored : { "50%", "1.5" }) {
+        loaded.set_deserialize_strict(key, stored);
+        CHECK(loaded.opt_serialize(key) == stored);
+        CHECK_THAT(loaded.opt<ConfigOptionFloatOrPercent>(key)->get_abs_value(3.), Catch::Matchers::WithinAbs(1.5, 1e-9));
+    }
+}
+
 TEST_CASE("Overhang thresholds stored as relative to the line width load as relative to the layer height", "[Config]")
 {
     const std::string stored = GENERATE("line_width", "layer_height");

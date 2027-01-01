@@ -1691,6 +1691,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 retract_after_outer_wall))
     ((ConfigOptionEnum<WallInfillOrder>, wall_infill_order))
     ((ConfigOptionPercent,              outer_wall_overlap))
+    ((ConfigOptionFloatOrPercent,       line_end_distance))
     ((ConfigOptionPercent,              bridge_density))
     ((ConfigOptionFloat,                 filter_out_gap_fill))
     ((ConfigOptionFloatsOrPercentsNullable, small_perimeter_speed))
