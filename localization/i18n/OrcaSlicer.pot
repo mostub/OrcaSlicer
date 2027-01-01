@@ -20476,6 +20476,11 @@ msgstr ""
 msgid "The overhang distance cut off %2% mm³ of object %1%, which is %3% of its volume."
 msgstr ""
 
+#. TRN %1% is the name of the object, %2% how many lines, %3% a list of layer numbers such as 5, 12-14
+#, boost-format
+msgid "Lines of object %1% that were left out or cut short because they would stick out further than the overhang distance: %2%. Layers: %3%."
+msgstr ""
+
 msgid ""
 "An object's XY size compensation will not be used because it is also color-painted.\n"
 "XY Size compensation cannot be combined with color-painting."

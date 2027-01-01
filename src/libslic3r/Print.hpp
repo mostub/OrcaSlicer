@@ -738,8 +738,10 @@ private:
     // 3DKG: Cuts off what sticks out over the layer below by more than the overhang distance, from the bottom up. Called for the
     // slices as cut from the model, and once more for the compensated ones, as the compensations move the walls again.
     void limit_overhang_distance(bool compensated);
-    // 3DKG: Makes the walls again where a layer that grew for them reaches further over the walls below than that.
-    void limit_wall_growth();
+    // 3DKG: Measures the finished lines of each layer from those of the layer below and makes the walls again, cuts or leaves
+    // out lines where they stick out further than that. The fill follows once it is made.
+    void limit_wall_lines();
+    void limit_fill_lines();
     // What limit_overhang_distance() cut off and the volume of the slices before it, in mm3.
     double m_overhang_cut_volume { 0. };
     double m_overhang_full_volume { 0. };

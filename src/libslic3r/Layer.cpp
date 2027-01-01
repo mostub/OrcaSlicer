@@ -1,4 +1,5 @@
 #include "Layer.hpp"
+#include "AABBTreeLines.hpp"
 #include "ClipperUtils.hpp"
 #include "Polygon.hpp"
 #include "Point.hpp"
@@ -25,11 +26,15 @@
 #include <utility>
 #include <cassert>
 #include <cmath>
+#include <functional>
+#include <iterator>
 #include <map>
 #include <numeric>
+#include <tbb/parallel_for.h>
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
+#include "OverhangDistance.hpp"
 
 namespace Slic3r {
 
@@ -377,13 +382,57 @@ static Polylines runs_outside(const Polyline &polyline, const Polygons &area)
     return runs;
 }
 
-// Orca: Removes the parts of the extrusions over `area`. One crossing its boundary is split into the runs left outside.
-static void remove_extrusions_over(ExtrusionEntityCollection &collection, const Polygons &area)
+// 3DKG: The runs of `polyline` that are inside the area `outline` is the outline of and at least `distance` away from it, to
+// 0.01 mm, in the order and the direction it is extruded in.
+static Polylines runs_away_from(const Polyline &polyline, const AABBTreeLines::LinesDistancer<Line> &outline, double distance)
 {
+    const double step = scaled<double>(0.01);
+    // Negative outside.
+    auto distance_at = [&outline](const Vec2d &point) { return - outline.distance_from_lines<true>(point.cast<coord_t>()); };
+    Polylines runs;
+    auto add = [&runs](const Point &a, const Point &b) {
+        if (a == b)
+            return;
+        if (! runs.empty() && runs.back().last_point() == a)
+            runs.back().append(b);
+        else
+            runs.emplace_back(a, b);
+    };
+    // The distance changes by no more than the way, so its values at both ends tell of most pieces as a whole.
+    std::function<void(const Vec2d &, double, const Vec2d &, double)> split = [&](const Vec2d &a, double at_a, const Vec2d &b, double at_b) {
+        const double length = (b - a).norm();
+        if (0.5 * (at_a + at_b + length) < distance)
+            return;
+        if (0.5 * (at_a + at_b - length) >= distance || (length <= step && at_a >= distance && at_b >= distance)) {
+            add(a.cast<coord_t>(), b.cast<coord_t>());
+            return;
+        }
+        if (length <= step)
+            return;
+        const Vec2d  middle = (0.5 * (a + b)).array().round();
+        const double at     = distance_at(middle);
+        split(a, at_a, middle, at);
+        split(middle, at, b, at_b);
+    };
+    for (size_t i = 1; i < polyline.size(); ++ i) {
+        const Vec2d a = polyline.points[i - 1].cast<double>(), b = polyline.points[i].cast<double>();
+        split(a, distance_at(a), b, distance_at(b));
+    }
+    // The points in between are of no use within a segment.
+    for (Polyline &run : runs)
+        run.simplify(SCALED_EPSILON);
+    return runs;
+}
+
+// Leaves of each extrusion the runs `runs_of` gives for its paths. Runs no longer than `min_length` widths are dropped.
+// Returns how many extrusions lost more than their width in length.
+template<typename RunsOf> static size_t cut_extrusions(ExtrusionEntityCollection &collection, double min_length, const RunsOf &runs_of)
+{
+    size_t               shortened = 0;
     ExtrusionEntitiesPtr kept;
     for (ExtrusionEntity *entity : collection.entities) {
         if (auto *child = dynamic_cast<ExtrusionEntityCollection*>(entity)) {
-            remove_extrusions_over(*child, area);
+            shortened += cut_extrusions(*child, min_length, runs_of);
             if (child->empty())
                 delete child;
             else
@@ -400,7 +449,7 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
         std::vector<ExtrusionPaths> runs;
         double                      length = 0.;
         for (const ExtrusionPath &path : paths)
-            for (Polyline &run : runs_outside(path.polyline.to_polyline(), area)) {
+            for (Polyline &run : runs_of(path)) {
                 length += run.length();
                 if (runs.empty() || runs.back().back().last_point() != run.first_point())
                     runs.emplace_back();
@@ -416,11 +465,13 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
             runs.front() = std::move(runs.back());
             runs.pop_back();
         }
+        length = 0.;
         for (ExtrusionPaths &run : runs) {
             const double run_length = std::accumulate(run.begin(), run.end(), 0., [](double l, const ExtrusionPath &p) { return l + p.length(); });
-            // A stub no longer than it is wide would only leave a blob.
-            if (run_length <= scale_(run.front().width))
+            // A short stub would only leave a blob.
+            if (run_length <= min_length * scale_(run.front().width))
                 continue;
+            length += run_length;
             ExtrusionEntity *clipped;
             if (run.size() == 1) {
                 clipped = new ExtrusionPath(std::move(run.front()));
@@ -432,9 +483,58 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
             clipped->inset_idx = entity->inset_idx;
             kept.emplace_back(clipped);
         }
+        if (entity->length() - length > scale_(paths.front().width))
+            ++ shortened;
         delete entity;
     }
     collection.entities = std::move(kept);
+    return shortened;
+}
+
+// Orca: Removes the parts of the extrusions over `area`. One crossing its boundary is split into the runs left outside.
+static void remove_extrusions_over(ExtrusionEntityCollection &collection, const Polygons &area)
+{
+    cut_extrusions(collection, 1., [&area](const ExtrusionPath &path) { return runs_outside(path.polyline.to_polyline(), area); });
+}
+
+// 3DKG: The paths of the extrusions in the order cut_extrusions() goes through them.
+static void collect_paths(const ExtrusionEntityCollection &collection, std::vector<const ExtrusionPath*> &paths)
+{
+    for (const ExtrusionEntity *entity : collection.entities) {
+        if (const auto *child = dynamic_cast<const ExtrusionEntityCollection*>(entity))
+            collect_paths(*child, paths);
+        else if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+            std::transform(loop->paths.begin(), loop->paths.end(), std::back_inserter(paths), [](const ExtrusionPath &path) { return &path; });
+        else if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath*>(entity))
+            std::transform(multi_path->paths.begin(), multi_path->paths.end(), std::back_inserter(paths), [](const ExtrusionPath &path) { return &path; });
+        else if (const auto *path = dynamic_cast<const ExtrusionPath*>(entity))
+            paths.emplace_back(path);
+    }
+}
+
+size_t Layer::cut_lines_to(const ExPolygons &room, bool walls_only)
+{
+    const AABBTreeLines::LinesDistancer<Line> outline(to_lines(room));
+    // A line is only cut where it reaches out of the room by more than the rounding of the walls, but then exactly.
+    auto runs_of = [&outline](const ExtrusionPath &path) {
+        const Polyline line  = path.polyline.to_polyline();
+        Polylines      whole = runs_away_from(line, outline, scaled<double>(0.5 * path.width - OverhangDistance::line_tolerance));
+        return whole.size() == 1 && std::abs(whole.front().length() - line.length()) < SCALED_EPSILON ? Polylines{ line } :
+            runs_away_from(line, outline, scaled<double>(0.5 * (path.width - OverhangDistance::line_tolerance)));
+    };
+    size_t shortened = 0;
+    for (LayerRegion *region : m_regions)
+        for (ExtrusionEntityCollection *lines : { &region->perimeters, &region->thin_fills, &region->fills })
+            if (! walls_only || lines != &region->fills) {
+                // Worked out in parallel, then taken in the order cut_extrusions() asks for them.
+                std::vector<const ExtrusionPath*> paths;
+                collect_paths(*lines, paths);
+                std::vector<Polylines> runs(paths.size());
+                tbb::parallel_for(size_t(0), paths.size(), [&](size_t i) { runs[i] = runs_of(*paths[i]); });
+                size_t next = 0;
+                shortened += cut_extrusions(*lines, OverhangDistance::min_line_length, [&runs, &next](const ExtrusionPath &) -> Polylines& { return runs[next ++]; });
+            }
+    return shortened;
 }
 
 // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
@@ -443,10 +543,6 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
 void Layer::make_perimeters()
 {
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
-
-    this->slices_grown_for_walls.clear();
-    this->contour_lines_at_holes.clear();
-    this->has_single_lines = false;
 
     const auto clear_generated_extrusions = [](LayerRegion *layer_region) {
         layer_region->perimeters.clear();

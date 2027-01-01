@@ -139,6 +139,8 @@ protected:
 private:
     Layer             *m_layer;
     const PrintRegion *m_region;
+    // 3DKG: See PerimeterGenerator::grown_slices.
+    std::vector<ExPolygons> m_grown_slices;
 };
 
 class Layer
@@ -182,18 +184,18 @@ public:
     std::shared_ptr<const WallZoneMap> wall_zones;
     // 3DKG: Whether the overhang distance cut something off this layer.
     bool                     cut_to_overhang_distance { false };
-    // 3DKG: The islands that grew for their walls, for each hole what the line of the contour covers at it, and the room
-    // they had for it, unset for no limit. Only filled while PrintObject::make_perimeters() runs with the overhang
-    // distance limited.
-    ExPolygons               slices_grown_for_walls;
-    std::vector<ExPolygons>  contour_lines_at_holes;
+    // 3DKG: How far the walls may reach and what they are laid in, unset for no limit. Only set while
+    // PrintObject::limit_wall_lines() makes the walls of a layer again.
     std::optional<ExPolygons> wall_growth_room;
-    // 3DKG: Whether the walls have single lines, with the overhang distance limited.
-    bool                     has_single_lines { false };
-    // 3DKG: What the walls are laid in where the ends of their lines would reach too far over those of the layer below.
     std::optional<ExPolygons> wall_outline;
+    // 3DKG: Whether only the outer walls are made.
+    bool                     outer_walls_only { false };
     // 3DKG: Whether the ends of the single lines are looked after although nothing was cut off this layer.
     bool                     short_single_lines { false };
+    // 3DKG: Whether the overhang distance limited the walls of this layer.
+    bool                     walls_limited { false };
+    // 3DKG: How many lines of the walls the overhang distance left out or cut short.
+    size_t                   lost_wall_lines { 0 };
     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
     std::vector<BoundingBox> lslices_bboxes;
     // Orca: for separated infills / per-model centering / octree infills. Aligned with lslices: for each
@@ -237,6 +239,9 @@ public:
     // True if any region on this layer is in spiral vase mode (global or per-height-range).
     bool                    any_spiral_vase_active() const;
     void                    make_perimeters();
+    // 3DKG: Cuts the walls, and the fill too unless `walls_only`, to what lies in `room`. Returns how many lines lost more
+    // than their width in length.
+    size_t                  cut_lines_to(const ExPolygons &room, bool walls_only);
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr); }
     void                    make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator = nullptr);

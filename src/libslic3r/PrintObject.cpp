@@ -633,7 +633,13 @@ void PrintObject::make_perimeters()
     for (Layer *layer : m_layers) {
         layer->wall_growth_room.reset();
         layer->wall_outline.reset();
+        // Unlimited, the walls are made once. Else the outer walls first, the others once it is known how far those reach.
+        layer->outer_walls_only   = this->limits_overhang_distance() && m_config.wall_generator == PerimeterGeneratorType::Classic;
+        for (LayerRegion *region : layer->regions())
+            region->m_grown_slices.clear();
         layer->short_single_lines = false;
+        layer->walls_limited      = false;
+        layer->lost_wall_lines    = 0;
     }
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - start";
     tbb::parallel_for(
@@ -649,7 +655,7 @@ void PrintObject::make_perimeters()
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
 
     if (this->limits_overhang_distance())
-        this->limit_wall_growth();
+        this->limit_wall_lines();
 
     this->set_done(posPerimeters);
 }
@@ -862,6 +868,8 @@ void PrintObject::infill()
         );
         m_print->throw_if_canceled();
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - end";
+        if (this->limits_overhang_distance())
+            this->limit_fill_lines();
         /*  we could free memory now, but this would make this step not idempotent
         ### $_->fill_surfaces->clear for map @{$_->regions}, @{$object->layers};
         */

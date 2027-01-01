@@ -95,6 +95,12 @@ public:
     const ExPolygons            *wall_outline { nullptr };
     // 3DKG: Whether the single line of a narrow arm is laid however short it is and ends within the slices and the room.
     bool                         short_single_lines { false };
+    // 3DKG: What the slices of each island grow to for their walls without a limit. Filled the first time the walls of the
+    // layer are made and used from then on, unless nullptr. And which of them is the next.
+    std::vector<ExPolygons>     *grown_slices { nullptr };
+    size_t                       next_grown_slices { 0 };
+    // 3DKG: Lays the outer walls and hands all inside them over as fill.
+    bool                         outer_walls_only { false };
     double                       layer_height;
     int                          layer_id;
     coordf_t                     slice_z;
@@ -112,12 +118,6 @@ public:
     SurfaceCollection           *fill_surfaces;
     //BBS
     ExPolygons                  *fill_no_overlap;
-    // 3DKG: The islands that grew for their walls, as grown, are appended here unless nullptr.
-    ExPolygons                  *slices_grown_for_walls { nullptr };
-    // 3DKG: For each hole the line of the contour runs through, see walls_along_contour(), what it covers there.
-    std::vector<ExPolygons>     *contour_lines_at_holes { nullptr };
-    // 3DKG: Set where a single line is laid, unless nullptr.
-    bool                        *has_single_lines { nullptr };
 
     //BBS
     Flow                        smaller_ext_perimeter_flow;

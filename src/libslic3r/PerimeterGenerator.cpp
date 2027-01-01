@@ -19,6 +19,7 @@
 #include "VariableWidth.hpp"
 #include "Arachne/WallToolPaths.hpp"
 #include "Geometry/ConvexHull.hpp"
+#include "Geometry/MedialAxis.hpp"
 #include "ExPolygonCollection.hpp"
 #include "Geometry.hpp"
 #include "Line.hpp"
@@ -40,6 +41,7 @@
 #include <thread>
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/parallel_invoke.h>
 #include <vector>
 #include "libslic3r.h"
 #include <utility>
@@ -1628,7 +1630,9 @@ static Polygons holes_with_narrow_place(const ExPolygons &slices, int loops, con
         if (expolygon.holes.empty())
             continue;
         const AABBTreeLines::LinesDistancer<Line> contour{ expolygon.contour.lines() };
-        for (const Polygon &hole : expolygon.holes) {
+        std::vector<unsigned char> is_narrow(expolygon.holes.size(), false);
+        tbb::parallel_for(size_t(0), expolygon.holes.size(), [&](size_t idx) {
+            const Polygon &hole = expolygon.holes[idx];
             double min_width = std::numeric_limits<double>::max(), max_width = 0.;
             for (const Line &line : hole.lines()) {
                 const int steps = std::max(1, int(std::ceil(line.length() / step)));
@@ -1639,10 +1643,12 @@ static Polygons holes_with_narrow_place(const ExPolygons &slices, int loops, con
                     max_width = std::max(max_width, width);
                 }
             }
-            if (wall_cross_section(min_width, loops, spacings).lines == 1 && wall_cross_section(max_width, loops, spacings).lines > 1 &&
-                max_width - min_width > std::max(2. * spacings.tolerance, 0.05 * spacings.ext_width))
-                out.emplace_back(hole);
-        }
+            is_narrow[idx] = wall_cross_section(min_width, loops, spacings).lines == 1 && wall_cross_section(max_width, loops, spacings).lines > 1 &&
+                             max_width - min_width > std::max(2. * spacings.tolerance, 0.05 * spacings.ext_width);
+        });
+        for (size_t idx = 0; idx < expolygon.holes.size(); ++ idx)
+            if (is_narrow[idx])
+                out.emplace_back(expolygon.holes[idx]);
     }
     return out;
 }
@@ -1651,7 +1657,16 @@ static Polygons holes_with_narrow_place(const ExPolygons &slices, int loops, con
 // its width, so that the round end of the line stays with the arm.
 static void end_lines_within_slices(ThickPolylines &lines, const ExPolygons &slices, double line_width)
 {
-    const AABBTreeLines::LinesDistancer<Line> outline{ to_lines(slices) };
+    // No other lines are within reach of the ends.
+    BoundingBox box;
+    for (const ThickPolyline &line : lines)
+        box.merge(get_extents(line.points));
+    box.offset(3. * line_width);
+    Lines near = to_lines(slices);
+    near.erase(std::remove_if(near.begin(), near.end(), [&box](const Line &line) { return ! box.overlap(BoundingBox(line.a.cwiseMin(line.b), line.a.cwiseMax(line.b))); }), near.end());
+    if (near.empty())
+        return;
+    const AABBTreeLines::LinesDistancer<Line> outline{ std::move(near) };
     auto trim_end = [&outline, line_width](ThickPolyline &line) {
         // Along the arm the distance to the outline hardly changes, from its end and out of a corner it grows with the way.
         const double step = 0.05 * line_width;
@@ -1678,16 +1693,25 @@ static void end_lines_within_slices(ThickPolylines &lines, const ExPolygons &sli
     }
 }
 
-// Leaves of the lines what lies in `room`. A line that is nowhere in it stays, so that no wall is lost.
+// The part of `room` in reach of lines in `box`.
+static ExPolygons room_around(const ExPolygons &room, const BoundingBox &box, double line_width)
+{
+    return intersection_ex(ClipperUtils::clip_clipper_polygons_with_subject_bbox(room, box.inflated(4. * line_width)), Polygons{ box.inflated(3. * line_width).polygon() });
+}
+
+// Leaves of the lines what lies in `room`.
 static void keep_lines_within_room(ThickPolylines &lines, const ExPolygons &room, double line_width)
 {
-    const ExPolygons centerlines = offset_ex(room, - float(0.5 * line_width));
+    BoundingBox box;
+    for (const ThickPolyline &line : lines)
+        box.merge(get_extents(line.points));
+    const ExPolygons centerlines = offset_ex(room_around(room, box, line_width), - float(0.5 * line_width));
     const double     min_length  = 0.02 * line_width;
     ThickPolylines   kept;
     for (ThickPolyline &line : lines) {
         Polylines pieces = intersection_pl(Polylines{ Polyline(line.points) }, centerlines);
         pieces.erase(std::remove_if(pieces.begin(), pieces.end(), [min_length](const Polyline &piece) { return piece.length() < min_length; }), pieces.end());
-        if (pieces.empty() || std::accumulate(pieces.begin(), pieces.end(), min_length, [](double sum, const Polyline &piece) { return sum + piece.length(); }) > line.length())
+        if (! pieces.empty() && std::accumulate(pieces.begin(), pieces.end(), min_length, [](double sum, const Polyline &piece) { return sum + piece.length(); }) > line.length())
             kept.emplace_back(std::move(line));
         else
             append(kept, to_thick_polylines(std::move(pieces), line_width));
@@ -1695,35 +1719,106 @@ static void keep_lines_within_room(ThickPolylines &lines, const ExPolygons &room
     lines = std::move(kept);
 }
 
+// The lines along the middle of `arm`, each as long as it runs. ExPolygon::medial_axis() drops every piece shorter than twice the
+// width between the end of a line and a fork, and a nick beside the arm is enough for a fork: the arm would have a gap for good.
+static ThickPolylines middle_lines(const ExPolygon &arm, double min_width, double line_width)
+{
+    ThickPolylines axes;
+    Geometry::MedialAxis(min_width, 1.5 * line_width, arm).build(&axes);
+    double longest = 0.;
+    for (const ThickPolyline &axis : axes)
+        longest = std::max(longest, axis.length());
+    // A branch from a fork into a corner or a nick, where the width goes to nothing.
+    auto at_fork = [&axes](const Point &point) {
+        size_t ends = 0;
+        for (const ThickPolyline &axis : axes)
+            ends += size_t(axis.first_point() == point) + size_t(axis.last_point() == point);
+        return ends > 2;
+    };
+    std::vector<unsigned char> is_branch(axes.size(), false);
+    for (size_t i = 0; i < axes.size(); ++ i) {
+        const ThickPolyline &axis = axes[i];
+        is_branch[i] = axis.length() < std::min(0.5 * longest, 2. * line_width) && axis.endpoints.first != axis.endpoints.second &&
+                       (axis.endpoints.first ? axis.width.front() : axis.width.back()) < 0.5 * line_width &&
+                       at_fork(axis.endpoints.first ? axis.last_point() : axis.first_point());
+    }
+    ThickPolylines lines;
+    for (size_t i = 0; i < axes.size(); ++ i)
+        if (! is_branch[i])
+            lines.emplace_back(std::move(axes[i]));
+    // Joins the pieces that meet, those that go on straight first.
+    for (;;) {
+        double best = 0.;
+        size_t first = 0, second = 0;
+        bool   first_reversed = false, second_reversed = false;
+        for (size_t i = 0; i < lines.size(); ++ i)
+            for (size_t j = i + 1; j < lines.size(); ++ j)
+                for (const bool from_start : { false, true })
+                    for (const bool to_end : { false, true }) {
+                        const Points &a = lines[i].points, &b = lines[j].points;
+                        const Point  &end = from_start ? a.front() : a.back();
+                        if (end != (to_end ? b.back() : b.front()))
+                            continue;
+                        const Vec2d in    = (end - (from_start ? a[1] : a[a.size() - 2])).cast<double>().normalized();
+                        const Vec2d out   = ((to_end ? b[b.size() - 2] : b[1]) - end).cast<double>().normalized();
+                        if (const double bend = 1. - in.dot(out); first == second || bend < best) {
+                            best            = bend;
+                            first           = i;
+                            second          = j;
+                            first_reversed  = from_start;
+                            second_reversed = to_end;
+                        }
+                    }
+        if (first == second)
+            break;
+        ThickPolyline &line = lines[first], &next = lines[second];
+        if (first_reversed)
+            line.reverse();
+        if (second_reversed)
+            next.reverse();
+        line.points.insert(line.points.end(), next.points.begin() + 1, next.points.end());
+        line.width.insert(line.width.end(), next.width.begin(), next.width.end());
+        line.endpoints.second = next.endpoints.second;
+        lines.erase(lines.begin() + second);
+    }
+    return lines;
+}
+
 // The line along the middle of an arm in `part`, a piece of `slices` at its end, within `room` unless nullptr. The medial
 // axis of a short piece alone would go to its corners, that of the arm around it does not.
 static ThickPolylines middle_lines_of_arms(const ExPolygon &part, const ExPolygons &slices, const ExPolygons *room, double min_width, double line_width)
 {
+    const ExPolygons around_part = offset_ex(part, float(4. * line_width));
+    ExPolygons arms = intersection_ex(around_part, ClipperUtils::clip_clipper_polygons_with_subject_bbox(slices, get_extents(around_part).inflated(SCALED_EPSILON)));
+    arms.erase(std::remove_if(arms.begin(), arms.end(), [&part](const ExPolygon &arm) { return intersection_ex(ExPolygons{ arm }, ExPolygons{ part }).empty(); }), arms.end());
     ThickPolylines axes;
-    for (const ExPolygon &around : intersection_ex(offset_ex(part, float(4. * line_width)), slices)) {
-        if (intersection_ex(ExPolygons{ around }, ExPolygons{ part }).empty())
-            continue;
-        // The Voronoi diagram fails on some outlines in full resolution, not so on a grid of 0.01 mm.
-        const double grid = scale_(0.01);
-        Polygons     on_grid = to_polygons(around);
-        for (Polygon &polygon : on_grid)
-            for (Point &point : polygon.points)
-                point = Point(coord_t(std::round(point.x() / grid) * grid), coord_t(std::round(point.y() / grid) * grid));
-        for (const ExPolygon &expolygon : union_ex(on_grid))
-            expolygon.medial_axis(min_width, 1.5 * line_width, &axes);
+    // The Voronoi diagram fails on some outlines in full resolution, hardly ever on a grid of 0.01 mm, and then not on that of
+    // the outline turned.
+    for (const double angle : { 0., 0.35, 0.8 }) {
+        for (ExPolygon &around : arms) {
+            around.rotate(angle);
+            const double grid = scale_(0.01);
+            Polygons     on_grid = to_polygons(around);
+            for (Polygon &polygon : on_grid) {
+                // The arcs of the offsets have far more points than the middle needs.
+                polygon.douglas_peucker(grid);
+                for (Point &point : polygon.points)
+                    point = Point(coord_t(std::round(point.x() / grid) * grid), coord_t(std::round(point.y() / grid) * grid));
+            }
+            const size_t first = axes.size();
+            for (const ExPolygon &expolygon : union_ex(on_grid))
+                append(axes, middle_lines(expolygon, min_width, line_width));
+            for (size_t i = first; i < axes.size(); ++ i)
+                axes[i].rotate(- angle);
+            around.rotate(- angle);
+        }
+        if (! axes.empty())
+            break;
     }
     ThickPolylines lines;
-    if (axes.empty()) {
-        part.medial_axis(min_width, line_width, &lines);
+    if (axes.empty())
         return lines;
-    }
     end_lines_within_slices(axes, slices, line_width);
-    double longest = 0.;
-    for (const ThickPolyline &axis : axes)
-        longest = std::max(longest, axis.length());
-    // What is left of a branch from corner to corner.
-    axes.erase(std::remove_if(axes.begin(), axes.end(), [longest, line_width](const ThickPolyline &axis) {
-        return axis.length() < std::min(0.5 * longest, 2. * line_width); }), axes.end());
     if (room != nullptr)
         keep_lines_within_room(axes, *room, line_width);
     const AABBTreeLines::LinesDistancer<Line> outline{ part.lines() };
@@ -1747,20 +1842,124 @@ static ThickPolylines middle_lines_of_arms(const ExPolygon &part, const ExPolygo
     return lines;
 }
 
-// What the line along the contour covers of `hole` and beside it, see walls_along_contour().
-static ExPolygons contour_line_at_hole(const ExPolygons &slices, const Polygon &hole, double line_width)
+// The line of an island or of the start of an arm that is too small for any other: just long enough to be a line, over the
+// middle of what of `part` lies in `room`, or as close to it as the room lets it. The rest of an arm follows in the next layers.
+static ThickPolylines shortest_line(const ExPolygon &part, const ExPolygons *room, double line_width)
 {
-    Polygons contours, area = { hole };
-    area.front().make_counter_clockwise();
+    const double     length = 0.25 * line_width;
+    const ExPolygons middles = room == nullptr ? ExPolygons{ part } : offset_ex(room_around(*room, get_extents(part), line_width), - float(0.5 * line_width));
+    const Polygons   allowed = offset(middles, float(SCALED_EPSILON));
+    Point            middle  = part.contour.centroid();
+    if (room != nullptr) {
+        const ExPolygons carried = intersection_ex(ExPolygons{ part }, *room);
+        if (carried.empty())
+            return {};
+        middle = std::max_element(carried.begin(), carried.end(), [](const ExPolygon &l, const ExPolygon &r) { return l.area() < r.area(); })->contour.centroid();
+    }
+    if (room != nullptr && std::none_of(middles.begin(), middles.end(), [&middle](const ExPolygon &area) { return area.contains(middle); })) {
+        Point  nearest = middle;
+        double away    = line_width;
+        for (const Line &line : to_lines(middles)) {
+            Point on_line;
+            if (const double distance = std::sqrt(line.distance_to_squared(middle, &on_line)); distance < away) {
+                away    = distance;
+                nearest = on_line;
+            }
+        }
+        if (away >= line_width)
+            return {};
+        middle = nearest;
+    }
+    Polyline best;
+    double   best_outside = std::numeric_limits<double>::max();
+    for (int i = 0; i < 24; ++ i) {
+        // From the middle both ways, then to one side only, for a middle at the edge of the room.
+        const Vec2d    along = length * Vec2d(std::cos(i * M_PI / 12.), std::sin(i * M_PI / 12.));
+        const double   from  = i < 12 ? -0.5 : 0.;
+        for (const double start : { from, 0. }) {
+            const Polyline line{ middle + Point((start * along).cast<coord_t>()), middle + Point(((start + 1.) * along).cast<coord_t>()) };
+            if (room != nullptr && ! diff_pl(Polylines{ line }, allowed).empty())
+                continue;
+            if (const double outside = area(diff_ex(offset(line, float(0.5 * line_width), jtRound, scale_(0.01), etOpenRound), ExPolygons{ part })); outside < best_outside) {
+                best_outside = outside;
+                best         = line;
+            }
+        }
+    }
+    return best.empty() ? ThickPolylines() : to_thick_polylines(Polylines{ best }, line_width);
+}
+
+// The lines of the parts of `slices` that got none although the layers above rest on them. `covered` is what the walls cover,
+// `whole` the slices before they were cut to what the layer below carries.
+static ThickPolylines missing_lines(const ExPolygons &slices, const ExPolygons &whole, const Polygons &covered, const ExPolygons *room, double min_width, double line_width)
+{
+    const ExPolygons missing = opening_ex(diff_ex(slices, covered), float(0.1 * line_width));
+    if (missing.empty())
+        return {};
+    // No line for what is left in a corner beside the walls. It is the start of an arm if it goes on further than that, which
+    // shows in its surroundings.
+    auto starts_arm = [&](const ExPolygon &part) {
+        const BoundingBox box    = get_extents(part);
+        const Polygons    near   = ClipperUtils::clip_clipper_polygons_with_subject_bbox(covered, box.inflated(4. * line_width));
+        const Polygons    window = { box.inflated(2. * line_width).polygon() };
+        ExPolygons        around = intersection_ex(ClipperUtils::clip_clipper_polygons_with_subject_bbox(whole, box.inflated(4. * line_width)), window);
+        around.emplace_back(part);
+        const Polygons beside = offset(near, float(line_width));
+        for (const ExPolygon &arm : opening_ex(diff_ex(union_ex(around), near), float(0.1 * line_width)))
+            if (! intersection_ex(ExPolygons{ arm }, ExPolygons{ part }).empty() && ! diff_ex(ExPolygons{ arm }, beside).empty())
+                return true;
+        return false;
+    };
+    ExPolygons        parts;
+    std::vector<bool> bare;
+    for (const ExPolygon &island : slices) {
+        append(parts, intersection_ex(missing, ExPolygons{ island }));
+        bare.resize(parts.size(), intersection_ex(ExPolygons{ island }, covered).empty());
+    }
+    std::vector<ThickPolylines> by_part(parts.size());
+    tbb::parallel_for(size_t(0), parts.size(), [&](size_t i) {
+        if (! bare[i] && ! starts_arm(parts[i]))
+            return;
+        by_part[i] = middle_lines_of_arms(parts[i], slices, room, min_width, line_width);
+        if (by_part[i].empty())
+            by_part[i] = shortest_line(parts[i], room, line_width);
+    });
+    ThickPolylines lines;
+    for (ThickPolylines &found : by_part)
+        append(lines, std::move(found));
+    return lines;
+}
+
+static Polygons contours_of(const ExPolygons &slices)
+{
+    Polygons contours;
     for (const ExPolygon &expolygon : slices)
         contours.emplace_back(expolygon.contour);
-    return diff_ex(intersection_ex(offset(area, float(line_width)), contours), offset(contours, -float(line_width)));
+    return contours;
+}
+
+// What the line along the contours covers of `hole` and beside it, see walls_along_contour(). `inside` is the area inside
+// that line.
+static ExPolygons contour_line_at_hole(const Polygons &contours, const Polygons &inside, const Polygon &hole, double line_width)
+{
+    Polygons area = { hole };
+    area.front().make_counter_clockwise();
+    const BoundingBox box = get_extents(hole).inflated(1.5 * line_width);
+    return diff_ex(intersection_ex(offset(area, float(line_width)), ClipperUtils::clip_clipper_polygons_with_subject_bbox(contours, box)),
+                   ClipperUtils::clip_clipper_polygons_with_subject_bbox(inside, box));
+}
+
+// Where a part is as wide as a line but for the rounding, the centerlines of its loops leave slivers. Tiny loops in them would
+// break the single line of the part into dashes.
+static void drop_slivers(ExPolygons &inside)
+{
+    inside.erase(std::remove_if(inside.begin(), inside.end(), [](const ExPolygon &area) { return offset_ex(area, -scaled<float>(0.02)).empty(); }), inside.end());
 }
 
 // The outer walls where the contour has priority over the holes, see walls_along_contour().
 struct WallsAlongContour
 {
-    Polygons   contours;   // centerlines of the contours, closed all around
+    Polygons   contours;   // centerlines of the contours and of the other holes, closed all around
     Polygons   holes;      // centerlines of the holes that keep their distance all around
     Polylines  open_holes; // what is left of those that do not, the material on the left as along any hole
     ExPolygons inside;     // the area inside the centerlines, those the holes do not get included
@@ -1773,19 +1972,31 @@ struct WallsAlongContour
 // half a line inside the contour, and is at a wall narrower than itself exact on the outside. The line of a hole ends
 // where it would come closer to that line than their spacing. `width_over_spacing` is by how much a line is wider than
 // its flow spacing: the gap fill takes the widths of the gaps as spacings.
-static WallsAlongContour walls_along_contour(const ExPolygons &slices, const WallSpacings &spacings, double width_over_spacing)
+// `other_holes` keep a line of their own all around, as the contour does. For `single_lines` see drop_slivers().
+static WallsAlongContour walls_along_contour(const ExPolygons &slices, const Polygons &other_holes, const WallSpacings &spacings, double width_over_spacing, bool single_lines)
 {
     WallsAlongContour out;
     const float  half_width = float(0.5 * spacings.ext_width);
     const double distance   = std::max(spacings.outer_outer - contour_first_squeeze(spacings), spacings.tolerance);
     ExPolygons   filled;
-    for (const ExPolygon &expolygon : slices)
+    for (const ExPolygon &expolygon : slices) {
         filled.emplace_back(expolygon.contour);
-    const ExPolygons contour_area = offset_ex(filled, -half_width);
-    // Clear of the contour line, and with room for a line beside it.
-    const ExPolygons off_contour = offset_ex(contour_area, -float(0.5 * std::min(distance, spacings.tolerance)));
-    const ExPolygons with_room   = offset_ex(contour_area, -float(distance));
-    const ExPolygons inside      = offset_ex(slices, -half_width);
+        // The slices grew into the holes since.
+        for (const Polygon &hole : expolygon.holes)
+            if (std::any_of(other_holes.begin(), other_holes.end(), [&hole](const Polygon &other) { return ! intersection(Polygons{ other }, Polygons{ hole }).empty(); }))
+                filled.back().holes.emplace_back(hole);
+    }
+    ExPolygons contour_area, off_contour, with_room, inside;
+    tbb::parallel_invoke([&]() { inside = offset_ex(slices, -half_width); }, [&]() {
+        contour_area = offset_ex(filled, -half_width);
+        // Clear of the contour line, and with room for a line beside it.
+        tbb::parallel_invoke([&]() { off_contour = offset_ex(contour_area, -float(0.5 * std::min(distance, spacings.tolerance))); },
+                             [&]() { with_room = offset_ex(contour_area, -float(distance)); });
+    });
+    if (single_lines) {
+        drop_slivers(contour_area);
+        drop_slivers(inside);
+    }
     out.contours = to_polygons(contour_area);
 
     Polylines left_out; // where a hole gets no line
@@ -2101,41 +2312,60 @@ void PerimeterGenerator::process_classic()
                 ExPolygons offsets_with_smaller_width;
                 std::optional<WallsAlongContour> along_contour;
                 if (i == 0) {
+                    const ExPolygons whole = last;
                     if (this->wall_outline != nullptr)
                         last = intersection_ex(last, *this->wall_outline);
                     // ORCA: the walls keep their lines where the model is too narrow for them. The model grows there
                     // first, so the shells below keep their spacing, see wall_cross_section().
                     Polygons       narrow_holes  = m_spiral_vase ? Polygons() : holes_with_narrow_place(last, loop_number + 1, wall_spacings);
-                    if (this->contour_lines_at_holes != nullptr)
+                    Polygons       other_holes;
+                    if (this->wall_growth_room != nullptr && ! narrow_holes.empty()) {
                         // The line of the contour may reach no further over the layer below than allowed there either.
-                        narrow_holes.erase(std::remove_if(narrow_holes.begin(), narrow_holes.end(), [&](const Polygon &hole) {
-                            ExPolygons line = contour_line_at_hole(last, hole, double(ext_perimeter_width));
-                            if (this->wall_growth_room != nullptr && OverhangDistance::exceeds(line, *this->wall_growth_room))
-                                return true;
-                            this->contour_lines_at_holes->emplace_back(std::move(line));
-                            return false;
-                        }), narrow_holes.end());
-                    const bool     contour_first = ! narrow_holes.empty();
-                    ExPolygons grown = grow_for_walls(last, loop_number + 1, wall_spacings, narrow_holes);
-                    if (grown != last) {
-                        if (this->wall_growth_room != nullptr)
-                            grown = union_ex(last, intersection_ex(grown, *this->wall_growth_room));
-                        if (this->slices_grown_for_walls != nullptr)
-                            append(*this->slices_grown_for_walls, grown);
-                        last = std::move(grown);
+                        const Polygons contours  = contours_of(last);
+                        const Polygons no_line   = offset(contours, -float(ext_perimeter_width));
+                        const Polygons room      = offset(room_around(*this->wall_growth_room, get_extents(last), double(ext_perimeter_width)), scaled<float>(OverhangDistance::line_tolerance));
+                        std::vector<unsigned char> too_far(narrow_holes.size(), false);
+                        tbb::parallel_for(size_t(0), narrow_holes.size(), [&](size_t idx) {
+                            const ExPolygons line = contour_line_at_hole(contours, no_line, narrow_holes[idx], double(ext_perimeter_width));
+                            too_far[idx] = ! diff_ex(line, ClipperUtils::clip_clipper_polygons_with_subject_bbox(room, get_extents(line).inflated(SCALED_EPSILON))).empty();
+                        });
+                        Polygons near_enough;
+                        for (size_t idx = 0; idx < narrow_holes.size(); ++ idx)
+                            (too_far[idx] ? other_holes : near_enough).emplace_back(std::move(narrow_holes[idx]));
+                        narrow_holes = std::move(near_enough);
                     }
+                    const bool     contour_first = ! narrow_holes.empty();
+                    // What the whole slices grow to is known from the first time the walls were made, unless a hole got other rules.
+                    const size_t grown_idx = this->grown_slices != nullptr ? this->next_grown_slices ++ : 0;
+                    const bool   known     = this->grown_slices != nullptr && grown_idx < this->grown_slices->size();
+                    ExPolygons   grown     = known && other_holes.empty() ? (*this->grown_slices)[grown_idx] :
+                                                                            grow_for_walls(last, loop_number + 1, wall_spacings, narrow_holes);
+                    if (this->grown_slices != nullptr && ! known)
+                        this->grown_slices->emplace_back(grown);
+                    if (this->wall_growth_room != nullptr && grown != last) {
+                        grown = intersection_ex(grown, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->wall_growth_room, get_extents(grown).inflated(SCALED_EPSILON)));
+                        // The walls do not grow back into what was taken out of the slices.
+                        if (const ExPolygons taken = diff_ex(whole, last); ! taken.empty())
+                            grown = diff_ex(grown, offset_ex(taken, float(SCALED_EPSILON)));
+                        grown = union_ex(last, grown);
+                    }
+                    last = std::move(grown);
                     if (contour_first) {
-                        along_contour = walls_along_contour(last, wall_spacings, double(ext_perimeter_width - ext_perimeter_spacing));
+                        along_contour = walls_along_contour(last, other_holes, wall_spacings, double(ext_perimeter_width - ext_perimeter_spacing), this->short_single_lines);
                         offsets       = along_contour->inside;
                         no_hole_line  = union_(along_contour->strip);
                         append(threshold_gaps.covered, along_contour->no_infill);
                         if (has_gap_fill)
                             append(gaps, along_contour->gaps);
-                    } else
+                    } else {
                         offsets = offset_ex(last, -float(ext_perimeter_width / 2.));
+                        if (this->short_single_lines)
+                            drop_slivers(offsets);
+                    }
                     // Narrower than one outer line: one line of the outer wall width along the middle.
                     // medial axis requires non-overlapping geometry
-                    ExPolygons narrow = diff_ex(last, offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset));
+                    const Polygons by_loops = offset(offsets, float(ext_perimeter_width / 2.) + ClipperSafetyOffset);
+                    ExPolygons     narrow   = diff_ex(last, by_loops);
                     if (contour_first) {
                         // The line along the contour fills its part.
                         const float reach = float(ext_perimeter_width / 2.) + ClipperSafetyOffset;
@@ -2148,15 +2378,24 @@ void PerimeterGenerator::process_classic()
                     ExPolygons    expp      = union_ex(
                         opening_ex(narrow, float(scale_(this->ext_perimeter_flow.nozzle_diameter() / 6.))),
                         opening_ex(diff_ex(narrow, offset(offsets, float(0.75 * ext_perimeter_width))), float(min_width / 2.)));
-                    for (ExPolygon &ex : expp) {
-                        if (this->short_single_lines)
-                            append(thin_walls, middle_lines_of_arms(ex, last, this->wall_growth_room, min_width, double(ext_perimeter_width)));
-                        else
+                    if (! this->short_single_lines) {
+                        for (ExPolygon &ex : expp)
                             ex.medial_axis(min_width, ext_perimeter_width, &thin_walls);
+                    } else {
+                        std::vector<ThickPolylines> by_part(expp.size());
+                        tbb::parallel_for(size_t(0), expp.size(), [&](size_t part) {
+                            by_part[part] = middle_lines_of_arms(expp[part], last, this->wall_growth_room, min_width, double(ext_perimeter_width));
+                        });
+                        for (ThickPolylines &lines : by_part)
+                            append(thin_walls, std::move(lines));
                     }
-                    if (this->has_single_lines != nullptr && ! thin_walls.empty())
-                        *this->has_single_lines = true;
                     trim_ends_beside_loops(thin_walls, last, offsets, double(ext_perimeter_width));
+                    if (this->short_single_lines) {
+                        Polygons covered = by_loops;
+                        for (const ThickPolyline &line : thin_walls)
+                            append(covered, offset(Polyline(line.points), float(ext_perimeter_width / 2.), jtRound, scale_(0.01), etOpenRound));
+                        append(thin_walls, missing_lines(last, whole, covered, this->wall_growth_room, min_width, double(ext_perimeter_width)));
+                    }
                     // variable_width() takes the widths as spacings: the spacing of the outer wall gives its line width.
                     for (ThickPolyline &thin_wall : thin_walls)
                         std::fill(thin_wall.width.begin(), thin_wall.width.end(), double(ext_perimeter_spacing));
@@ -2234,7 +2473,10 @@ void PerimeterGenerator::process_classic()
                 }
                 if (along_contour) {
                     for (const Polygon &contour : along_contour->contours)
-                        contours[i].emplace_back(contour, i, true);
+                        if (contour.is_counter_clockwise())
+                            contours[i].emplace_back(contour, i, true);
+                        else
+                            holes[i].emplace_back(contour, i, false);
                     for (const Polygon &hole : along_contour->holes)
                         holes[i].emplace_back(hole, i, false);
                     for (Polyline &line : along_contour->open_holes)
@@ -2273,6 +2515,10 @@ void PerimeterGenerator::process_classic()
                 }
 
                 last = std::move(offsets);
+                if (this->outer_walls_only) {
+                    loop_number = 0;
+                    break;
+                }
 
                 // ORCA: a thin wall hole has no room for gap fill or an inner wall anywhere beside its outer wall, a
                 // narrow wall hole none for an inner wall, the room the next loop is offset by below.
@@ -2328,7 +2574,7 @@ void PerimeterGenerator::process_classic()
                 }
             }
 
-            if (gap_fill_thresholds) {
+            if (gap_fill_thresholds && ! this->outer_walls_only) {
                 // Unlike the gap fill below, the room inside the last walls may still take infill where no wall fits.
                 if (last.empty())
                     last = std::move(innermost);
@@ -2675,6 +2921,11 @@ void PerimeterGenerator::process_classic()
                 this->gap_fill->append(ExtrusionLoop(std::move(path)));
             else
                 this->gap_fill->append(std::move(path));
+        }
+
+        if (this->outer_walls_only) {
+            this->fill_surfaces->append(last, stInternal);
+            continue;
         }
 
         // create one more offset to be used as boundary for fill

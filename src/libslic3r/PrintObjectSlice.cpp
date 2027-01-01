@@ -7,12 +7,16 @@
 #include <functional>
 #include <cassert>
 #include <cstdlib>
+#include <map>
 #include <memory>
+#include <string>
 #include <optional>
 #include <math.h>
 #include <cmath>
 #include <iterator>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
+#include <tbb/task_group.h>
 #include <vector>
 #include <utility>
 
@@ -1755,18 +1759,14 @@ static double outer_wall_width(const Layer &layer)
     return width;
 }
 
-// What the lines cover, with their round ends, which polygons_covered_by_width() leaves out.
-static void append_covered(Polygons &covered, const ExtrusionEntity &entity)
+// The paths of the lines one by one.
+static void append_paths(std::vector<const ExtrusionPath*> &paths, const ExtrusionEntity &entity)
 {
+    const auto append_path = [&paths](const ExtrusionPath &path) { paths.emplace_back(&path); };
     if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection*>(&entity)) {
         for (const ExtrusionEntity *inner : collection->entities)
-            append_covered(covered, *inner);
-        return;
-    }
-    const auto append_path = [&covered](const ExtrusionPath &path) {
-        append(covered, offset(path.polyline.to_polyline(), scaled<float>(0.5 * path.width), jtRound, scale_(0.005), etOpenRound));
-    };
-    if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(&entity))
+            append_paths(paths, *inner);
+    } else if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(&entity))
         std::for_each(loop->paths.begin(), loop->paths.end(), append_path);
     else if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath*>(&entity))
         std::for_each(multi_path->paths.begin(), multi_path->paths.end(), append_path);
@@ -1774,8 +1774,21 @@ static void append_covered(Polygons &covered, const ExtrusionEntity &entity)
         append_path(*path);
 }
 
-// What the walls of the layer cover and the area inside them.
-static ExPolygons printed_area(const Layer &layer)
+// What the lines cover, with their round ends, which polygons_covered_by_width() leaves out.
+static void append_covered(Polygons &covered, const ExtrusionEntity &entity)
+{
+    std::vector<const ExtrusionPath*> paths;
+    append_paths(paths, entity);
+    std::vector<Polygons> by_path(paths.size());
+    tbb::parallel_for(size_t(0), paths.size(), [&paths, &by_path](size_t i) {
+        by_path[i] = offset(paths[i]->polyline.to_polyline(), scaled<float>(0.5 * paths[i]->width), jtRound, scale_(0.005), etOpenRound);
+    });
+    for (Polygons &polygons : by_path)
+        append(covered, std::move(polygons));
+}
+
+// What the walls of the layer cover and the area inside them, with the gaps between the walls and the fill.
+static ExPolygons printed_by_walls(const Layer &layer)
 {
     Polygons covered;
     for (const LayerRegion *region : layer.regions()) {
@@ -1783,83 +1796,212 @@ static ExPolygons printed_area(const Layer &layer)
         append_covered(covered, region->thin_fills);
         append(covered, to_polygons(region->fill_surfaces.surfaces));
     }
+    ExPolygons printed = union_ex(covered);
+    for (ExPolygon &expolygon : printed)
+        expolygon.holes.erase(std::remove_if(expolygon.holes.begin(), expolygon.holes.end(), [&layer](Polygon hole) {
+            hole.make_counter_clockwise();
+            return diff_ex(ExPolygons{ExPolygon(std::move(hole))}, layer.lslices).empty(); }), expolygon.holes.end());
+    return printed;
+}
+
+// What the walls and the fill of the layer cover. Sparse infill counts as closed: what rests on it bridges its gaps, which
+// are as wide as its lines are apart.
+static ExPolygons printed_by_lines(const Layer &layer)
+{
+    Polygons covered;
+    for (const LayerRegion *region : layer.regions()) {
+        append_covered(covered, region->perimeters);
+        append_covered(covered, region->thin_fills);
+        Polygons fill, sparse;
+        append_covered(fill, region->fills);
+        for (const Surface &surface : region->fill_surfaces.surfaces)
+            if (surface.surface_type == stInternal)
+                append(sparse, to_polygons(surface.expolygon));
+        if (const double density = 0.01 * region->region().config().sparse_infill_density.value; !sparse.empty() && density > 0. && density < 1.)
+            append(covered, intersection(offset(fill, scaled<float>(region->flow(frInfill).width() / density)), sparse));
+        append(covered, std::move(fill));
+    }
     return union_ex(covered);
 }
 
-void PrintObject::limit_wall_growth()
+// How many lines are missing in `printed` of what is to be printed: pieces at least as long as they are wide.
+static size_t count_lost_lines(const ExPolygons &wanted, const ExPolygons &printed, double line_width)
 {
-    const double distance = m_config.overhang_distance.value;
-    const bool   classic  = m_config.wall_generator == PerimeterGeneratorType::Classic;
-    // The outline each layer is printed with, which depends on that of the layer below, and what was cut off that layer here.
-    ExPolygons          below, held_back;
-    std::vector<Layer*> again;
-    // The layer below if the ends of its lines were looked after. Its walls are final then, so what they cover counts.
-    const Layer        *lower_cut = nullptr;
-    for (Layer *layer : m_layers) {
-        m_print->throw_if_canceled();
-        bool cut = classic && (layer->cut_to_overhang_distance || !held_back.empty());
-        if (!cut && lower_cut != nullptr && layer->has_single_lines)
-            // The lines catch up with those that ended early below.
-            cut = OverhangDistance::exceeds(printed_area(*layer), OverhangDistance::grow(printed_area(*lower_cut), distance));
-        const Layer *lower = std::exchange(lower_cut, cut ? layer : nullptr);
-        if (layer->slices_grown_for_walls.empty() && layer->contour_lines_at_holes.empty() && !cut) {
-            below = layer->lslices;
+    const ExPolygons lost = opening_ex(diff_ex(wanted, printed), scaled<float>(0.3 * line_width));
+    return std::count_if(lost.begin(), lost.end(), [line_width](const ExPolygon &part) { return part.area() > Slic3r::sqr(scaled<double>(line_width)); });
+}
+
+// Goes up the layers and calls `limit(layer, room, below, printed)` for each that reaches out of its room, which is `below`,
+// what `printed_by` says the layer below covers, grown by the distance. `printed` is what the layer covers so far. Only those
+// layers depend on one another, all others are looked at in parallel. `finished` is called for each layer once its lines are
+// final.
+static void limit_lines(const LayerPtrs &layers, double distance, const std::function<void()> &throw_if_canceled,
+                        const std::function<std::optional<double>(size_t)> &tolerance, ExPolygons (*printed_by)(const Layer &),
+                        const std::function<void(Layer &, const ExPolygons &, const ExPolygons &, const ExPolygons &)> &limit,
+                        const std::function<void(Layer &)> &finished = [](Layer &) {})
+{
+    std::vector<ExPolygons>    printed(layers.size());
+    std::vector<unsigned char> reaches_out(layers.size(), false);
+    tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        throw_if_canceled();
+        printed[i] = printed_by(*layers[i]);
+    });
+    size_t first = 0;
+    while (first < layers.size() && layers[first]->lslices.empty())
+        ++first;
+    auto limited = [&](size_t i) { return i > first && !layers[i]->any_spiral_vase_active(); };
+    tbb::parallel_for(size_t(0), layers.size(), [&](size_t i) {
+        throw_if_canceled();
+        if (const std::optional<double> allowed = limited(i) ? tolerance(i) : std::nullopt; allowed)
+            reaches_out[i] = OverhangDistance::exceeds(printed[i], OverhangDistance::grow(printed[i - 1], distance), *allowed);
+    });
+    bool changed = false;
+    for (size_t i = 0; i < layers.size(); ++i) {
+        throw_if_canceled();
+        ExPolygons room;
+        if (limited(i) && (changed || reaches_out[i]))
+            room = OverhangDistance::grow(printed[i - 1], distance);
+        if (!limited(i) || !(reaches_out[i] || (changed && OverhangDistance::exceeds(printed[i], room)))) {
+            changed = false;
+            finished(*layers[i]);
             continue;
         }
-        ExPolygons grown = union_ex(layer->lslices, layer->slices_grown_for_walls);
-        if (layer != m_layers.front() && !below.empty()) {
-            ExPolygons room = OverhangDistance::grow(lower != nullptr ? printed_area(*lower) : below, distance);
-            // The line of a contour does not run through a hole where it would reach too far, the wall generator decides the same.
-            std::vector<ExPolygons> &at_holes = layer->contour_lines_at_holes;
-            const auto too_far = std::remove_if(at_holes.begin(), at_holes.end(), [&room](const ExPolygons &lines) { return OverhangDistance::exceeds(lines, room); });
-            if (classic && lower != nullptr && too_far != at_holes.end()) {
-                // Single lines take its place.
-                cut       = true;
-                lower_cut = layer;
-            }
-            bool redo = too_far != at_holes.end() || (cut && layer->has_single_lines);
-            at_holes.erase(too_far, at_holes.end());
-            // Growth within the rounding of the offsets stays as it is.
-            if (OverhangDistance::exceeds(layer->slices_grown_for_walls, union_ex(room, layer->lslices))) {
-                grown = union_ex(layer->lslices, intersection_ex(grown, room));
-                redo  = true;
-            }
-            if (cut) {
-                ExPolygons limited = OverhangDistance::limit_line_ends(grown, below, held_back, distance, outer_wall_width(*layer));
-                held_back = diff_ex(grown, limited);
-                if (!held_back.empty()) {
-                    grown               = std::move(limited);
-                    layer->wall_outline = grown;
-                    redo                = true;
-                }
-                layer->short_single_lines = true;
-            }
-            if (redo) {
-                layer->wall_growth_room = std::move(room);
-                if (cut)
-                    // One after the other, as the next layer is measured from these walls.
-                    layer->make_perimeters();
-                else
-                    again.emplace_back(layer);
-            }
-        }
-        for (ExPolygons &lines : layer->contour_lines_at_holes)
-            append(grown, std::move(lines));
-        below = layer->contour_lines_at_holes.empty() ? std::move(grown) : union_ex(grown);
+        limit(*layers[i], room, printed[i - 1], printed[i]);
+        printed[i] = printed_by(*layers[i]);
+        changed    = true;
+        finished(*layers[i]);
     }
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, again.size()), [this, &again](const tbb::blocked_range<size_t> &range) {
-        for (size_t i = range.begin(); i < range.end(); ++i) {
-            m_print->throw_if_canceled();
-            again[i]->make_perimeters();
+}
+
+void PrintObject::limit_wall_lines()
+{
+    const double distance          = m_config.overhang_distance.value;
+    const bool   outer_first       = m_config.wall_generator == PerimeterGeneratorType::Classic;
+    const auto   throw_if_canceled = [this]() { m_print->throw_if_canceled(); };
+    // The connections between two arms in the last limited layer, see OverhangDistance::limit().
+    ExPolygons necks;
+    // What the limited layers were to cover.
+    std::map<const Layer*, ExPolygons> wanted;
+    // Once the outer walls of a layer are final, so is how far it may reach. What is inside them depends on no other layer.
+    auto complete = [outer_first, &throw_if_canceled](Layer &layer, const ExPolygons *wanted) {
+        throw_if_canceled();
+        layer.outer_walls_only = false;
+        if (outer_first)
+            layer.make_perimeters();
+        if (wanted != nullptr) {
+            layer.cut_lines_to(*layer.wall_growth_room, true);
+            layer.lost_wall_lines = count_lost_lines(union_ex(*wanted, layer.lslices), printed_by_walls(layer), outer_wall_width(layer));
         }
+        layer.short_single_lines = false;
+        layer.wall_outline.reset();
+        layer.wall_growth_room.reset();
+        for (LayerRegion *region : layer.m_regions)
+            region->m_grown_slices.clear();
+    };
+    tbb::task_group completing;
+    try {
+        limit_lines(m_layers, distance, throw_if_canceled, [](size_t) { return std::optional<double>(OverhangDistance::line_tolerance); }, printed_by_walls,
+                    [distance, outer_first, &wanted, &necks](Layer &layer, const ExPolygons &room, const ExPolygons &below, const ExPolygons &printed) {
+            wanted[&layer]           = printed;
+            const ExPolygons necks_below = std::exchange(necks, {});
+            layer.wall_outline       = OverhangDistance::limit(layer.lslices, below, room, distance, outer_wall_width(layer), necks_below, &necks);
+            layer.wall_growth_room   = room;
+            layer.short_single_lines = true;
+            layer.walls_limited      = true;
+            layer.outer_walls_only   = outer_first;
+            // Its own parallel loops must not take up the completion of another layer.
+            tbb::this_task_arena::isolate([&layer]() { layer.make_perimeters(); });
+            layer.cut_lines_to(room, true);
+        }, [&wanted, &completing, &complete](Layer &layer) {
+            const auto limited = wanted.find(&layer);
+            completing.run([&layer, &complete, wanted = limited == wanted.end() ? nullptr : &limited->second]() { complete(layer, wanted); });
+        });
+    } catch (...) {
+        completing.cancel();
+        completing.wait();
+        throw;
+    }
+    completing.wait();
+}
+
+void PrintObject::limit_fill_lines()
+{
+    // Where neither a layer nor the one below it was limited, the fill has the gaps of any other part and stays as it is.
+    auto was_limited = [this](size_t i) { return m_layers[i]->cut_to_overhang_distance || m_layers[i]->walls_limited; };
+    auto tolerance   = [this, &was_limited](size_t i) {
+        // In a layer that was not cut itself, the fill may reach a little further.
+        constexpr double fill_tolerance = 0.03;
+        return was_limited(i) || was_limited(i - 1) ?
+            std::optional<double>(m_layers[i]->cut_to_overhang_distance ? OverhangDistance::line_tolerance : fill_tolerance) : std::nullopt;
+    };
+    std::map<size_t, size_t> lost;
+    // What the last limited layer left empty inside its walls, and for how many mm each part has been empty without getting
+    // smaller.
+    ExPolygons          hollows;
+    std::vector<double> heights;
+    const Layer        *hollow_layer = nullptr;
+    limit_lines(m_layers, m_config.overhang_distance.value, [this]() { m_print->throw_if_canceled(); }, tolerance,
+                printed_by_lines, [&lost, &hollows, &heights, &hollow_layer](Layer &layer, const ExPolygons &room, const ExPolygons &, const ExPolygons &printed) {
+        if (hollow_layer != layer.lower_layer) {
+            hollows.clear();
+            heights.clear();
+        }
+        // What closed walls surround, whether fill or gap fill goes there.
+        Polygons walls, inside;
+        double   line_width = 0.;
+        for (const LayerRegion *region : layer.regions()) {
+            append_covered(walls, region->perimeters);
+            line_width = std::max<double>(line_width, region->flow(frSolidInfill).width());
+        }
+        for (ExPolygon &island : union_ex(walls))
+            inside.emplace_back(std::move(island.contour));
+        inside = intersection(inside, to_polygons(layer.lslices));
+        // A line wider than the distance may not be able to close a hollow step by step, which would then stay open up to the
+        // top. A line bridges those that stay as they are: the walls around them carry both of its ends.
+        ExPolygons allowed = room;
+        for (size_t i = 0; i < hollows.size(); ++i)
+            if (heights[i] >= 0.5 * line_width)
+                allowed.emplace_back(hollows[i]);
+        lost[layer.id()] += layer.cut_lines_to(allowed.size() == room.size() ? room : union_ex(allowed), false);
+
+        ExPolygons          left = intersection_ex(offset_ex(diff_ex(printed, printed_by_lines(layer)), scaled<float>(0.5 * line_width)), inside);
+        std::vector<double> left_heights;
+        left_heights.reserve(left.size());
+        for (const ExPolygon &part : left) {
+            double height = 0.;
+            for (size_t i = 0; i < hollows.size(); ++i)
+                if (area(intersection_ex(ExPolygons{part}, ExPolygons{hollows[i]})) >= OverhangDistance::max_neck_overlap * part.area())
+                    height = std::max(height, heights[i]);
+            left_heights.emplace_back(height + layer.height);
+        }
+        hollows      = std::move(left);
+        heights      = std::move(left_heights);
+        hollow_layer = &layer;
     });
-    for (Layer *layer : m_layers) {
-        layer->slices_grown_for_walls.clear();
-        layer->contour_lines_at_holes.clear();
-        layer->wall_growth_room.reset();
-        layer->wall_outline.reset();
-        layer->short_single_lines = false;
+    for (const Layer *layer : m_layers)
+        if (layer->lost_wall_lines > 0)
+            lost[layer->id()] += layer->lost_wall_lines;
+
+    size_t      count = 0;
+    std::string layers;
+    for (auto it = lost.begin(); it != lost.end();) {
+        // Layers in a row are named by the first and the last.
+        for (; it != lost.end() && it->second == 0; ++it) {}
+        if (it == lost.end())
+            break;
+        const size_t from = it->first;
+        size_t       last = from;
+        for (; it != lost.end() && it->second > 0 && it->first <= last + 1; ++it) {
+            last   = it->first;
+            count += it->second;
+        }
+        layers += (layers.empty() ? "" : ", ") + std::to_string(from + 1) + (last > from ? "-" + std::to_string(last + 1) : std::string());
     }
+    if (count > 0)
+        this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL,
+            // TRN %1% is the name of the object, %2% how many lines, %3% a list of layer numbers such as 5, 12-14
+            Slic3r::format(L("Lines of object %1% that were left out or cut short because they would stick out further than the overhang distance: %2%. Layers: %3%."),
+                           this->model_object()->name, count, layers));
 }
 
 void PrintObject::limit_overhang_distance(bool compensated)

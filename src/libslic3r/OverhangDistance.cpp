@@ -89,8 +89,9 @@ bool lies_on(const ExPolygon &island, const ExPolygons &below)
 // Two arms of the layer below that grow towards each other meet at one point of their round ends first. The connection is
 // narrower than a line there and has a notch beside it, which the walls would follow. Takes the connections out of
 // `pieces`, what the cut left of `island`, until the notch is nearly filled. Only removes material, and none that lies on
-// the layer below.
-ExPolygons keep_arms_apart(ExPolygons pieces, const ExPolygon &island, const ExPolygons &below, double distance, double line_width)
+// the layer below. For `necks_below` and `necks_found` see limit().
+ExPolygons keep_arms_apart(ExPolygons pieces, const ExPolygon &island, const ExPolygons &below, double distance, double line_width,
+                           const ExPolygons &necks_below, ExPolygons *necks_found)
 {
     const double     max_neck  = scaled<double>(max_neck_length * line_width);
     const double     tolerance = scaled<double>(2. * max_deviation);
@@ -122,28 +123,18 @@ ExPolygons keep_arms_apart(ExPolygons pieces, const ExPolygon &island, const ExP
                             nearest  = std::min(nearest, away);
                             furthest = std::max(furthest, away);
                         }
-                        if (nearest <= tolerance && furthest <= max_neck)
+                        if (nearest > tolerance || furthest > max_neck)
+                            continue;
+                        if (necks_found != nullptr)
+                            necks_found->emplace_back(neck);
+                        // The arms got no closer since the layer below, so they never would.
+                        if (area(intersection_ex(ExPolygons{neck}, near(necks_below, neck))) < max_neck_overlap * neck.area())
                             append(necks, diff(offset(neck, float(tolerance)), below));
                     }
                 }
         }
     }
     return necks.empty() ? pieces : diff_ex(pieces, necks);
-}
-
-// What a line of twice the radius covers that runs along the inside of the outline.
-ExPolygons round_corners(const ExPolygons &expolygons, float radius)
-{
-    return offset_ex(offset_ex(expolygons, -radius, jtRound, scale_(arc_tolerance)), radius, jtRound, scale_(arc_tolerance));
-}
-
-// The parts of `expolygons` that `rounded` lost for being narrow, not those it lost at a corner.
-ExPolygons narrow_parts(const ExPolygons &expolygons, const ExPolygons &rounded, float radius)
-{
-    const Polygons around = offset(rounded, radius);
-    ExPolygons     lost   = diff_ex(expolygons, rounded);
-    lost.erase(std::remove_if(lost.begin(), lost.end(), [&around](const ExPolygon &part) { return diff_ex(ExPolygons{part}, around).empty(); }), lost.end());
-    return lost;
 }
 
 } // namespace
@@ -167,9 +158,13 @@ ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double dist
         return {};
     if (outline == below || diff_ex(outline, below).empty())
         return outline;
+    return limit(outline, below, grow(below, distance), distance, line_width);
+}
 
-    const ExPolygons allowed = grow(below, distance);
-    ExPolygons       limited;
+ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, const ExPolygons &allowed, double distance, double line_width,
+                 const ExPolygons &necks_below, ExPolygons *necks_found)
+{
+    ExPolygons limited;
     limited.reserve(outline.size());
     for (const ExPolygon &island : outline) {
         const Polygons allowed_near = near(allowed, island);
@@ -180,7 +175,7 @@ ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double dist
         }
         ExPolygons pieces = intersection_ex(ExPolygons{island}, allowed_near);
         if (line_width > 0.)
-            pieces = keep_arms_apart(std::move(pieces), island, below, distance, line_width);
+            pieces = keep_arms_apart(std::move(pieces), island, below, distance, line_width, necks_below, necks_found);
         for (ExPolygon &piece : pieces)
             if (lies_on(piece, below) && !offset_ex(piece, -scaled<float>(0.5 * min_island_width)).empty())
                 limited.emplace_back(std::move(piece));
@@ -188,39 +183,9 @@ ExPolygons limit(const ExPolygons &outline, const ExPolygons &below, double dist
     return limited;
 }
 
-bool exceeds(const ExPolygons &lines, const ExPolygons &room)
+bool exceeds(const ExPolygons &lines, const ExPolygons &room, double tolerance)
 {
-    return !offset_ex(diff_ex(lines, room), -scaled<float>(max_deviation)).empty();
-}
-
-ExPolygons limit_line_ends(const ExPolygons &outline, const ExPolygons &below, const ExPolygons &held_back, double distance, double line_width)
-{
-    const float width = scaled<float>(line_width);
-    ExPolygons  ends  = narrow_parts(outline, round_corners(outline, width), width);
-    append(ends, offset_ex(held_back, scaled<float>(distance)));
-    if (ends.empty())
-        return outline;
-    Polygons beyond;
-    // The second radius is for arms that hold a single line only.
-    for (const float radius : {0.5f * width, 0.25f * width}) {
-        ExPolygons printed = round_corners(below, radius);
-        append(printed, narrow_parts(below, printed, radius));
-        const ExPolygons room = grow(union_ex(printed), distance);
-        ExPolygons       over = diff_ex(round_corners(outline, radius), room);
-        over.erase(std::remove_if(over.begin(), over.end(), [&ends](const ExPolygon &part) {
-            return offset_ex(ExPolygons{part}, -scaled<float>(max_deviation)).empty() || intersection_ex(ExPolygons{part}, ends).empty(); }), over.end());
-        if (!over.empty())
-            append(beyond, diff(intersection(to_polygons(outline), offset(over, radius)), room));
-    }
-    if (beyond.empty() && held_back.empty())
-        return outline;
-    const ExPolygons pieces = beyond.empty() ? outline : diff_ex(outline, beyond);
-    ExPolygons       limited;
-    for (const ExPolygon &island : outline)
-        for (ExPolygon &piece : keep_arms_apart(intersection_ex(pieces, ExPolygons{island}), island, below, distance, line_width))
-            if (lies_on(piece, below) && !offset_ex(piece, -scaled<float>(0.5 * min_island_width)).empty())
-                limited.emplace_back(std::move(piece));
-    return limited;
+    return !diff_ex(lines, offset_ex(room, scaled<float>(tolerance))).empty();
 }
 
 ExPolygons clip(const ExPolygons &slices, const ExPolygons &limited_outline)

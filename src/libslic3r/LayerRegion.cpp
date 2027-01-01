@@ -167,10 +167,9 @@ void LayerRegion::make_perimeters(const SurfaceCollection &slices, const LayerRe
     }
 
     if (this->layer()->object()->limits_overhang_distance()) {
-        g.slices_grown_for_walls = &this->layer()->slices_grown_for_walls;
-        g.contour_lines_at_holes = &this->layer()->contour_lines_at_holes;
-        g.has_single_lines       = &this->layer()->has_single_lines;
-        g.short_single_lines     = this->layer()->cut_to_overhang_distance || this->layer()->short_single_lines;
+        g.outer_walls_only   = this->layer()->outer_walls_only;
+        g.grown_slices       = &m_grown_slices;
+        g.short_single_lines = this->layer()->cut_to_overhang_distance || this->layer()->short_single_lines;
         if (this->layer()->wall_growth_room)
             g.wall_growth_room = &*this->layer()->wall_growth_room;
         if (this->layer()->wall_outline)

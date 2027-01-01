@@ -33,6 +33,9 @@ the width of the outer wall (`max_notch_depth`), so the arms close a layer or tw
   be connected around it within two line widths. A notch of the model or a closing hole is no such place.
 - A connection longer than two line widths (`max_neck_length`) has room for lines of its own and stays.
 - Only material that does not lie on the layer below is taken out, so the limit holds and the arms never get shorter.
+- Lines do not fill the corners of an outline. Arms measured by their lines (see [Finished lines](#finished-lines)) can
+  therefore stop getting closer before the notch is filled, which would leave a gap up to the top. A connection that lies
+  where the layer below had one taken out (`max_neck_overlap`) stays.
 
 ## Order
 
@@ -59,54 +62,71 @@ Thinning out is needed because an offset turns every corner of an arc into two, 
 layer. `thin_out()` only removes corners that point away from the material, so the polygon can only get smaller. The
 "Resolution" that later simplifies the slices moves these arcs inward too.
 
-## Walls wider than the model
+## Finished lines
 
-Where the model is too narrow for its wall lines, the classic wall generator grows it (`grow_for_walls()`, see
-[Narrow walls](narrow-walls.md)), which would
-reach over the limit at the end of an arm that is narrower than two lines. `PrintObject::limit_wall_growth()` therefore
-follows the wall generation:
+The cut outline is not what gets printed: a line rounds corners, leaves narrow places out, grows the model where it is too
+narrow for its walls (`grow_for_walls()`, see [Narrow walls](narrow-walls.md)) and covers part of a hole it runs along. So
+the finished lines are held to the limit as well:
 
-- It goes up the layers and keeps the outline each one is printed with, that is its slices and what they grew.
-- A layer whose growth reaches further than the distance over that outline of the layer below gets its walls made once
-  more, with the growth cut to it (`Layer::wall_growth_room`).
+> lines of the layer ⊆ (what the lines of the layer below cover, grown by the distance)
 
-The same pass, with the classic wall generator, holds two more things to the limit:
+`limit_lines()` goes up the layers. What each layer covers and whether it reaches out of its room is worked out in parallel.
+Only layers that do, or that rest on one that was changed, are made again one after the other. It runs twice:
 
-- **Line ends.** A line rounds the corners of its outline. Along the slanted end of an arm it moves on further per layer
-  than the outline does. In layers that were cut, `OverhangDistance::limit_line_ends()` compares what the lines cover with
-  that of the layer below and cuts the outline of the walls (`Layer::wall_outline`), not the slices. Wider parts than two
-  lines are left as they are, so where such an arm turns a corner its lines may reach further by up to half a line width.
-- **The contour at a narrow place.** The line of a contour that runs through beside a hole (see
-  [Narrow walls](narrow-walls.md)) covers part of the hole. Where that reaches too far over the layer below, the hole keeps
-  its own rules.
+1. **Walls**, `PrintObject::limit_wall_lines()` at the end of `make_perimeters()`. What the walls cover counts with the area
+   inside them. A layer that reaches out gets its walls made again with its outline cut to what the walls below carry
+   (`Layer::wall_outline`) and its growth cut to the room (`Layer::wall_growth_room`). What still reaches out is cut off the
+   lines (`Layer::cut_lines_to()`).
+2. **Fill**, `PrintObject::limit_fill_lines()` after the infill. Here the fill counts by its lines, sparse infill as closed
+   as far as its lines are apart. Lines are only cut, not made again. Where neither the layer nor the one below was limited,
+   the fill is that of any other part and stays as it is.
 
-The layers concerned are made again in parallel, so a part without narrow places costs next to nothing. Cut layers with
-single lines are made one after the other from the bottom up: they are measured from what the walls below cover, not from
-the slices, and so are the layers above until their lines have caught up.
+The next layer is measured from the outer walls and what is inside them, so with the classic wall generator only those are
+made one after the other (`Layer::outer_walls_only`). The inner walls and the fill areas follow in parallel.
 
-## Short arms
+A line is cut where it reaches out of the room by more than `line_tolerance`. Pieces shorter than `min_line_length` widths are
+dropped, as they would only leave a blob.
+
+### The contour at a narrow place
+
+The line of a contour that runs through beside a hole (see [Narrow walls](narrow-walls.md)) covers part of the hole. This is
+decided for each hole: where the line would reach too far over the layer below, that hole keeps a closed line of its own, and
+the line still runs through at the others.
+
+### Hollows inside the walls
+
+The fill inside the walls can start above an empty space, for example where a foot too narrow for fill widens. A line wider
+than the space then reaches out by more than the distance and is cut, in this layer and in every one above it. Where such a
+hollow has not got smaller over a height of half a line width, the line is let through: closed walls surround the hollow and
+carry both of its ends. This is the one place where a line reaches out further than the distance. Lower hollows are left to
+close by themselves.
+
+### Short arms
 
 An arm narrower than a line gets a single line along its middle. Normally one shorter than two line widths is left out, so
-the arms of a cut layer would miss their first layers and appear all at once, over nothing. In cut layers
+the arms of a cut layer would miss their first layers and appear all at once, over nothing. In limited layers
 `middle_lines_of_arms()` lays it however short it is:
 
 - It takes the middle of the arm around the missing piece. The medial axis of a short piece alone has branches to the
   corners as long as the middle, which would be printed across the arm.
-- The line ends where the arm has its full width, not at its tip or in a corner of it, and keeps to what the layer below
-  carries. Two arms that meet stay apart until the line can pass between them.
+- `middle_lines()` drops those branches but never a piece between two forks. A gap there would stay for good, as the next
+  layer has nothing to rest on.
+- The line ends where the arm has its full width, not at its tip or in a corner of it, and keeps to the room. Two arms that
+  meet stay apart until the line can pass between them.
 
-The lines of an arm may so end a line width or two before its slices. The volume the slicing reports as cut off counts
-the slices, not this difference.
+What still has no line then, such as an island on a corner of the layer below, gets one from `missing_lines()`, the
+shortest there is if need be. Without it the layers above would start in the air.
 
 ## What the rule does not cover
 
-- With Arachne walls, the line ends and the short arms are not looked after.
-- A neck narrower than a line may get no line at all, although the next layer rests on it. This happens where a part
-  touches the one below by a corner only: the first layer or two of the slope stay unprinted there.
-- A single line along a part narrower than itself keeps its width.
+- With Arachne walls, lines are only cut. Short arms get no lines of their own.
+- A line counts from its start to its end. An extruder that is switched off ahead of the end, as with a negative
+  `beckhoff_retract_offset`, leaves that piece to what still oozes out.
 - With a distance above half the width of the outer wall, the middle of that wall leaves the layer below, and it is
   printed as an overhang wall.
 
-## Message
+## Messages
 
-If at least 0.05 mm³ were cut off, a slicing warning of the object names the volume and its share of the sliced volume.
+- If at least 0.05 mm³ were cut off, a slicing warning of the object names the volume and its share of the sliced volume.
+  It counts the slices, not the lines.
+- A second warning names how many lines were left out or lost more than their width in length, and in which layers.

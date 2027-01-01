@@ -23369,6 +23369,12 @@ msgstr "Es wurden keine Schichten erkannt. Möglicherweise möchten Sie das Mode
 msgid "The overhang distance cut off %2% mm³ of object %1%, which is %3% of its volume."
 msgstr "Die Überhangdistanz hat von Objekt %1% %2% mm³ abgeschnitten (%3% des Volumens)."
 
+# AI Translated
+#. TRN %1% is the name of the object, %2% how many lines, %3% a list of layer numbers such as 5, 12-14
+#, boost-format
+msgid "Lines of object %1% that were left out or cut short because they would stick out further than the overhang distance: %2%. Layers: %3%."
+msgstr "Linien von Objekt %1%, die weggelassen oder stark gekürzt wurden, weil sie weiter als die Überhangdistanz hinausragen würden: %2%. Schichten: %3%."
+
 msgid ""
 "An object's XY size compensation will not be used because it is also color-painted.\n"
 "XY Size compensation cannot be combined with color-painting."
